@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>xyz.lab118.phyle</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Phyle</name>
+  <summary>A dual-pane file manager for Linux</summary>
+  <description>
+    <p>A keyboard-friendly dual-pane file manager for Linux, with saved connections to NAS shares, SFTP hosts and cloud storage.</p>
+  </description>
+  <launchable type="desktop-id">Phyle.desktop</launchable>
+  <url type="homepage">https://github.com/Justin-Arnold/phyle</url>
+  <categories>
+    <category>Utility</category>
+    <category>FileManager</category>
+  </categories>
+  <provides>
+    <binary>phyle</binary>
+  </provides>
+  <developer id="xyz.lab118">
+    <name>Justin Arnold</name>
+  </developer>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.1.0" date="2026-12-04" />
+  </releases>
+</component>

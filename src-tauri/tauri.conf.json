@@ -1,0 +1,70 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Phyle",
+  "version": "0.1.0",
+  "identifier": "xyz.lab118.phyle",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:1422",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Phyle",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 960,
+        "minHeight": 640,
+        "decorations": false,
+        "transparent": false,
+        "backgroundColor": "#1C1C1C",
+        "visible": false,
+        "shadow": true
+      }
+    ],
+    "security": {
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self' 'wasm-unsafe-eval'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' data: blob: http://127.0.0.1:*",
+        "media-src": "'self' blob: http://127.0.0.1:*",
+        "connect-src": "ipc: http://ipc.localhost http://127.0.0.1:*",
+        "font-src": "'self' data:",
+        "worker-src": "'self' blob:",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "form-action": "'none'"
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "deb"
+    ],
+    "publisher": "Justin Arnold",
+    "copyright": "Copyright © 2026 Justin Arnold",
+    "license": "MIT",
+    "category": "Utility",
+    "shortDescription": "A dual-pane file manager for Linux.",
+    "longDescription": "A keyboard-friendly dual-pane file manager for Linux, with saved connections to NAS shares, SFTP hosts and cloud storage.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png"
+    ],
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/share/metainfo/xyz.lab118.phyle.metainfo.xml": "linux/xyz.lab118.phyle.metainfo.xml"
+        },
+        "section": "utils",
+        "priority": "optional"
+      }
+    }
+  }
+}

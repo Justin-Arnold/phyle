@@ -1,0 +1,391 @@
+@import "./themes.css";
+
+* {
+  box-sizing: border-box;
+  scrollbar-color: rgb(255 255 255 / 0.24) transparent;
+  scrollbar-width: thin;
+}
+
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  min-height: 40px;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background:
+    linear-gradient(rgb(255 255 255 / 0.28), rgb(255 255 255 / 0.18))
+    padding-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background:
+    linear-gradient(rgb(255 255 255 / 0.42), rgb(255 255 255 / 0.28))
+    padding-box;
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  background: var(--pane-glass);
+}
+
+body {
+  min-width: 1100px;
+  color: var(--text);
+  overflow: hidden;
+}
+
+body.is-panel-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+body.is-file-pointer-dragging,
+body.is-file-pointer-dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
+body::before {
+  position: fixed;
+  inset: 0;
+  background: var(--pane-glass);
+  content: "";
+  pointer-events: none;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* ── Buttons — flat capsule action buttons (dialogs/modals) ── */
+.app-button {
+  display: inline-flex;
+  min-width: 86px;
+  height: 34px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 999px;
+  padding: 0 18px;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 590;
+  transition: background 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.app-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+}
+
+.app-button:active:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 19%, transparent);
+}
+
+.app-button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.app-button--subtle {
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.app-button--subtle:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text);
+}
+
+.app-button--subtle:active:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+}
+
+.app-button--primary {
+  background: var(--accent);
+  color: #fff;
+}
+
+.app-button--primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, #fff);
+}
+
+.app-button--primary:active:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 86%, #000);
+}
+
+.app-button--danger {
+  background: var(--danger);
+  color: #fff;
+}
+
+.app-button--danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 88%, #fff);
+}
+
+.app-button--danger:active:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 86%, #000);
+}
+
+/* Desktop shell text should not highlight while clicking, dragging, or navigating. */
+.app-window,
+.app-tooltip {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Preserve selection in real text-entry/content surfaces. */
+:where(
+  input,
+  textarea,
+  select,
+  option,
+  [contenteditable="true"],
+  [contenteditable=""],
+  .terminal-host,
+  .terminal-host *,
+  .xterm,
+  .xterm *,
+  .text-selectable
+) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* ── App window ───────────────────────────────────────────── */
+.app-window {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--sidebar-width, 310px) 1px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  transition: grid-template-columns 280ms cubic-bezier(0.4, 0, 0.2, 1);
+  height: 100%;
+  overflow: hidden;
+  border-radius: 0;
+  padding: 0;
+  background: var(--pane-glass);
+  box-shadow: inset 0 1px 0 var(--hairline);
+}
+
+.app-window--sidebar-hidden {
+  grid-template-columns: 0px 0px minmax(0, 1fr);
+}
+
+.app-window--sidebar-hidden .panel-resize-handle--sidebar,
+.workspace--preview-hidden .panel-resize-handle--preview {
+  pointer-events: none;
+}
+
+.app-window > .sidebar,
+.app-window > .main-shell,
+.app-window > .panel-resize-handle--sidebar {
+  grid-row: 1;
+}
+
+.app-window > .sidebar {
+  grid-column: 1;
+}
+
+.app-window > .panel-resize-handle--sidebar {
+  grid-column: 2;
+}
+
+.app-window > .main-shell {
+  grid-column: 3;
+}
+
+
+.panel-resize-handle {
+  position: relative;
+  z-index: 3;
+  min-width: 0;
+  min-height: 0;
+  background: transparent;
+  cursor: col-resize;
+}
+
+.panel-resize-handle::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: var(--separator);
+  content: "";
+  transform: translateX(-50%);
+  transition: background 120ms ease, width 120ms ease;
+}
+
+.panel-resize-handle:hover::before {
+  width: 2px;
+  background: color-mix(in srgb, var(--text) 20%, transparent);
+}
+
+/* ── Shell layout ─────────────────────────────────────────── */
+.main-shell {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  grid-template-rows: 56px minmax(0, 1fr) auto;
+}
+
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 1px clamp(340px, var(--preview-panel-width, 340px), 520px);
+  min-height: 0;
+  padding-top: 0;
+  overflow: hidden;
+  transition: grid-template-columns 280ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.workspace--preview-hidden {
+  grid-template-columns: minmax(0, 1fr) 0px 0px;
+}
+
+.pane-grid {
+  display: grid;
+  grid-template-columns: minmax(320px, var(--left-pane-width, 48%)) 1px minmax(320px, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
+/* High-frequency hover targets should repaint once, not cross-fade while the pointer moves. */
+.file-row,
+.file-card,
+.file-parent-row,
+.file-parent-card,
+.file-column,
+.file-column-row,
+.pane-tab,
+.tab-close,
+.tab-add,
+.breadcrumbs button,
+.sort-combo,
+.sort-direction,
+.sidebar-item,
+.sidebar-item-action,
+.sidebar-item-actions,
+.sidebar-section-action,
+.sidebar-footer-btn,
+.icon-btn,
+.nav-button,
+.seg-btn,
+.inspector-tab,
+.section-action,
+.inspector-icon-button {
+  transition: none !important;
+}
+
+/* ── Utilities ─────────────────────────────────────────────── */
+.muted {
+  color: var(--text-muted);
+}
+
+.kbd {
+  display: inline-flex;
+  min-width: 20px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--control-border);
+  border-radius: 5px;
+  padding: 0 5px;
+  background: var(--control-bg);
+  box-shadow: var(--control-inset);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  line-height: 1;
+}
+
+/* ── Image thumbnail palette helpers ─────────────────────── */
+.visual-thumb {
+  background:
+    linear-gradient(160deg, rgb(255 255 255 / 0.2), rgb(255 255 255 / 0) 35%),
+    linear-gradient(135deg, #4bb2e3, #78d1f1);
+}
+
+.visual-thumb--air-balloon-jpg {
+  background:
+    radial-gradient(circle at 45% 29%, #ffe05b 0 5%, transparent 6%),
+    radial-gradient(ellipse at 42% 38%, #d8382f 0 8%, transparent 9%),
+    radial-gradient(ellipse at 52% 38%, #f4e6c8 0 8%, transparent 9%),
+    radial-gradient(ellipse at 62% 38%, #2277d7 0 8%, transparent 9%),
+    linear-gradient(180deg, #47a9d9, #b9e3f1);
+}
+
+.visual-thumb--beach-jpg {
+  background:
+    linear-gradient(160deg, rgb(249 165 88 / 0.75), transparent 42%),
+    linear-gradient(12deg, #24366d 0 30%, #cc5f89 31% 55%, #ff9a65 56% 69%, #33234d 70%);
+}
+
+.visual-thumb--bird-jpg {
+  background:
+    radial-gradient(circle at 68% 42%, #32b5de 0 5%, transparent 6%),
+    radial-gradient(circle at 72% 45%, #d97938 0 3%, transparent 4%),
+    linear-gradient(135deg, #2a361f, #647046 48%, #11170d);
+}
+
+.visual-thumb--blossom-jpg {
+  background:
+    radial-gradient(circle at 34% 56%, #ffc13f 0 5%, transparent 6%),
+    radial-gradient(circle at 46% 46%, #ffcf4c 0 5%, transparent 6%),
+    radial-gradient(circle at 58% 62%, #ef8f2d 0 5%, transparent 6%),
+    linear-gradient(145deg, #3b8e98, #d7eaa0);
+}
+
+.visual-thumb--desert-jpg {
+  background:
+    linear-gradient(170deg, #bfe3f3 0 38%, transparent 39%),
+    radial-gradient(ellipse at 58% 66%, #d78a42 0 28%, transparent 29%),
+    linear-gradient(150deg, #f0c27b, #9d5429);
+}
+
+.visual-thumb--forest-jpg {
+  background:
+    repeating-linear-gradient(100deg, #23381f 0 18px, #496a2f 19px 29px, #c4873c 30px 35px);
+}
+
+.visual-thumb--lake-jpg {
+  background:
+    linear-gradient(150deg, #bfd8f1 0 24%, #526c77 25% 38%, #e6eef6 39% 45%, #1f5e84 46% 63%, #73b6d1 64%);
+}
+
+.visual-thumb--mountains-jpg {
+  background:
+    linear-gradient(145deg, #d7ecff 0 32%, #4f99d3 33% 46%, #ecf5ff 47% 58%, #2472b8 59%);
+}
+
+.visual-thumb--red-field-jpg {
+  background:
+    radial-gradient(circle at 50% 34%, #53351e 0 10%, transparent 11%),
+    linear-gradient(170deg, #ec8c3c 0 32%, #24321f 33% 58%, #b41624 59%);
+}

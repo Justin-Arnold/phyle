@@ -1,0 +1,82 @@
+{
+  lib,
+  rustPlatform,
+  importNpmLock,
+  cargo-tauri,
+  nodejs_22,
+  pkg-config,
+  wrapGAppsHook3,
+  webkitgtk_4_1,
+  libsoup_3,
+  glib-networking,
+  gst_all_1,
+  sqlite,
+  zstd,
+  cacert,
+}:
+
+let
+  root = ../.;
+in
+rustPlatform.buildRustPackage (finalAttrs: {
+  pname = "phyle";
+  version = (lib.importJSON ../package.json).version;
+
+  src = lib.fileset.toSource {
+    inherit root;
+    fileset = lib.fileset.unions [
+      ../index.html
+      ../package.json
+      ../package-lock.json
+      ../vite.config.js
+      ../scripts
+      ../src
+      ../src-tauri
+      ../test
+    ];
+  };
+
+  cargoRoot = "src-tauri";
+  buildAndTestSubdir = finalAttrs.cargoRoot;
+  cargoLock.lockFile = ../src-tauri/Cargo.lock;
+
+  # node_modules straight from package-lock.json, so there's no hash to keep.
+  npmDeps = importNpmLock { npmRoot = root; };
+
+  nativeBuildInputs = [
+    cargo-tauri.hook
+    nodejs_22
+    importNpmLock.npmConfigHook
+    pkg-config
+    wrapGAppsHook3
+  ];
+
+  buildInputs = [
+    webkitgtk_4_1
+    libsoup_3
+    glib-networking
+    gst_all_1.gst-plugins-base
+    gst_all_1.gst-plugins-good
+    # nixpkgs' Rust hooks link these from the system instead of the copies
+    # the crates bundle.
+    sqlite
+    zstd
+  ];
+
+  # Only the library's unit tests; the binary needs a display.
+  cargoTestFlags = [ "--lib" ];
+
+  # The HTTP client loads the system's CA certificates when it's built, and
+  # the build sandbox has none.
+  preCheck = ''
+    export SSL_CERT_FILE=${cacert}/etc/ssl/certs/ca-bundle.crt
+  '';
+
+  meta = {
+    description = "A dual-pane file manager for Linux";
+    homepage = "https://github.com/Justin-Arnold/phyle";
+    license = lib.licenses.mit;
+    mainProgram = "phyle";
+    platforms = lib.platforms.linux;
+  };
+})
