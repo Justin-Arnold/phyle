@@ -1,0 +1,206 @@
+//! Copying entries out of an archive: a file or a whole folder to a chosen
+//! place, or one file into a fresh temporary folder to open it. Files are
+//! staged and moved into place whole; their permission bits are not kept.
+
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+use super::browse;
+use super::entry::{self, lies_under};
+use super::error;
+use super::read::{self, visit, Flow, Scope};
+use super::stage::{self, Stage};
+use super::{uri, ArchiveRef, PackFormat};
+use crate::error::{Error, ErrorKind, Result};
+use crate::model::EntryKind;
+
+/// The folder, under the system's temporary folder, that entries are
+/// copied into to be opened.
+const OPEN_FOLDER: &str = "phyle-archive-open";
+
+pub(super) fn extract(at: &ArchiveRef, destination: &Path, overwrite: bool) -> Result<()> {
+    let format = browse::browsable(at.file())?;
+
+    if at.inner().is_empty() {
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            "Choose files or folders inside the archive to copy out.",
+        )
+        .at(uri::compose(at.file(), "")));
+    }
+
+    let info = browse::find(at)?.ok_or_else(|| error::missing(at))?;
+
+    match info.kind {
+        EntryKind::File | EntryKind::Directory => {}
+        EntryKind::Symlink => return Err(error::link_entry(&info.path)),
+        EntryKind::Other => return Err(error::odd_entry(&info.path)),
+    }
+
+    preflight(at, format)?;
+    check_destination(destination, info.kind, overwrite)?;
+
+    let selected = at.inner();
+    read::open(at.file(), format, Scope::Entry)?.read(&mut visit(|item, contents| {
+        let Some(path) = item.path()? else {
+            return Ok(Flow::Continue(()));
+        };
+        if !selects(selected, path) {
+            return Ok(Flow::Continue(()));
+        }
+        let Some(info) = item.extractable()? else {
+            return Ok(Flow::Continue(()));
+        };
+        let Some(relative) = relative_to(selected, &info.path) else {
+            return Ok(Flow::Continue(()));
+        };
+
+        let output = if relative.as_os_str().is_empty() {
+            destination.to_path_buf()
+        } else {
+            destination.join(relative)
+        };
+        let size = info.size.unwrap_or(0);
+        place(contents, info.kind, &output, overwrite, size)?;
+        Ok(Flow::Continue(()))
+    }))
+}
+
+/// Copies the file `at` names into a new folder of its own under the
+/// temporary folder, and returns the copy's path.
+pub(super) fn materialize(at: &ArchiveRef) -> Result<PathBuf> {
+    let info = browse::find(at)?.ok_or_else(|| error::missing(at))?;
+
+    if info.kind == EntryKind::Directory {
+        return Err(
+            Error::new(ErrorKind::NotAFile, "Choose a file inside the archive.").at(at.uri()),
+        );
+    }
+
+    let folder = std::env::temp_dir().join(OPEN_FOLDER).join(format!(
+        "{}-{}",
+        std::process::id(),
+        stage::clock_nanos()
+    ));
+    fs::create_dir_all(&folder).map_err(|error| {
+        Error::io(
+            "Unable to create temporary archive preview directory",
+            &folder,
+            error,
+        )
+    })?;
+
+    let target = folder.join(entry::leaf(&info.path));
+    extract(at, &target, true)?;
+    Ok(target)
+}
+
+/// Checks every entry that would be copied before anything is written, so a
+/// link or odd entry deep in a folder stops the copy before it starts.
+fn preflight(at: &ArchiveRef, format: PackFormat) -> Result<()> {
+    read::open(at.file(), format, Scope::Entry)?.scan(&mut visit(|item, _| {
+        if let Some(path) = item.path()? {
+            if selects(at.inner(), path) {
+                item.extractable()?;
+            }
+        }
+        Ok(Flow::Continue(()))
+    }))
+}
+
+/// Refuses a destination that is taken, unless overwriting a file with a
+/// file.
+fn check_destination(destination: &Path, kind: EntryKind, overwrite: bool) -> Result<()> {
+    let metadata = match fs::symlink_metadata(destination) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(Error::io(
+                "Unable to read destination metadata",
+                destination,
+                error,
+            ))
+        }
+    };
+    let taken = |kind: ErrorKind, message: &str| {
+        Error::new(kind, message).at(destination.to_string_lossy().into_owned())
+    };
+
+    if !overwrite {
+        return Err(taken(
+            ErrorKind::Exists,
+            "An item already exists at the destination.",
+        ));
+    }
+
+    if kind == EntryKind::Directory || metadata.is_dir() {
+        return Err(taken(
+            ErrorKind::TypeConflict,
+            "The existing destination has an incompatible type.",
+        ));
+    }
+
+    Ok(())
+}
+
+/// Whether the entry at `path` is the selected one or inside it.
+fn selects(selected: &str, path: &str) -> bool {
+    path == selected || lies_under(path, selected)
+}
+
+/// Where `path` lands relative to the copy of `selected`.
+fn relative_to(selected: &str, path: &str) -> Option<PathBuf> {
+    if path == selected {
+        return Some(PathBuf::new());
+    }
+
+    path.strip_prefix(selected)?
+        .strip_prefix('/')
+        .map(PathBuf::from)
+}
+
+/// Writes one entry at `output`: a folder, or a file of `size` bytes staged
+/// beside it and moved into place once it is whole.
+fn place(
+    contents: &mut dyn Read,
+    kind: EntryKind,
+    output: &Path,
+    overwrite: bool,
+    size: u64,
+) -> Result<()> {
+    if kind == EntryKind::Directory {
+        return fs::create_dir_all(output)
+            .map_err(|error| Error::io("Unable to create extracted directory", output, error));
+    }
+
+    if kind != EntryKind::File {
+        return Err(error::odd_entry(&output.to_string_lossy()));
+    }
+
+    if let Some(parent) = output.parent() {
+        fs::create_dir_all(parent).map_err(|error| {
+            Error::io("Unable to create extracted parent directory", parent, error)
+        })?;
+    }
+
+    let (stage, mut file) = Stage::create(output)?;
+    let copied = io::copy(contents, &mut file)
+        .map_err(|error| Error::io("Unable to write extracted file", output, error))?;
+
+    if copied != size {
+        return Err(Error::new(
+            ErrorKind::CorruptArchive,
+            format!("The archive entry ended after {copied} bytes; expected {size} bytes."),
+        )
+        .at(output.to_string_lossy().into_owned()));
+    }
+
+    file.flush()
+        .map_err(|error| Error::io("Unable to flush extracted file", output, error))?;
+    file.sync_all()
+        .map_err(|error| Error::io("Unable to sync extracted file", output, error))?;
+    drop(file);
+
+    stage.commit(output, overwrite)
+}

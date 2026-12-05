@@ -636,7 +636,7 @@ function isMeasurableFolderEntry(entry) {
 
 function isOperationCancelled(error) {
   return (
-    error?.code === 'operation_cancelled' ||
+    error?.code === 'cancelled' ||
     /cancelled/i.test(String(error?.message || error || ''))
   );
 }

@@ -43,7 +43,7 @@ export async function closeTauriWindow(options = {}) {
 
   if (options.force && hasTauriRuntime()) {
     try {
-      await invoke('quit_app');
+      await invoke('app_quit');
       return;
     } catch (error) {
       console.error('Rust quit command failed; falling back to window close.', error);

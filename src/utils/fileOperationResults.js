@@ -42,7 +42,7 @@ export function listSafeRetryFileOperationItems(value) {
 
 export function isSafeSudoRetryFileOperationItem(command, item) {
   const permissionDenied = Array.isArray(item?.errors)
-    && item.errors.some((error) => error?.code === 'permission_denied');
+    && item.errors.some((error) => error?.code === 'denied');
 
   if (!permissionDenied) {
     return false;
@@ -54,7 +54,7 @@ export function isSafeSudoRetryFileOperationItem(command, item) {
 
   // Recursive delete is idempotent: sudo can safely finish a directory after
   // an unprivileged remove_dir_all deleted some children and then failed.
-  return command === 'delete_items' && item?.affected === true && item.status === 'partial';
+  return command === 'items_delete' && item?.affected === true && item.status === 'partial';
 }
 
 /**
@@ -139,7 +139,7 @@ export function buildFileOperationBatchError(value) {
     Array.isArray(item.errors) ? item.errors : []
   ));
   const cancellationError = underlyingErrors
-    .find((error) => error?.code === 'operation_cancelled');
+    .find((error) => error?.code === 'cancelled');
   const hasCancellation = batch.cancelled || cancellationError
     || incompleteItems.some((item) => item.status === 'cancelled');
 
@@ -149,7 +149,7 @@ export function buildFileOperationBatchError(value) {
 
   if (hasCancellation) {
     detail = cancellationError;
-    code = 'operation_cancelled';
+    code = 'cancelled';
     message = detail?.message || 'File operation cancelled.';
   } else if (underlyingErrors.length === 1) {
     [detail] = underlyingErrors;

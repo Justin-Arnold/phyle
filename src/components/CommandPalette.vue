@@ -6,6 +6,7 @@ import { canUseLocalFileAssets, unifiedSearch } from '../composables/useFileOper
 import { useScrollableContentState } from '../composables/useScrollableContentState';
 import { useFileManagerStore } from '../stores/fileManagerStore';
 import { isArchivePath } from '../utils/archivePaths';
+import { EVENTS } from '../constants';
 import { RUN_COMMAND_EVENT } from '../utils/appEvents';
 import {
   buildUnifiedSearchOptions,
@@ -1198,7 +1199,7 @@ function resetSearch() {
 
 function isOperationCancelled(searchError) {
   return (
-    searchError?.code === 'operation_cancelled' ||
+    searchError?.code === 'cancelled' ||
     /cancelled/i.test(String(searchError?.message || searchError || ''))
   );
 }
@@ -1220,7 +1221,7 @@ async function ensureUnifiedSearchResultsListener() {
   }
 
   try {
-    stopUnifiedSearchResultsListener = await listen('unified-search-results', (event) => {
+    stopUnifiedSearchResultsListener = await listen(EVENTS.searchResults, (event) => {
       const payload = event.payload || {};
 
       if (

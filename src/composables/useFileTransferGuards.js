@@ -841,7 +841,7 @@ export function useFileTransferGuards() {
       retryAction: retryItems.length > 0 ? retryAction : null,
     });
 
-    if (operationError.code === 'operation_cancelled') {
+    if (operationError.code === 'cancelled') {
       store.cancelQueueJobDone(jobId);
       return;
     }

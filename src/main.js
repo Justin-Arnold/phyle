@@ -102,7 +102,7 @@ async function applyStoredAppearanceMode() {
     return;
   }
 
-  const settings = await invoke('get_app_settings').catch(() => null);
+  const settings = await invoke('settings_load').catch(() => null);
   applyAppearanceMode(settings?.appearanceMode || legacyAppearanceMode());
   applyColorScheme(settings?.colorScheme || legacyColorScheme());
   applyAccentColor(settings?.accentColor ?? legacyAccentColor());
@@ -113,7 +113,7 @@ async function migrateLegacyWindowDimensions() {
     return;
   }
 
-  const saved = await invoke('get_window_dimensions').catch(() => null);
+  const saved = await invoke('window_size_load').catch(() => null);
 
   if (saved) {
     clearLegacyWindowDimensions();
@@ -129,7 +129,7 @@ async function migrateLegacyWindowDimensions() {
   await getCurrentWindow()
     .setSize(new LogicalSize(dimensions.width, dimensions.height))
     .catch(() => {});
-  await invoke('save_window_dimensions', dimensions).catch(() => {});
+  await invoke('window_size_save', dimensions).catch(() => {});
   clearLegacyWindowDimensions();
 }
 

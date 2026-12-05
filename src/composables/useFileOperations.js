@@ -128,30 +128,30 @@ export async function localFileAssetUrl(path) {
 }
 
 const sudoActions = {
-  list_directory: 'list this folder',
-  get_file_metadata: 'read this item',
-  create_folder: 'create this folder',
-  create_file: 'create this file',
-  set_permissions: 'change permissions on this item',
-  rename_item: 'rename this item',
-  delete_items: 'delete the selected items',
-  copy_items: 'copy the selected items',
-  move_items: 'move the selected items',
-  archive_items: 'create this archive',
-  unarchive_items: 'extract this archive',
+  folder_list: 'list this folder',
+  entry_details: 'read this item',
+  folder_create: 'create this folder',
+  file_create: 'create this file',
+  entry_chmod: 'change permissions on this item',
+  entry_rename: 'rename this item',
+  items_delete: 'delete the selected items',
+  items_copy: 'copy the selected items',
+  items_move: 'move the selected items',
+  archive_create: 'create this archive',
+  archive_extract: 'extract this archive',
 };
 
 function isPermissionError(error) {
   const code = String(error?.code || '');
   const message = String(error?.message || error || '');
 
-  return code === 'permission_denied' || /permission denied/i.test(message);
+  return code === 'denied' || /permission denied/i.test(message);
 }
 
 function isSudoRetryError(error) {
   const code = String(error?.code || '');
 
-  return code === 'sudo_auth_failed' || code === 'sudo_password_required';
+  return code === 'sudo_rejected' || code === 'sudo_needs_password';
 }
 
 function includesRemotePath(value) {
@@ -255,7 +255,7 @@ function batchItemHasError(item, code) {
 }
 
 function isLocalBatchInput(command, input) {
-  if (command === 'delete_items') {
+  if (command === 'items_delete') {
     return typeof input === 'string' && !isRemotePath(input) && !isArchivePath(input);
   }
 
@@ -267,7 +267,7 @@ function isLocalBatchInput(command, input) {
 }
 
 function batchInputKey(command) {
-  return command === 'delete_items' ? 'paths' : 'items';
+  return command === 'items_delete' ? 'paths' : 'items';
 }
 
 function permissionSubset(batch, inputs, command) {
@@ -281,7 +281,7 @@ function sudoAuthSubset(batch, inputs, command) {
   return buildFileOperationSubset(batch, inputs, (result, input) => (
     result?.affected === false
     && result.status === 'failed'
-    && (batchItemHasError(result, 'sudo_auth_failed') || batchItemHasError(result, 'sudo_password_required'))
+    && (batchItemHasError(result, 'sudo_rejected') || batchItemHasError(result, 'sudo_needs_password'))
     && isLocalBatchInput(command, input)
   ));
 }
@@ -369,39 +369,31 @@ async function invokeFileBatchCommand(command, args = {}, options = {}) {
 }
 
 export async function listDirectory(path) {
-  return invokeCommand('list_directory', { path }, { sudo: true });
-}
-
-export async function searchFiles(root, query, options = {}, jobId = null) {
-  return invokeCommand('search_files', { root, query, options, jobId });
-}
-
-export async function searchContent(root, query, options = {}, jobId = null) {
-  return invokeCommand('search_content', { root, query, options, jobId });
+  return invokeCommand('folder_list', { path }, { sudo: true });
 }
 
 export async function unifiedSearch(root, query, options = {}, jobId = null) {
-  return invokeCommand('unified_search', { root, query, options, jobId });
+  return invokeCommand('search_run', { root, query, options, jobId });
 }
 
 export async function getFileMetadata(path) {
-  return invokeCommand('get_file_metadata', { path }, { sudo: true });
+  return invokeCommand('entry_details', { path }, { sudo: true });
 }
 
 export async function getGitFileInfo(path) {
-  return invokeCommand('get_git_file_info', { path });
+  return invokeCommand('git_info', { path });
 }
 
 export async function compareFileChecksums(leftPath, rightPath) {
-  return invokeCommand('compare_file_checksums', { leftPath, rightPath });
+  return invokeCommand('checksum_compare', { leftPath, rightPath });
 }
 
 export async function computeFileChecksum(path) {
-  return invokeCommand('compute_file_checksum', { path });
+  return invokeCommand('checksum_file', { path });
 }
 
 export async function compareDirectories(left, right, options = {}) {
-  return invokeCommand('compare_directories', { left, right, options });
+  return invokeCommand('folders_compare', { left, right, options });
 }
 
 export async function readTextPreview(path, maxBytes = 96 * 1024) {
@@ -412,12 +404,12 @@ export async function readTextPreview(path, maxBytes = 96 * 1024) {
       return cached;
     }
 
-    const preview = await invokeCommand('read_text_preview', { path, maxBytes });
+    const preview = await invokeCommand('preview_text', { path, maxBytes });
     cacheRemotePreview('text', path, maxBytes, preview, previewPayloadByteLength(preview));
     return preview;
   }
 
-  return invokeCommand('read_text_preview', { path, maxBytes });
+  return invokeCommand('preview_text', { path, maxBytes });
 }
 
 export async function readMediaPreview(path, maxBytes = 128 * 1024 * 1024) {
@@ -428,12 +420,12 @@ export async function readMediaPreview(path, maxBytes = 128 * 1024 * 1024) {
       return cached;
     }
 
-    const preview = await invokeCommand('read_media_preview', { path, maxBytes });
+    const preview = await invokeCommand('preview_bytes', { path, maxBytes });
     cacheRemotePreview('media', path, maxBytes, preview, previewPayloadByteLength(preview));
     return preview;
   }
 
-  return invokeCommand('read_media_preview', { path, maxBytes });
+  return invokeCommand('preview_bytes', { path, maxBytes });
 }
 
 export async function createMediaStreamUrl(path) {
@@ -441,255 +433,231 @@ export async function createMediaStreamUrl(path) {
     return '';
   }
 
-  return invokeCommand('create_media_stream_url', { path });
+  return invokeCommand('preview_stream_url', { path });
 }
 
 export async function getHomeDirectory() {
-  return invokeCommand('get_home_directory');
+  return invokeCommand('folder_home');
 }
 
 export async function listVolumes() {
-  return invokeCommand('list_volumes');
+  return invokeCommand('drives_list');
 }
 
 export async function watchActiveDirectories(paths) {
-  return invokeCommand('watch_active_directories', { paths });
+  return invokeCommand('watch_folders', { paths });
 }
 
 export async function mountVolume(devicePath) {
-  return invokeCommand('mount_volume', { devicePath });
+  return invokeCommand('drive_mount', { devicePath });
 }
 
 export async function unlockVolume(devicePath, password) {
-  return invokeCommand('unlock_volume', { devicePath, password });
+  return invokeCommand('drive_unlock', { devicePath, password });
 }
 
 export async function ejectVolume(devicePath) {
-  return invokeCommand('eject_volume', { devicePath });
+  return invokeCommand('drive_eject', { devicePath });
 }
 
 export async function areSameVolume(paths, targetDirectory) {
-  return invokeCommand('same_volume', { paths, targetDirectory });
+  return invokeCommand('paths_same_device', { paths, targetDirectory });
 }
 
 export async function writeSystemFileClipboard(mode, paths) {
-  return invokeCommand('write_system_file_clipboard', { payload: { mode, paths } });
+  return invokeCommand('clipboard_put_files', { payload: { mode, paths } });
 }
 
 export async function readSystemFileClipboard() {
-  return invokeCommand('read_system_file_clipboard');
-}
-
-export async function writeSystemTextClipboard(text) {
-  return invokeCommand('write_system_text_clipboard', { text });
-}
-
-export async function readSystemTextClipboard() {
-  return invokeCommand('read_system_text_clipboard');
+  return invokeCommand('clipboard_get_files');
 }
 
 export async function addRemoteVolume(config) {
-  return invokeCommand('add_remote_volume', { config });
+  return invokeCommand('remote_save', { config });
 }
 
 export async function removeRemoteVolume(id) {
-  return invokeCommand('remove_remote_volume', { id });
-}
-
-export async function listRemoteVolumes() {
-  return invokeCommand('list_remote_volumes');
+  return invokeCommand('remote_delete', { id });
 }
 
 export async function checkRemoteVolume(id) {
-  return invokeCommand('check_remote_volume', { id });
+  return invokeCommand('remote_test', { id });
 }
 
 export async function setActiveRemoteVolumes(ids) {
-  return invokeCommand('set_active_remote_volumes', { ids });
+  return invokeCommand('remote_set_open', { ids });
 }
 
 export async function listFavorites() {
-  return invokeCommand('list_favorites');
+  return invokeCommand('favorites_list');
 }
 
 export async function listFavoriteGroups() {
-  return invokeCommand('list_favorite_groups');
+  return invokeCommand('groups_list');
 }
 
 export async function addFavoriteGroup(name) {
-  return invokeCommand('add_favorite_group', { name });
+  return invokeCommand('group_add', { name });
 }
 
 export async function removeFavoriteGroup(id) {
-  return invokeCommand('remove_favorite_group', { id });
+  return invokeCommand('group_remove', { id });
 }
 
 export async function addFavorite(favorite) {
-  return invokeCommand('add_favorite', { favorite });
+  return invokeCommand('favorite_add', { favorite });
 }
 
 export async function removeFavorite(id) {
-  return invokeCommand('remove_favorite', { id });
+  return invokeCommand('favorite_remove', { id });
 }
 
 export async function moveFavorite(id, targetIndex, targetGroupId = null) {
-  return invokeCommand('move_favorite', { id, targetIndex, targetGroupId });
-}
-
-export async function appStorePath() {
-  return invokeCommand('app_store_path');
+  return invokeCommand('favorite_move', { id, targetIndex, targetGroupId });
 }
 
 export async function getAppSettings() {
-  return invokeCommand('get_app_settings');
+  return invokeCommand('settings_load');
 }
 
 export async function saveAppSettings(settings) {
-  return invokeCommand('save_app_settings', { settings });
+  return invokeCommand('settings_save', { settings });
 }
 
 export async function listOperationJournalEntries() {
-  return invokeCommand('list_operation_journal_entries');
+  return invokeCommand('journal_list');
 }
 
 export async function upsertOperationJournalEntry(entry) {
-  return invokeCommand('upsert_operation_journal_entry', { entry });
-}
-
-export async function removeOperationJournalEntry(id) {
-  return invokeCommand('remove_operation_journal_entry', { id });
+  return invokeCommand('journal_put', { entry });
 }
 
 export async function clearFinishedOperationJournalEntries() {
-  return invokeCommand('clear_finished_operation_journal_entries');
+  return invokeCommand('journal_prune');
 }
 
 export async function createFolder(path) {
-  return invokeCommand('create_folder', { path }, { sudo: true });
+  return invokeCommand('folder_create', { path }, { sudo: true });
 }
 
 export async function createFile(path) {
-  return invokeCommand('create_file', { path }, { sudo: true });
+  return invokeCommand('file_create', { path }, { sudo: true });
 }
 
 export async function setPermissions(path, mode, recursive = false) {
-  return invokeCommand('set_permissions', { path, mode, recursive }, { sudo: true });
+  return invokeCommand('entry_chmod', { path, mode, recursive }, { sudo: true });
 }
 
 export async function renameItem(from, to) {
-  return invokeCommand('rename_item', { from, to }, { sudo: true });
+  return invokeCommand('entry_rename', { from, to }, { sudo: true });
 }
 
 export async function deleteItems(paths, deleteMode = 'trash') {
   const mode = normalizeDeleteMode(deleteMode);
 
   return invokeFileBatchCommand(
-    'delete_items',
+    'items_delete',
     { paths, deleteMode: mode },
     { sudo: mode === 'permanent' },
   );
 }
 
 export async function restoreFromTrash(paths) {
-  return invokeCommand('restore_from_trash', { paths });
+  return invokeCommand('items_restore', { paths });
 }
 
 export async function listFileTags() {
-  return invokeCommand('list_file_tags');
+  return invokeCommand('tags_list');
 }
 
 export async function setFileTags(paths, color) {
-  return invokeCommand('set_file_tags', { paths, color: color || null });
+  return invokeCommand('tags_set', { paths, color: color || null });
 }
 
 export async function moveFileTags(moves) {
-  return invokeCommand('move_file_tags', { moves });
+  return invokeCommand('tags_move', { moves });
 }
 
 export async function listRecentLocations() {
-  return invokeCommand('list_recent_locations');
+  return invokeCommand('recents_list');
 }
 
 export async function recordRecentLocation(path, name) {
-  return invokeCommand('record_recent_location', { path, name });
+  return invokeCommand('recents_push', { path, name });
 }
 
 export async function removeRecentLocation(path) {
-  return invokeCommand('remove_recent_location', { path });
+  return invokeCommand('recents_remove', { path });
 }
 
 export async function clearRecentLocations() {
-  return invokeCommand('clear_recent_locations');
+  return invokeCommand('recents_clear');
 }
 
 export async function copyItems(items, jobId = null, maxConcurrency = null) {
-  return invokeFileBatchCommand('copy_items', { items, jobId, maxConcurrency }, { sudo: true });
+  return invokeFileBatchCommand('items_copy', { items, jobId, maxConcurrency }, { sudo: true });
 }
 
 export async function moveItems(items, jobId = null, maxConcurrency = null) {
-  return invokeFileBatchCommand('move_items', { items, jobId, maxConcurrency }, { sudo: true });
+  return invokeFileBatchCommand('items_move', { items, jobId, maxConcurrency }, { sudo: true });
 }
 
 export async function archiveItems(paths, destination, options = {}, overwrite = false, jobId = null) {
   return invokeCommand(
-    'archive_items',
+    'archive_create',
     { paths, destination, options, overwrite, jobId },
     { sudo: true },
   );
 }
 
 export async function unarchiveItems(paths, destinationDirectory, jobId = null) {
-  return invokeCommand('unarchive_items', { paths, destinationDirectory, jobId }, { sudo: true });
+  return invokeCommand('archive_extract', { paths, destinationDirectory, jobId }, { sudo: true });
 }
 
 export async function measureItemsSize(paths, jobId = null) {
-  return invokeCommand('measure_items_size', { paths, jobId });
+  return invokeCommand('items_measure', { paths, jobId });
 }
 
 export async function cancelFileOperation(jobId) {
-  return invokeCommand('cancel_file_operation', { jobId });
+  return invokeCommand('job_cancel', { jobId });
 }
 
 export async function pauseFileOperation(jobId) {
-  return invokeCommand('pause_file_operation', { jobId });
+  return invokeCommand('job_pause', { jobId });
 }
 
 export async function resumeFileOperation(jobId) {
-  return invokeCommand('resume_file_operation', { jobId });
+  return invokeCommand('job_resume', { jobId });
 }
 
 export async function openWithDefaultApp(path) {
-  return invokeCommand('open_with_default_app', { path });
+  return invokeCommand('launch_default', { path });
 }
 
 export async function listOpenWithApps(path) {
-  return invokeCommand('list_open_with_apps', { path });
+  return invokeCommand('launch_choices', { path });
 }
 
 export async function editFile(path, editorCommand = '') {
-  return invokeCommand('edit_file', { path, editorCommand: editorCommand || null });
+  return invokeCommand('launch_editor', { path, editorCommand: editorCommand || null });
 }
 
 export async function openWithApp(path, appId, remember = false) {
-  return invokeCommand('open_with_app', { path, appId, remember });
+  return invokeCommand('launch_with', { path, appId, remember });
 }
 
 export async function runCustomTool(command, paths, cwd = '') {
-  return invokeCommand('run_custom_tool', { command, paths, cwd: cwd || null });
+  return invokeCommand('launch_tool', { command, paths, cwd: cwd || null });
 }
 
 export async function revealInFileManager(path) {
-  return invokeCommand('reveal_in_file_manager', { path });
-}
-
-export async function openExternalUrl(url) {
-  return invokeCommand('open_external_url', { url });
+  return invokeCommand('launch_reveal', { path });
 }
 
 // Opens the user's terminal in a local folder. `command` is the terminal
 // command from settings, with {dir} for the folder; blank tries the defaults.
 export async function openTerminal(dir, command = '') {
-  return invokeCommand('open_terminal', { dir, command: command || null });
+  return invokeCommand('launch_terminal', { dir, command: command || null });
 }
 
 export function useFileOperations() {
@@ -713,18 +681,14 @@ export function useFileOperations() {
     addFavorite,
     addFavoriteGroup,
     addRemoteVolume,
-    appStorePath,
     checkRemoteVolume,
     isRemotePath,
     listFavoriteGroups,
     listFavorites,
     listDirectory,
-    searchContent,
-    searchFiles,
     unifiedSearch,
     listOpenWithApps,
     openTerminal,
-    listRemoteVolumes,
     listVolumes,
     localFileAssetUrl,
     measureItemsSize,

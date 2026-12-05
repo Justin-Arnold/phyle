@@ -57,6 +57,7 @@ import {
   normalizeAccentColor,
   normalizeColorScheme,
 } from '../utils/colorSchemes';
+import { EVENTS } from '../constants';
 import { normalizeDateFormat } from '../utils/dateFormat';
 import { parentLocalPath } from '../utils/localPaths';
 import {
@@ -528,7 +529,7 @@ function isLikelyMissingPathError(error) {
 
   return code === 'not_found'
     || code === 'file_not_found'
-    || (code === 'io_error' && MISSING_PATH_ERROR_PATTERN.test(message))
+    || (code === 'io' && MISSING_PATH_ERROR_PATTERN.test(message))
     || MISSING_PATH_ERROR_PATTERN.test(message);
 }
 
@@ -536,7 +537,7 @@ function isUnlockAuthError(error) {
   const code = String(error?.code || '').toLowerCase();
   const message = normalizeError(error).toLowerCase();
 
-  return code === 'volume_unlock_auth_failed'
+  return code === 'unlock_rejected'
     || message.includes('password was not accepted')
     || message.includes('incorrect passphrase');
 }
@@ -1729,7 +1730,7 @@ export const useFileManagerStore = defineStore('file-manager', () => {
     }
 
     try {
-      stopOperationProgressListener = await listen('file-operation-progress', (event) => {
+      stopOperationProgressListener = await listen(EVENTS.jobProgress, (event) => {
         updateQueueJobFromProgress(event.payload || {});
       });
     } catch {
@@ -1746,7 +1747,7 @@ export const useFileManagerStore = defineStore('file-manager', () => {
     let stopFailed = null;
 
     try {
-      stopSynced = await listen('remote-edit-synced', (event) => {
+      stopSynced = await listen(EVENTS.editSyncDone, (event) => {
         const path = event.payload?.path || '';
 
         if (!path) {
@@ -1763,7 +1764,7 @@ export const useFileManagerStore = defineStore('file-manager', () => {
           path,
         });
       });
-      stopFailed = await listen('remote-edit-sync-failed', (event) => {
+      stopFailed = await listen(EVENTS.editSyncFailed, (event) => {
         const path = event.payload?.path || '';
         const message = event.payload?.message || 'Unable to sync remote edit.';
 
@@ -1793,7 +1794,7 @@ export const useFileManagerStore = defineStore('file-manager', () => {
     }
 
     try {
-      stopDirectoryWatchListener = await listen('directory-watch-changed', (event) => {
+      stopDirectoryWatchListener = await listen(EVENTS.watchChanged, (event) => {
         const path = normalizeComparablePath(event.payload?.path || '');
 
         if (!path || !activeDirectoryWatchPaths.value.includes(path)) {
@@ -3303,7 +3304,7 @@ export const useFileManagerStore = defineStore('file-manager', () => {
       // before splitting history so those partial effects are visible.
       await reloadDirectoriesInPanes(directories).catch(() => {});
 
-      if (error?.code === 'operation_cancelled') {
+      if (error?.code === 'cancelled') {
         cancelQueueJobDone(jobId);
         return { applied: false, batch };
       }

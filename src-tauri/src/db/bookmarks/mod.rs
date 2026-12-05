@@ -1,0 +1,341 @@
+//! Bookmarks: the folders pinned in the sidebar, each in a group and at a
+//! position within it. Positions in a group always run 0, 1, 2, … after a
+//! change.
+
+mod groups;
+mod seed;
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
+use rusqlite::{params, Connection, Row};
+use serde::{Deserialize, Serialize};
+
+use super::query::{with_tx, Context, Record, Sql};
+use super::{now_secs, Db};
+use crate::error::{Error, ErrorKind, Result};
+
+pub use groups::BookmarkGroup;
+#[cfg(test)]
+pub(super) use seed::SEEDED;
+pub(super) use seed::{seed_bookmarks, seed_group};
+
+/// The group bookmarks fall back to. It cannot be removed, and the UI knows
+/// its id.
+const DEFAULT_GROUP: &str = "favorites";
+const DEFAULT_ICON: &str = "folder";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bookmark {
+    pub id: String,
+    pub group_id: String,
+    pub name: String,
+    pub path: String,
+    pub icon: String,
+    pub color: Option<String>,
+    #[serde(rename = "sortOrder")]
+    pub position: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// A bookmark to add. Blank or missing values get defaults.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewBookmark {
+    pub group_id: Option<String>,
+    pub name: Option<String>,
+    pub path: String,
+    pub icon: Option<String>,
+    pub color: Option<String>,
+    #[serde(rename = "sortOrder")]
+    pub position: Option<i64>,
+}
+
+impl Record for Bookmark {
+    const TABLE: &'static str = "bookmarks";
+    const COLUMNS: &'static str =
+        "id, group_id, name, path, icon, color, position, created_at, updated_at";
+
+    fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            group_id: row.get(1)?,
+            name: row.get(2)?,
+            path: row.get(3)?,
+            icon: row.get(4)?,
+            color: row.get(5)?,
+            position: row.get(6)?,
+            created_at: row.get(7)?,
+            updated_at: row.get(8)?,
+        })
+    }
+}
+
+impl Bookmark {
+    /// Every bookmark, ordered by group id (not by the groups' own order),
+    /// then position, then name.
+    fn all(conn: &Connection) -> Sql<Vec<Self>> {
+        Self::select_all(
+            conn,
+            "ORDER BY group_id ASC, position ASC, name COLLATE NOCASE ASC",
+            [],
+        )
+        .ctx("Unable to read favorites")
+    }
+
+    /// One group's bookmarks, by position, then name.
+    pub(super) fn in_group(conn: &Connection, group_id: &str) -> Sql<Vec<Self>> {
+        Self::select_all(
+            conn,
+            "WHERE group_id = ?1 ORDER BY position ASC, name COLLATE NOCASE ASC",
+            [group_id],
+        )
+        .ctx("Unable to read favorites")
+    }
+
+    fn with_id(conn: &Connection, id: &str) -> Sql<Option<Self>> {
+        Self::select_one(conn, "WHERE id = ?1", [id]).ctx("Unable to read favorite")
+    }
+
+    fn with_path(conn: &Connection, path: &str) -> Sql<Option<Self>> {
+        Self::select_one(conn, "WHERE path = ?1", [path]).ctx("Unable to read favorite")
+    }
+
+    /// The position just past the last one in the group.
+    fn next_position(conn: &Connection, group_id: &str) -> Sql<i64> {
+        conn.query_row(
+            "SELECT COALESCE(MAX(position), -1) + 1 FROM bookmarks WHERE group_id = ?1",
+            [group_id],
+            |row| row.get(0),
+        )
+        .ctx("Unable to read favorite order")
+    }
+
+    /// Writes the bookmark as a new row; `verb` is `INSERT` or
+    /// `INSERT OR IGNORE`.
+    fn insert(&self, conn: &Connection, verb: &str) -> rusqlite::Result<usize> {
+        Self::insert_row(
+            conn,
+            verb,
+            params![
+                self.id,
+                self.group_id,
+                self.name,
+                self.path,
+                self.icon,
+                self.color,
+                self.position,
+                self.created_at,
+                self.updated_at
+            ],
+        )
+    }
+}
+
+impl Db {
+    pub fn bookmarks(&self) -> Result<Vec<Bookmark>> {
+        self.run(Bookmark::all)
+    }
+
+    /// Adds a bookmark, or returns the one already saved for its path
+    /// unchanged. An unknown group falls back to the default one; without a
+    /// position the bookmark goes last.
+    pub fn add_bookmark(&self, new: NewBookmark) -> Result<Bookmark> {
+        self.run(|conn| {
+            let path = clean_path(&new.path)?;
+            let now = now_secs();
+
+            if let Some(saved) = Bookmark::with_path(conn, &path)? {
+                return Ok(saved);
+            }
+
+            let group_id = BookmarkGroup::known(conn, new.group_id.as_deref())?
+                .unwrap_or_else(|| DEFAULT_GROUP.to_string());
+            let last = Bookmark::next_position(conn, &group_id)?;
+
+            let bookmark = Bookmark {
+                id: id_for(&path),
+                group_id,
+                name: filled(new.name).unwrap_or_else(|| name_for(&path)),
+                icon: filled(new.icon).unwrap_or_else(|| DEFAULT_ICON.to_string()),
+                color: filled(new.color),
+                path,
+                position: new.position.unwrap_or(last),
+                created_at: now,
+                updated_at: now,
+            };
+            bookmark
+                .insert(conn, "INSERT")
+                .ctx("Unable to add favorite")?;
+            renumber(conn, &bookmark.group_id)?;
+
+            Bookmark::with_id(conn, &bookmark.id)?.ok_or_else(|| {
+                Error::new(ErrorKind::Db, "Favorite was not created.")
+                    .at(bookmark.path)
+                    .into()
+            })
+        })
+    }
+
+    /// Removes a bookmark and closes the gap it leaves in its group.
+    pub fn remove_bookmark(&self, id: String) -> Result<()> {
+        self.run(|conn| {
+            let group_id = Bookmark::with_id(conn, &id)?
+                .map_or_else(|| DEFAULT_GROUP.to_string(), |bookmark| bookmark.group_id);
+            conn.execute("DELETE FROM bookmarks WHERE id = ?1", [&id])
+                .ctx("Unable to remove favorite")?;
+            renumber(conn, &group_id)
+        })
+    }
+
+    /// Moves a bookmark to `index` in `target_group` (its own group when that
+    /// is missing or unknown), and returns every bookmark. An unknown
+    /// bookmark changes nothing.
+    pub fn move_bookmark(
+        &self,
+        id: String,
+        target_group: Option<String>,
+        index: i64,
+    ) -> Result<Vec<Bookmark>> {
+        self.run(|conn| {
+            if let Some(moving) = Bookmark::with_id(conn, &id)? {
+                let target = BookmarkGroup::known(conn, target_group.as_deref())?
+                    .unwrap_or_else(|| moving.group_id.clone());
+                relocate(conn, &id, &moving.group_id, &target, index)?;
+            }
+
+            Bookmark::all(conn)
+        })
+    }
+}
+
+/// Takes bookmark `id` out of `source` and drops it at `index` in `target`,
+/// then renumbers both groups.
+fn relocate(conn: &Connection, id: &str, source: &str, target: &str, index: i64) -> Sql<()> {
+    let mut left = Bookmark::in_group(conn, source)?;
+    let Some(from) = left.iter().position(|bookmark| bookmark.id == id) else {
+        return Ok(());
+    };
+    let moving = left.remove(from);
+
+    let same_group = source == target;
+    let mut arrived = if same_group {
+        left.clone()
+    } else {
+        Bookmark::in_group(conn, target)?
+    };
+    let at = landing(index, arrived.len(), same_group.then_some(from));
+    arrived.insert(at, moving);
+
+    let now = now_secs();
+    with_tx(
+        conn,
+        (
+            "Unable to reorder favorites",
+            "Unable to save favorite order",
+        ),
+        |tx| {
+            if !same_group {
+                place(tx, source, &left, now)?;
+            }
+            place(tx, target, &arrived, now)
+        },
+    )
+}
+
+/// Where a moved bookmark lands among `others` when dropped at `index`.
+///
+/// The index is clamped to the list. Within its own group (`from` is where it
+/// was), the index still counts the bookmark itself, so one more slot is
+/// allowed, and moving down lands it before the bookmark that was at `index`.
+fn landing(index: i64, others: usize, from: Option<usize>) -> usize {
+    let slots = others + usize::from(from.is_some());
+    let at = index.clamp(0, slots as i64) as usize;
+
+    match from {
+        Some(from) if from < at => at - 1,
+        _ => at,
+    }
+}
+
+/// Renumbers one group's bookmarks in their current order.
+fn renumber(conn: &Connection, group_id: &str) -> Sql<()> {
+    let members = Bookmark::in_group(conn, group_id)?;
+    let now = now_secs();
+    with_tx(conn, "Unable to normalize favorite order", |tx| {
+        place(tx, group_id, &members, now)
+    })
+}
+
+/// Puts `members` in `group_id` at positions 0, 1, 2, … in the order given.
+fn place(conn: &Connection, group_id: &str, members: &[Bookmark], now: i64) -> Sql<()> {
+    for (position, bookmark) in members.iter().enumerate() {
+        conn.execute(
+            "UPDATE bookmarks SET group_id = ?1, position = ?2, updated_at = ?3 WHERE id = ?4",
+            params![group_id, position as i64, now, bookmark.id],
+        )
+        .ctx("Unable to reorder favorites")?;
+    }
+
+    Ok(())
+}
+
+/// A bookmark path, trimmed and without trailing slashes; `/` and `~` stay
+/// as they are. A blank path is refused.
+pub(super) fn clean_path(path: &str) -> Result<String> {
+    let trimmed = path.trim();
+
+    if trimmed.is_empty() {
+        return Err(Error::bad_path(path));
+    }
+
+    if trimmed == "/" || trimmed == "~" {
+        return Ok(trimmed.to_string());
+    }
+
+    Ok(trimmed.trim_end_matches('/').to_string())
+}
+
+/// The name a bookmark gets from its path: the last segment. With trailing
+/// slashes gone, `~` and an empty path (so `/` too) are "Home".
+pub(super) fn name_for(path: &str) -> String {
+    let path = path.trim_end_matches('/');
+
+    if path.is_empty() || path == "~" {
+        return "Home".to_string();
+    }
+
+    if let Some(rest) = path.strip_prefix("remote://") {
+        return rest
+            .split('/')
+            .rfind(|part| !part.is_empty())
+            .unwrap_or(rest)
+            .to_string();
+    }
+
+    path.split('/')
+        .rfind(|part| !part.is_empty() && *part != "~")
+        .unwrap_or(path)
+        .to_string()
+}
+
+/// A bookmark's id, from its path.
+pub(super) fn id_for(path: &str) -> String {
+    hashed_id("bookmark", path)
+}
+
+/// `prefix-` and a hash of `value` in hex.
+fn hashed_id(prefix: &str, value: impl Hash) -> String {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    format!("{prefix}-{:x}", hasher.finish())
+}
+
+/// The text trimmed, unless that leaves it blank.
+fn filled(value: Option<String>) -> Option<String> {
+    value
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}

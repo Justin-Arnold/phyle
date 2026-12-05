@@ -1,0 +1,141 @@
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::{assert_good_files_copied, item, plain, tree_with_a_broken_link};
+use crate::backend::scratch::Scratch;
+use crate::copier::{copy_parallel, Symlinks};
+use crate::error::{Error, ErrorKind};
+
+#[test]
+fn a_parallel_copy_reproduces_a_nested_tree_exactly() {
+    let root = Scratch::new("parallel-tree");
+    let src = root.join("src");
+    let dst = root.join("dst");
+    fs::create_dir_all(src.join("sub/deeper")).expect("nested src");
+
+    // Enough files for the workers to overlap, each with its own content so
+    // a mix-up would show.
+    for index in 0..120 {
+        let payload = format!("file-{index}-").repeat(64);
+        fs::write(src.join(format!("f{index}.bin")), &payload).expect("write file");
+    }
+    for index in 0..40 {
+        fs::write(
+            src.join("sub").join(format!("g{index}.bin")),
+            format!("g{index}"),
+        )
+        .expect("write sub file");
+    }
+    fs::write(src.join("sub/deeper/leaf.txt"), "leaf").expect("write leaf");
+    fs::set_permissions(src.join("f0.bin"), fs::Permissions::from_mode(0o640)).expect("chmod");
+
+    copy_parallel(&[plain(&src, &dst)], 8, |_progress| {}, |_path| Ok(())).expect("parallel copy");
+
+    for index in 0..120 {
+        let payload = format!("file-{index}-").repeat(64);
+        assert_eq!(
+            fs::read(dst.join(format!("f{index}.bin"))).expect("read copied file"),
+            payload.into_bytes(),
+            "f{index} content mismatch"
+        );
+    }
+    for index in 0..40 {
+        assert_eq!(
+            fs::read_to_string(dst.join("sub").join(format!("g{index}.bin")))
+                .expect("read sub file"),
+            format!("g{index}")
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(dst.join("sub/deeper/leaf.txt")).expect("read leaf"),
+        "leaf"
+    );
+    // Each file keeps its permissions here too.
+    assert_eq!(
+        fs::metadata(dst.join("f0.bin"))
+            .expect("dst meta")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o640
+    );
+}
+
+#[test]
+fn a_parallel_copy_carries_on_past_a_failed_item() {
+    let root = Scratch::new("parallel-continue");
+    let src = root.join("src");
+    let good_dst = root.join("good");
+    fs::create_dir_all(&src).expect("src");
+    for index in 0..10 {
+        fs::write(src.join(format!("f{index}.txt")), format!("c{index}")).expect("write");
+    }
+
+    let result = copy_parallel(
+        &[
+            // A missing source fails only its own item.
+            plain(&root.join("does-not-exist"), &root.join("missing-dst")),
+            plain(&src, &good_dst),
+        ],
+        4,
+        |_progress| {},
+        |_path| Ok(()),
+    );
+
+    assert!(result.is_err());
+    for index in 0..10 {
+        assert_eq!(
+            fs::read_to_string(good_dst.join(format!("f{index}.txt"))).expect("good copy"),
+            format!("c{index}")
+        );
+    }
+}
+
+#[test]
+fn a_parallel_copy_stops_on_a_cancel() {
+    let root = Scratch::new("parallel-cancel");
+    let src = root.join("src");
+    let dst = root.join("dst");
+    fs::create_dir_all(&src).expect("src");
+    for index in 0..40 {
+        fs::write(src.join(format!("f{index}.txt")), "data").expect("write");
+    }
+
+    let calls = AtomicUsize::new(0);
+    let result = copy_parallel(
+        &[plain(&src, &dst)],
+        4,
+        |_progress| {},
+        |_path| {
+            if calls.fetch_add(1, Ordering::Relaxed) > 2 {
+                Err(Error::new(ErrorKind::Cancelled, "cancelled"))
+            } else {
+                Ok(())
+            }
+        },
+    );
+
+    assert_eq!(
+        result.expect_err("cancelled copy should error").kind,
+        ErrorKind::Cancelled
+    );
+}
+
+#[test]
+fn one_bad_file_in_a_tree_leaves_the_rest_copied_in_parallel() {
+    let root = Scratch::new("within-tree-par");
+    let src = root.join("src");
+    let dst = root.join("dst");
+    tree_with_a_broken_link(&src);
+
+    let result = copy_parallel(
+        &[item(&src, &dst, false, Symlinks::Follow)],
+        4,
+        |_| {},
+        |_| Ok(()),
+    );
+
+    assert!(result.is_err(), "the broken link should be reported");
+    assert_good_files_copied(&dst);
+}

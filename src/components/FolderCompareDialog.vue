@@ -320,7 +320,7 @@ async function runSync() {
     store.completeQueueJob(jobId, 'Folders synced');
     await refreshAfterSync();
   } catch (err) {
-    if (err?.code === 'operation_cancelled') {
+    if (err?.code === 'cancelled') {
       store.cancelQueueJobDone(jobId);
       await refreshAfterSync();
     } else {

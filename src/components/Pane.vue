@@ -1808,7 +1808,7 @@ async function runQueuedArchive({ paths, destination, options, overwrite, label,
     await refreshDirectories(refreshPaths);
     store.completeQueueJob(jobId, successDetail);
   } catch (error) {
-    if (error?.code === 'operation_cancelled') {
+    if (error?.code === 'cancelled') {
       store.cancelQueueJobDone(jobId);
       return;
     }
@@ -1842,7 +1842,7 @@ async function runQueuedUnarchive({ paths, destinationDirectory, label, refreshP
     await refreshDirectories(refreshPaths);
     store.completeQueueJob(jobId, 'Archive extracted');
   } catch (error) {
-    if (error?.code === 'operation_cancelled') {
+    if (error?.code === 'cancelled') {
       store.cancelQueueJobDone(jobId);
       return;
     }

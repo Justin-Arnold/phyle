@@ -1,0 +1,107 @@
+//! Tests for placing a path on its storage medium.
+
+use super::*;
+
+fn temp_root(label: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!(
+        "phyle-storage-{label}-{}-{}",
+        std::process::id(),
+        crate::paths::nonce(10)
+    ));
+    std::fs::create_dir_all(&root).expect("create temp root");
+    root
+}
+
+#[test]
+fn remote_paths_classify_as_remote() {
+    assert_eq!(Medium::of("remote://volume/dir"), Medium::Remote);
+}
+
+#[test]
+fn a_bare_remote_scheme_classifies_as_remote() {
+    assert_eq!(Medium::of("remote://"), Medium::Remote);
+}
+
+#[test]
+fn concurrency_defaults_are_sane() {
+    assert_eq!(Medium::Spinning.usual_workers(), 1);
+    assert!(Medium::Flash.usual_workers() > 1);
+    assert!(Medium::Remote.usual_workers() >= Medium::Flash.usual_workers());
+    assert!(Medium::Unknown.usual_workers() >= 1);
+}
+
+#[test]
+fn each_storage_class_has_a_fixed_default_concurrency() {
+    assert_eq!(Medium::Spinning.usual_workers(), 1);
+    assert_eq!(Medium::Flash.usual_workers(), 4);
+    assert_eq!(Medium::Remote.usual_workers(), 8);
+    assert_eq!(Medium::Unknown.usual_workers(), 2);
+}
+
+#[test]
+fn a_concurrency_override_only_lowers_the_default_and_never_below_one() {
+    assert_eq!(Medium::Flash.workers(None), 4);
+    assert_eq!(Medium::Flash.workers(Some(2)), 2);
+    assert_eq!(Medium::Flash.workers(Some(0)), 1);
+    assert_eq!(Medium::Remote.workers(Some(100)), 8);
+    assert_eq!(Medium::Spinning.workers(Some(4)), 1);
+    assert_eq!(Medium::Unknown.workers(Some(1)), 1);
+}
+
+#[test]
+fn non_block_sources_are_unclassified() {
+    assert_eq!(is_rotational("tmpfs"), None);
+    assert_eq!(is_rotational("nfs.example:/export"), None);
+    assert_eq!(is_rotational("overlay"), None);
+}
+
+#[test]
+fn a_missing_block_device_is_unclassified() {
+    assert_eq!(is_rotational("/dev/phyle-test-missing0"), None);
+}
+
+#[test]
+fn rotational_flags_read_zero_as_solid_and_one_as_rotational() {
+    let root = temp_root("rotational");
+    let file = root.join("rotational");
+
+    for (contents, expected) in [
+        ("0\n", Some(false)),
+        ("1\n", Some(true)),
+        (" 1 ", Some(true)),
+        ("2\n", None),
+        ("", None),
+    ] {
+        std::fs::write(&file, contents).expect("write flag");
+        assert_eq!(rotational_flag(&file), expected, "{contents:?}");
+    }
+    assert_eq!(rotational_flag(&root.join("missing")), None);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_missing_path_resolves_to_its_nearest_existing_ancestor() {
+    let root = temp_root("resolve");
+    let canonical_root = std::fs::canonicalize(&root).expect("canonical root");
+    let target = root.join("target");
+    let link = root.join("link");
+    std::fs::create_dir_all(&target).expect("create target");
+    std::os::unix::fs::symlink(&target, &link).expect("create link");
+
+    assert_eq!(
+        nearest_existing(&root.join("not/yet/created.txt")),
+        canonical_root
+    );
+    assert_eq!(nearest_existing(&root), canonical_root);
+    assert_eq!(
+        nearest_existing(&link.join("new.txt")),
+        canonical_root.join("target")
+    );
+    assert_eq!(
+        nearest_existing(Path::new("phyle-no-such-dir/child")),
+        PathBuf::from("phyle-no-such-dir/child")
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}

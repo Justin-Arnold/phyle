@@ -1,0 +1,148 @@
+//! Creating archives: the request is checked and its sources measured, then
+//! one walk over them feeds a zip, tar (plain, gzip or zstd) or 7z writer.
+
+mod sevenz;
+mod tar;
+mod target;
+mod walk;
+mod zip;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::measure;
+use super::progress::Meter;
+use super::{PackFormat, PackLevel};
+use crate::error::{Error, ErrorKind, Result};
+use crate::model::Progress;
+use crate::paths;
+
+pub(super) use walk::{Sink, Walker};
+
+/// How to create an archive. A field the request leaves out takes its value
+/// from [`PackOptions::default`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PackOptions {
+    pub format: PackFormat,
+    pub compression_level: PackLevel,
+    /// Whether a lone folder goes in as itself rather than as its children.
+    pub include_top_level_directory: bool,
+    pub password: Option<String>,
+}
+
+impl Default for PackOptions {
+    fn default() -> Self {
+        Self {
+            format: PackFormat::default(),
+            compression_level: PackLevel::default(),
+            include_top_level_directory: true,
+            password: None,
+        }
+    }
+}
+
+impl PackOptions {
+    /// These options with the password trimmed, and dropped when blank.
+    fn trimmed(&self) -> Self {
+        Self {
+            password: self
+                .password
+                .as_deref()
+                .map(str::trim)
+                .filter(|password| !password.is_empty())
+                .map(str::to_string),
+            ..self.clone()
+        }
+    }
+}
+
+/// Writes entries in one format, then completes the archive.
+trait Writer: Sink {
+    fn finish(self: Box<Self>, destination: &Path) -> Result<()>;
+}
+
+/// Writes `paths` into a new archive at `destination`, reporting progress
+/// and stopping when `should_cancel` says so. A cancelled archive is removed.
+pub fn pack<F, C>(
+    paths: &[String],
+    destination: &str,
+    overwrite: bool,
+    options: &PackOptions,
+    mut on_progress: F,
+    mut should_cancel: C,
+) -> Result<()>
+where
+    F: FnMut(Progress),
+    C: FnMut() -> bool,
+{
+    if paths.is_empty() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "Select at least one item to archive.",
+        ));
+    }
+
+    let sources = paths
+        .iter()
+        .map(|path| paths::expand(path))
+        .collect::<Result<Vec<_>>>()?;
+    let destination = paths::expand(destination)?;
+    let options = options.trimmed();
+
+    if options.password.is_some() && !options.format.takes_password() {
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            "Password protection is currently supported for ZIP and 7Z archives only.",
+        )
+        .at(destination.to_string_lossy().into_owned()));
+    }
+
+    target::prepare(&sources, &destination, overwrite, options.format)?;
+
+    let mut meter = Meter::new(&mut on_progress, &mut should_cancel);
+    meter.check(Some(&destination))?;
+    meter.report(Some(&destination), true);
+    let keep_top = options.include_top_level_directory;
+    let tally = measure::sources(&sources, keep_top, &mut meter)?;
+
+    if tally.entries == 0 {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "No archiveable files or folders were found.",
+        ));
+    }
+
+    meter.set_totals(tally);
+    meter.report(None, true);
+
+    let written = write(&sources, &destination, &options, &mut meter);
+
+    if matches!(&written, Err(error) if error.kind == ErrorKind::Cancelled) {
+        let _ = fs::remove_file(&destination);
+    }
+
+    written
+}
+
+fn write(
+    sources: &[PathBuf],
+    destination: &Path,
+    options: &PackOptions,
+    meter: &mut Meter<'_>,
+) -> Result<()> {
+    let mut writer: Box<dyn Writer> = match options.format {
+        PackFormat::Zip => Box::new(zip::ZipSink::create(destination, options)?),
+        PackFormat::SevenZ => Box::new(sevenz::SevenZSink::create(destination, options)?),
+        format @ (PackFormat::Tar | PackFormat::TarGz | PackFormat::TarZst) => Box::new(
+            tar::TarSink::create(destination, format, options.compression_level)?,
+        ),
+    };
+
+    Walker::new(&mut *writer, meter).write(sources, options.include_top_level_directory)?;
+    writer.finish(destination)?;
+    meter.complete();
+    Ok(())
+}

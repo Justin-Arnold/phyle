@@ -100,12 +100,12 @@ test('safe retry includes only clean failed, cancelled, and not-started items', 
 test('sudo permits an affected permission failure only for idempotent delete', () => {
   const partialDelete = result(0, 'partial', {
     affected: true,
-    errors: [{ code: 'permission_denied', message: 'Permission denied', path: '/protected' }],
+    errors: [{ code: 'denied', message: 'Permission denied', path: '/protected' }],
   });
 
-  assert.equal(isSafeSudoRetryFileOperationItem('delete_items', partialDelete), true);
-  assert.equal(isSafeSudoRetryFileOperationItem('copy_items', partialDelete), false);
-  assert.equal(isSafeSudoRetryFileOperationItem('move_items', partialDelete), false);
+  assert.equal(isSafeSudoRetryFileOperationItem('items_delete', partialDelete), true);
+  assert.equal(isSafeSudoRetryFileOperationItem('items_copy', partialDelete), false);
+  assert.equal(isSafeSudoRetryFileOperationItem('items_move', partialDelete), false);
 });
 
 test('preserves a lone permission error code, message, and path', () => {
@@ -116,7 +116,7 @@ test('preserves a lone permission error code, message, and path', () => {
       result(1, 'failed', {
         affected: false,
         errors: [{
-          code: 'permission_denied',
+          code: 'denied',
           message: 'Permission denied',
           path: '/protected/file.txt',
         }],
@@ -125,7 +125,7 @@ test('preserves a lone permission error code, message, and path', () => {
   };
   const error = buildFileOperationBatchError(batch);
 
-  assert.equal(error.code, 'permission_denied');
+  assert.equal(error.code, 'denied');
   assert.equal(error.message, 'Permission denied');
   assert.equal(error.path, '/protected/file.txt');
   assert.deepEqual(error.batch, batch);
@@ -136,14 +136,14 @@ test('cancellation dominates other failures in the aggregate error', () => {
     items: [
       result(0, 'failed', {
         affected: false,
-        errors: [{ code: 'permission_denied', message: 'Permission denied', path: '/a' }],
+        errors: [{ code: 'denied', message: 'Permission denied', path: '/a' }],
       }),
       result(1, 'cancelled', { affected: false }),
     ],
   };
   const error = buildFileOperationBatchError(batch);
 
-  assert.equal(error.code, 'operation_cancelled');
+  assert.equal(error.code, 'cancelled');
   assert.equal(error.message, 'File operation cancelled.');
   assert.equal(error.batch.cancelled, true);
   assert.equal(error.batch.items.length, 2);
@@ -154,7 +154,7 @@ test('uses a partial-failure error when more than one underlying error remains',
     items: [
       result(0, 'failed', {
         affected: false,
-        errors: [{ code: 'permission_denied', message: 'Permission denied', path: '/a' }],
+        errors: [{ code: 'denied', message: 'Permission denied', path: '/a' }],
       }),
       result(1, 'failed', {
         affected: false,

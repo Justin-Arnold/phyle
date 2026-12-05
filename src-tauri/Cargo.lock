@@ -4125,6 +4125,7 @@ dependencies = [
  "openssh",
  "openssh-sftp-client",
  "pdf-extract",
+ "percent-encoding",
  "quick-xml 0.39.4",
  "rand 0.9.4",
  "regex",

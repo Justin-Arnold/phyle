@@ -1,0 +1,87 @@
+//! Archives: browsing zip, tar, tar.gz, tar.zst and 7z files and copying
+//! entries out of them, and creating and unpacking whole archives.
+
+mod browse;
+mod copy_out;
+mod create;
+mod entry;
+mod error;
+mod format;
+mod measure;
+mod progress;
+mod read;
+mod stage;
+pub mod task;
+mod unpack;
+mod uri;
+
+#[cfg(test)]
+mod tests;
+
+use std::path::{Path, PathBuf};
+
+use crate::error::{Error, ErrorKind, Result};
+use crate::model::{Entry, EntryDetails};
+
+pub use create::{pack, PackOptions};
+pub use format::{PackFormat, PackLevel};
+pub use unpack::unpack;
+
+/// An entry inside an archive file: `archive://<file>!/<inner path>`. An
+/// empty inner path is the archive's root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveRef {
+    file: PathBuf,
+    inner: String,
+}
+
+impl ArchiveRef {
+    /// Reads an `archive://` URI. A malformed one, with a bad percent escape,
+    /// a `..` component or no archive file, is not an archive entry.
+    pub fn parse(uri: &str) -> Option<Self> {
+        uri::parse(uri)
+    }
+
+    /// The archive file.
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
+    /// The entry's path inside the archive, `/`-separated.
+    pub fn inner(&self) -> &str {
+        &self.inner
+    }
+
+    /// The entry's children, when it is a folder.
+    pub fn list(&self) -> Result<Vec<Entry>> {
+        browse::list(self)
+    }
+
+    pub fn details(&self) -> Result<EntryDetails> {
+        browse::details(self)
+    }
+
+    /// Extracts the entry, a file, to a temporary file and returns its path.
+    pub fn materialize(&self) -> Result<PathBuf> {
+        copy_out::materialize(self)
+    }
+
+    /// Extracts the entry, file or folder, to `destination`.
+    pub fn extract_to(&self, destination: &Path, overwrite: bool) -> Result<()> {
+        copy_out::extract(self, destination, overwrite)
+    }
+
+    /// The entry's own `archive://` URI.
+    fn uri(&self) -> String {
+        uri::compose(&self.file, &self.inner)
+    }
+}
+
+/// The error for a change inside an archive, which can only be read.
+pub fn read_only(path: &str) -> Error {
+    Error::new(
+        ErrorKind::ReadOnly,
+        "Archive browsing is read-only. Copy items out of the archive instead.",
+    )
+    .at(path)
+}

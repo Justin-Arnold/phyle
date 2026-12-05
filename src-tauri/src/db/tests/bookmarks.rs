@@ -1,0 +1,444 @@
+//! Bookmarks: the starter set, adding and removing them, and how their names
+//! and paths are tidied. Also the fixtures the move and group tests share.
+
+use super::{fresh, raw, read_meta, Scratch};
+use crate::db::bookmarks::{clean_path, id_for, name_for, Bookmark, SEEDED};
+use crate::db::{Db, NewBookmark};
+use crate::error::ErrorKind;
+
+/// A bookmark for `path` with every other value left to its default.
+pub(super) fn new_bookmark(path: &str) -> NewBookmark {
+    NewBookmark {
+        group_id: None,
+        name: None,
+        path: path.to_string(),
+        icon: None,
+        color: None,
+        position: None,
+    }
+}
+
+pub(super) fn new_bookmark_in(path: &str, name: &str, group_id: &str) -> NewBookmark {
+    NewBookmark {
+        group_id: Some(group_id.to_string()),
+        name: Some(name.to_string()),
+        ..new_bookmark(path)
+    }
+}
+
+/// The names and positions in one group, as listed.
+pub(super) fn positions_in(store: &Db, group_id: &str) -> Vec<(String, i64)> {
+    store
+        .bookmarks()
+        .expect("list bookmarks")
+        .into_iter()
+        .filter(|bookmark| bookmark.group_id == group_id)
+        .map(|bookmark| (bookmark.name, bookmark.position))
+        .collect()
+}
+
+/// The names at positions 0, 1, 2, …
+pub(super) fn numbered(names: &[&str]) -> Vec<(String, i64)> {
+    names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| (name.to_string(), index as i64))
+        .collect()
+}
+
+#[test]
+fn a_fresh_store_has_the_favorites_group_and_four_starter_bookmarks() {
+    let scratch = Scratch::new("seed-defaults");
+    let store = fresh(&scratch);
+
+    let groups = store.bookmark_groups().expect("list groups");
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].id, "favorites");
+    assert_eq!(groups[0].name, "Favorites");
+    assert_eq!(groups[0].position, 0);
+
+    let bookmarks = store
+        .bookmarks()
+        .expect("list bookmarks")
+        .into_iter()
+        .map(|bookmark| {
+            (
+                bookmark.id,
+                bookmark.group_id,
+                bookmark.name,
+                bookmark.path,
+                bookmark.icon,
+                bookmark.color,
+                bookmark.position,
+            )
+        })
+        .collect::<Vec<_>>();
+    let expected = [
+        ("bookmark-home", "Home", "~", "home", "#f5a22a", 0),
+        (
+            "bookmark-desktop",
+            "Desktop",
+            "~/Desktop",
+            "columns",
+            "#f5a22a",
+            1,
+        ),
+        (
+            "bookmark-documents",
+            "Documents",
+            "~/Documents",
+            "folder",
+            "#5ca8ff",
+            2,
+        ),
+        (
+            "bookmark-downloads",
+            "Downloads",
+            "~/Downloads",
+            "download",
+            "#31db68",
+            3,
+        ),
+    ]
+    .into_iter()
+    .map(|(id, name, path, icon, color, position)| {
+        (
+            id.to_string(),
+            "favorites".to_string(),
+            name.to_string(),
+            path.to_string(),
+            icon.to_string(),
+            Some(color.to_string()),
+            position,
+        )
+    })
+    .collect::<Vec<_>>();
+    assert_eq!(bookmarks, expected);
+
+    assert_eq!(SEEDED, "bookmarks:seeded");
+    assert_eq!(read_meta(&store, SEEDED).as_deref(), Some("1"));
+}
+
+#[test]
+fn the_starter_bookmarks_are_added_only_once_even_after_they_are_removed() {
+    let scratch = Scratch::new("seed-once");
+
+    {
+        let store = fresh(&scratch);
+        for bookmark in store.bookmarks().expect("list bookmarks") {
+            store.remove_bookmark(bookmark.id).expect("remove bookmark");
+        }
+        assert!(store.bookmarks().expect("list bookmarks").is_empty());
+    }
+
+    let reopened = fresh(&scratch);
+    assert!(reopened
+        .bookmarks()
+        .expect("list bookmarks after reopen")
+        .is_empty());
+    assert_eq!(
+        reopened
+            .bookmark_groups()
+            .expect("list groups after reopen")
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn the_default_group_is_recreated_on_every_open() {
+    let scratch = Scratch::new("seed-group-every-open");
+
+    {
+        let store = fresh(&scratch);
+        raw(&store)
+            .execute("DELETE FROM bookmark_groups WHERE id = 'favorites'", [])
+            .expect("delete default group");
+        assert!(store.bookmark_groups().expect("list groups").is_empty());
+    }
+
+    let reopened = fresh(&scratch);
+    let groups = reopened.bookmark_groups().expect("list groups");
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].id, "favorites");
+    assert_eq!(groups[0].name, "Favorites");
+    assert_eq!(groups[0].position, 0);
+    assert_eq!(reopened.bookmarks().expect("list bookmarks").len(), 4);
+}
+
+#[test]
+fn adding_a_bookmark_trims_the_path_and_fills_in_name_icon_and_group() {
+    let scratch = Scratch::new("favorite-defaults");
+    let store = fresh(&scratch);
+
+    let added = store
+        .add_bookmark(new_bookmark("  /tmp/projects/  "))
+        .expect("add bookmark");
+
+    assert_eq!(added.path, "/tmp/projects");
+    assert_eq!(added.name, "projects");
+    assert_eq!(added.icon, "folder");
+    assert_eq!(added.color, None);
+    assert_eq!(added.group_id, "favorites");
+    assert_eq!(added.position, 4);
+    assert_eq!(added.id, id_for("/tmp/projects"));
+    assert!(added.id.starts_with("bookmark-"));
+    assert!(added.created_at > 0);
+    assert_eq!(
+        positions_in(&store, "favorites"),
+        numbered(&["Home", "Desktop", "Documents", "Downloads", "projects"])
+    );
+}
+
+#[test]
+fn adding_a_bookmark_trims_name_icon_and_color_and_treats_blank_ones_as_missing() {
+    let scratch = Scratch::new("favorite-trimming");
+    let store = fresh(&scratch);
+
+    let named = store
+        .add_bookmark(NewBookmark {
+            group_id: Some("   ".to_string()),
+            name: Some("  Code  ".to_string()),
+            path: "/srv/code".to_string(),
+            icon: Some("  star ".to_string()),
+            color: Some("  #ff0000 ".to_string()),
+            position: None,
+        })
+        .expect("add named bookmark");
+    assert_eq!(named.name, "Code");
+    assert_eq!(named.icon, "star");
+    assert_eq!(named.color.as_deref(), Some("#ff0000"));
+    assert_eq!(named.group_id, "favorites");
+
+    let blank = store
+        .add_bookmark(NewBookmark {
+            group_id: Some("no-such-group".to_string()),
+            name: Some("   ".to_string()),
+            path: "/srv/blank".to_string(),
+            icon: Some(" ".to_string()),
+            color: Some("  ".to_string()),
+            position: None,
+        })
+        .expect("add blank bookmark");
+    assert_eq!(blank.name, "blank");
+    assert_eq!(blank.icon, "folder");
+    assert_eq!(blank.color, None);
+    assert_eq!(blank.group_id, "favorites");
+}
+
+#[test]
+fn adding_a_bookmark_for_a_saved_path_returns_the_saved_one_unchanged() {
+    let scratch = Scratch::new("favorite-duplicate");
+    let store = fresh(&scratch);
+    let work = store.add_group("Work".to_string()).expect("add group");
+
+    let first = store
+        .add_bookmark(NewBookmark {
+            name: Some("Projects".to_string()),
+            ..new_bookmark("/tmp/projects")
+        })
+        .expect("add bookmark");
+    let duplicate = store
+        .add_bookmark(NewBookmark {
+            group_id: Some(work.id.clone()),
+            name: Some("Other".to_string()),
+            path: "/tmp/projects/".to_string(),
+            icon: Some("star".to_string()),
+            color: Some("#000000".to_string()),
+            position: Some(0),
+        })
+        .expect("add duplicate bookmark");
+
+    assert_eq!(duplicate.id, first.id);
+    assert_eq!(duplicate.name, "Projects");
+    assert_eq!(duplicate.icon, "folder");
+    assert_eq!(duplicate.color, None);
+    assert_eq!(duplicate.group_id, "favorites");
+    assert_eq!(store.bookmarks().expect("list bookmarks").len(), 5);
+
+    let home = store
+        .add_bookmark(new_bookmark("~/"))
+        .expect("add home again");
+    assert_eq!(home.id, "bookmark-home");
+    assert_eq!(store.bookmarks().expect("list bookmarks").len(), 5);
+}
+
+#[test]
+fn adding_a_bookmark_with_a_blank_path_is_refused() {
+    let scratch = Scratch::new("favorite-blank-path");
+    let store = fresh(&scratch);
+
+    let error = store
+        .add_bookmark(new_bookmark("   "))
+        .expect_err("a blank path should be refused");
+
+    assert_eq!(error.kind, ErrorKind::InvalidPath);
+    assert_eq!(error.message, "Path is empty or invalid.");
+    assert_eq!(error.path.as_deref(), Some("   "));
+    assert_eq!(store.bookmarks().expect("list bookmarks").len(), 4);
+}
+
+#[test]
+fn a_bookmark_of_only_slashes_saves_an_empty_path_named_home() {
+    let scratch = Scratch::new("favorite-only-slashes");
+    let store = fresh(&scratch);
+
+    let added = store
+        .add_bookmark(new_bookmark("///"))
+        .expect("add slashes bookmark");
+
+    assert_eq!(added.path, "");
+    assert_eq!(added.name, "Home");
+}
+
+#[test]
+fn a_bookmark_of_the_root_folder_is_named_home() {
+    let scratch = Scratch::new("favorite-root");
+    let store = fresh(&scratch);
+
+    let added = store
+        .add_bookmark(new_bookmark("/"))
+        .expect("add root bookmark");
+
+    assert_eq!(added.path, "/");
+    assert_eq!(added.name, "Home");
+}
+
+#[test]
+fn bookmark_names_come_from_the_last_path_segment() {
+    assert_eq!(name_for("~"), "Home");
+    assert_eq!(name_for(""), "Home");
+    assert_eq!(name_for("/"), "Home");
+    assert_eq!(name_for("~/Music"), "Music");
+    assert_eq!(name_for("/tmp/projects/"), "projects");
+    assert_eq!(name_for("relative/dir"), "dir");
+    assert_eq!(name_for("remote://nas/media/films"), "films");
+    assert_eq!(name_for("remote://nas"), "nas");
+    assert_eq!(name_for("remote://nas/"), "nas");
+    assert_eq!(name_for("~/~"), "~/~");
+}
+
+#[test]
+fn bookmark_paths_are_trimmed_and_lose_trailing_slashes_except_root_and_home() {
+    assert_eq!(clean_path(" /tmp/a/ ").expect("path"), "/tmp/a");
+    assert_eq!(clean_path("/tmp/a//").expect("path"), "/tmp/a");
+    assert_eq!(clean_path(" / ").expect("path"), "/");
+    assert_eq!(clean_path("~").expect("path"), "~");
+    assert_eq!(clean_path("~/").expect("path"), "~");
+    assert_eq!(clean_path("remote://nas/").expect("path"), "remote://nas");
+    assert!(clean_path("").is_err());
+}
+
+#[test]
+fn a_bookmark_added_at_a_position_is_placed_by_it_then_renumbered() {
+    let scratch = Scratch::new("favorite-explicit-order");
+    let store = fresh(&scratch);
+
+    let first = store
+        .add_bookmark(NewBookmark {
+            name: Some("Alpha".to_string()),
+            position: Some(-5),
+            ..new_bookmark("/tmp/alpha")
+        })
+        .expect("add alpha");
+    assert_eq!(first.position, 0);
+
+    let tied = store
+        .add_bookmark(NewBookmark {
+            name: Some("Charlie".to_string()),
+            position: Some(1),
+            ..new_bookmark("/tmp/charlie")
+        })
+        .expect("add charlie");
+    assert_eq!(tied.position, 1);
+
+    assert_eq!(
+        positions_in(&store, "favorites"),
+        numbered(&[
+            "Alpha",
+            "Charlie",
+            "Home",
+            "Desktop",
+            "Documents",
+            "Downloads"
+        ])
+    );
+}
+
+#[test]
+fn removing_a_bookmark_renumbers_the_rest_of_its_group() {
+    let scratch = Scratch::new("favorite-remove");
+    let store = fresh(&scratch);
+
+    store
+        .remove_bookmark("bookmark-desktop".to_string())
+        .expect("remove desktop");
+
+    assert_eq!(
+        positions_in(&store, "favorites"),
+        numbered(&["Home", "Documents", "Downloads"])
+    );
+}
+
+#[test]
+fn removing_an_unknown_bookmark_changes_nothing() {
+    let scratch = Scratch::new("favorite-remove-unknown");
+    let store = fresh(&scratch);
+
+    store
+        .remove_bookmark("bookmark-missing".to_string())
+        .expect("remove unknown bookmark");
+
+    assert_eq!(
+        positions_in(&store, "favorites"),
+        numbered(&["Home", "Desktop", "Documents", "Downloads"])
+    );
+}
+
+#[test]
+fn bookmarks_are_listed_in_group_id_order_not_group_position() {
+    let scratch = Scratch::new("favorite-list-order");
+    let store = fresh(&scratch);
+    let work = store.add_group("Work".to_string()).expect("add group");
+    assert!(work.id.starts_with("bookmark-group-"));
+    assert_eq!(work.position, 1);
+    store
+        .add_bookmark(new_bookmark_in("/srv/work", "Work Files", &work.id))
+        .expect("add work bookmark");
+
+    let names = store
+        .bookmarks()
+        .expect("list bookmarks")
+        .into_iter()
+        .map(|bookmark| bookmark.name)
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        names,
+        vec!["Work Files", "Home", "Desktop", "Documents", "Downloads"]
+    );
+}
+
+#[test]
+fn listing_one_group_returns_only_its_bookmarks_in_order() {
+    let scratch = Scratch::new("favorite-list-in-group");
+    let store = fresh(&scratch);
+    let work = store.add_group("Work".to_string()).expect("add group");
+    store
+        .add_bookmark(new_bookmark_in("/srv/b", "beta", &work.id))
+        .expect("add beta");
+    store
+        .add_bookmark(new_bookmark_in("/srv/a", "Alpha", &work.id))
+        .expect("add alpha");
+
+    let conn = raw(&store);
+    let in_work = Bookmark::in_group(&conn, &work.id)
+        .expect("list work bookmarks")
+        .into_iter()
+        .map(|bookmark| (bookmark.name, bookmark.position))
+        .collect::<Vec<_>>();
+    let in_missing = Bookmark::in_group(&conn, "missing").expect("list missing group");
+
+    assert_eq!(in_work, numbered(&["beta", "Alpha"]));
+    assert!(in_missing.is_empty());
+}
