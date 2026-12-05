@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -15,7 +16,27 @@ fn run_carry(
     destination: &Path,
     always_stage: bool,
 ) -> Output {
-    let output = Command::new("sh")
+    run_carry_with(action, overwrite, source, destination, always_stage, None)
+}
+
+/// Runs the script with `tools` first on `PATH`, when given.
+fn run_carry_with(
+    action: &str,
+    overwrite: bool,
+    source: &Path,
+    destination: &Path,
+    always_stage: bool,
+    tools: Option<&Path>,
+) -> Output {
+    let mut command = Command::new("sh");
+    if let Some(tools) = tools {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut folders = vec![tools.to_path_buf()];
+        folders.extend(std::env::split_paths(&path));
+        command.env("PATH", std::env::join_paths(folders).expect("join PATH"));
+    }
+
+    let output = command
         .arg("-c")
         .arg(CARRY_SCRIPT)
         .arg("phyle-carry-test")
@@ -85,6 +106,79 @@ fn a_failed_staged_copy_keeps_the_destination_and_leaves_no_stage() {
         b"keep me"
     );
     assert!(stages(&folder).is_empty());
+}
+
+/// A folder holding an `mv` that acts like coreutils 9.2 to 9.4: with `-n`,
+/// skipping an existing destination is an error.
+fn mv_failing_on_skip(folder: &Path) -> PathBuf {
+    let real = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|folder| folder.join("mv"))
+        .find(|candidate| candidate.is_file())
+        .expect("mv on PATH");
+    let tools = folder.join("tools");
+    fs::create_dir(&tools).expect("make tools folder");
+    let fake = tools.join("mv");
+    fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\n\"{}\" \"$@\" || exit\nif [ \"$1\" = -n ] && [ -e \"$4\" ]; then\n  echo \"mv: not replacing '$5'\" >&2\n  exit 1\nfi\n",
+            real.display()
+        ),
+    )
+    .expect("write fake mv");
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).expect("make fake mv runnable");
+    tools
+}
+
+#[test]
+fn placing_without_replacing_reports_the_destination_when_mv_fails_on_skip() {
+    let folder = Scratch::new("sudo-no-clobber-failing-mv");
+    let source = folder.join("source");
+    let destination = folder.join("destination");
+    fs::write(&source, b"new").expect("write source");
+    fs::write(&destination, b"existing").expect("write destination");
+    let tools = mv_failing_on_skip(&folder);
+
+    let output = run_carry_with("copy", false, &source, &destination, true, Some(&tools));
+
+    assert!(
+        output.stderr().contains("mv: not replacing"),
+        "the fake mv ran"
+    );
+    assert!(output.stderr().contains("PHYLE_DESTINATION_EXISTS"));
+    assert_eq!(output.status.code(), Some(73));
+    assert_eq!(
+        fs::read(&destination).expect("read destination"),
+        b"existing"
+    );
+    assert!(stages(&folder).is_empty());
+}
+
+#[test]
+fn a_failed_rename_without_replacing_keeps_mvs_own_error() {
+    // Root ignores folder permissions, so the rename would succeed.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+
+    let folder = Scratch::new("sudo-no-clobber-locked-folder");
+    let source = folder.join("source");
+    let locked = folder.join("locked");
+    let destination = locked.join("destination");
+    fs::write(&source, b"new").expect("write source");
+    fs::create_dir(&locked).expect("make locked folder");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).expect("lock folder");
+
+    let output = run_carry("move", false, &source, &destination, false);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("unlock folder");
+
+    assert!(!output.status.success());
+    assert_ne!(output.status.code(), Some(73));
+    assert!(!output.stderr().contains("PHYLE_DESTINATION_EXISTS"));
+    assert!(source.exists(), "the source stays");
 }
 
 #[test]

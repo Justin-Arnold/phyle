@@ -48,11 +48,16 @@ place() {
     return
   fi
 
-  mv -n -T -- "$item" "$to"
-  if present "$item"; then
+  # coreutils 9.2 to 9.4 make `mv -n` fail when it skips an existing
+  # destination; other releases skip quietly. Either way the item is left
+  # where it was, so that is what decides.
+  status=0
+  mv -n -T -- "$item" "$to" || status=$?
+  if present "$item" && { [ "$status" -eq 0 ] || present "$to"; }; then
     echo "PHYLE_DESTINATION_EXISTS" >&2
     return 73
   fi
+  return "$status"
 }
 
 if [ -d "$from" ] && [ ! -L "$from" ]; then
