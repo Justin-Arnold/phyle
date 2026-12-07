@@ -235,10 +235,17 @@ async function loadPreview() {
   }
 
   if (isImageEntry(item) && isLocalFile.value) {
-    // Local files load straight from the asset protocol; remote files have no
-    // asset URL, so pull the bytes and render them from an object URL.
+    // Local files stream from the media server; remote files are read whole
+    // and shown from an object URL.
     if (!isRemotePath(item.path)) {
-      imageUrl.value = localFileAssetUrl(item.path);
+      try {
+        const url = await localFileAssetUrl(item.path);
+        if (token === loadVersion) {
+          imageUrl.value = url;
+        }
+      } catch {
+        // Leave imageUrl empty so the generic icon view is shown.
+      }
       return;
     }
 
@@ -274,12 +281,10 @@ async function loadPreview() {
     try {
       const url = await createMediaStreamUrl(item.path);
       if (token === loadVersion) {
-        mediaUrl.value = url || localFileAssetUrl(item.path);
+        mediaUrl.value = url;
       }
     } catch {
-      if (token === loadVersion) {
-        mediaUrl.value = localFileAssetUrl(item.path);
-      }
+      // Leave mediaUrl empty so the generic icon view is shown.
     }
     return;
   }

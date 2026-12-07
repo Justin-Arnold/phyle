@@ -38,11 +38,15 @@ pub async fn bytes(remotes: &Remotes, path: String, max_bytes: Option<u64>) -> R
     jobs::blocking(move || read_whole(&path, requested)).await
 }
 
-/// A `http://127.0.0.1` URL the webview can stream `path` from. A remote
-/// file is downloaded first.
+/// A `http://127.0.0.1` URL the webview can stream `path` from. A file on a
+/// remote mounted on this machine, such as an SMB share, is read where it
+/// is; one on any other remote is downloaded first.
 pub async fn stream_url(server: &MediaServer, remotes: &Remotes, path: String) -> Result<String> {
     if let Some(remote) = RemotePath::parse(&path) {
         let remote_id = remote.remote_id.clone();
+        if let Some(mounted) = remotes.local_path(&remote)? {
+            return server.publish(MediaFile::mounted(remote_id, mounted));
+        }
         let download = remotes.materialize(remote).await?;
         return server.publish(MediaFile::downloaded(remote_id, download));
     }

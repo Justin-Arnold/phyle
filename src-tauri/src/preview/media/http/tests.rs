@@ -286,6 +286,6 @@ fn the_server_answers_an_empty_file_with_200_even_for_a_range() {
                 server.preview_path
             )
         ),
-        media_head(StatusCode::OK, "application/octet-stream", 0, None)
+        media_head(StatusCode::OK, "image/png", 0, None)
     );
 }

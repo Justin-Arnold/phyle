@@ -12,7 +12,7 @@ fn url_suffixes_keep_only_short_alphanumeric_extensions() {
 }
 
 #[test]
-fn content_types_cover_video_and_audio_and_default_everything_else() {
+fn content_types_cover_video_audio_and_images_and_default_everything_else() {
     let cases = [
         ("clip.mp4", "video/mp4"),
         ("clip.M4V", "video/mp4"),
@@ -38,9 +38,22 @@ fn content_types_cover_video_and_audio_and_default_everything_else() {
         ("song.aif", "audio/aiff"),
         ("song.aiff", "audio/aiff"),
         ("song.wma", "audio/x-ms-wma"),
-        ("photo.png", "application/octet-stream"),
-        ("photo.jpg", "application/octet-stream"),
-        ("vector.svg", "application/octet-stream"),
+        ("photo.png", "image/png"),
+        ("photo.JPG", "image/jpeg"),
+        ("photo.jpeg", "image/jpeg"),
+        ("photo.jfif", "image/jpeg"),
+        ("vector.svg", "image/svg+xml"),
+        ("anim.gif", "image/gif"),
+        ("photo.webp", "image/webp"),
+        ("photo.avif", "image/avif"),
+        ("anim.apng", "image/apng"),
+        ("scan.tif", "image/tiff"),
+        ("scan.tiff", "image/tiff"),
+        ("photo.heic", "image/heic"),
+        ("photo.heif", "image/heif"),
+        ("old.bmp", "image/bmp"),
+        ("favicon.ico", "image/x-icon"),
+        ("pointer.cur", "image/x-icon"),
         ("notes.txt", "application/octet-stream"),
         ("report.pdf", "application/octet-stream"),
         ("Makefile", "application/octet-stream"),

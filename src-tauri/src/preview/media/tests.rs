@@ -124,3 +124,60 @@ fn media_preview_reads_whole_files_up_to_a_clamped_limit() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_file_on_a_mounted_remote_is_served_in_place_until_the_remote_goes() {
+    let root = temp_root("mounted-remote");
+    let photo = root.join("photo.png");
+    fs::write(&photo, b"\x89PNG").expect("write photo");
+    let remotes = Remotes::default();
+    remotes
+        .register(crate::remote::RemoteConfig {
+            id: "share".to_string(),
+            name: "Share".to_string(),
+            scheme: "fs".to_string(),
+            root: Some(path_str(&root)),
+            options: Default::default(),
+        })
+        .expect("register the remote");
+    let server = MediaServer::default();
+
+    let url = match tauri::async_runtime::block_on(stream_url(
+        &server,
+        &remotes,
+        "remote://share/photo.png".to_string(),
+    )) {
+        Ok(url) => url,
+        Err(error)
+            if error.kind == ErrorKind::MediaServer
+                && error.message.contains("Operation not permitted") =>
+        {
+            let _ = fs::remove_dir_all(&root);
+            return;
+        }
+        Err(error) => panic!("create stream URL: {error:?}"),
+    };
+    let id = url.rsplit('/').nth(1).expect("the URL holds the file's id");
+    assert_eq!(
+        server
+            .registry
+            .lock()
+            .expect("registry")
+            .get(id)
+            .map(|file| file.path.clone()),
+        Some(photo.clone()),
+        "served from the mount, not from a download"
+    );
+
+    let released = server
+        .release_remotes(&std::collections::HashSet::from(["share".to_string()]))
+        .expect("release the remote");
+    assert_eq!(released, 1);
+    assert!(server.registry.lock().expect("registry").get(id).is_none());
+    assert!(
+        photo.exists(),
+        "releasing never deletes a file on the mount"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}

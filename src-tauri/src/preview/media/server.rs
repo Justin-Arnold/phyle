@@ -20,7 +20,7 @@ const MAX_FILES: usize = 256;
 #[derive(Debug, Clone)]
 pub(super) struct MediaFile {
     pub path: PathBuf,
-    /// The remote a downloaded file came from.
+    /// The remote the file is on. Releasing that remote stops serving it.
     remote: Option<String>,
     /// The download's folder, deleted when the file is dropped.
     scratch: Option<PathBuf>,
@@ -31,6 +31,16 @@ impl MediaFile {
         Self {
             path,
             remote: None,
+            scratch: None,
+        }
+    }
+
+    /// A file on the remote `remote_id`, read in place through the remote's
+    /// mount on this machine. Nothing is deleted when it's dropped.
+    pub(super) fn mounted(remote_id: String, path: PathBuf) -> Self {
+        Self {
+            path,
+            remote: Some(remote_id),
             scratch: None,
         }
     }
@@ -94,7 +104,7 @@ impl Registry {
         dropped
     }
 
-    /// Unregisters the files downloaded from the remotes in `remote_ids`.
+    /// Unregisters the files from the remotes in `remote_ids`.
     fn release(&mut self, remote_ids: &HashSet<String>) -> Vec<MediaFile> {
         let ids = self
             .files
@@ -189,8 +199,8 @@ impl MediaServer {
         Ok(endpoint.insert(Endpoint { port, token }).clone())
     }
 
-    /// Forgets the streams of files downloaded from the remotes in
-    /// `remote_ids` and deletes the downloads, returning how many went.
+    /// Forgets the streams of files from the remotes in `remote_ids` and
+    /// deletes any downloads among them, returning how many went.
     pub fn release_remotes(&self, remote_ids: &HashSet<String>) -> Result<usize> {
         if remote_ids.is_empty() {
             return Ok(0);

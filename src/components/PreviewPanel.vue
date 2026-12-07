@@ -461,13 +461,13 @@ watch(
         return;
       }
 
-      audioPreviewUrl.value = streamUrl || localFileAssetUrl(entry.path);
+      audioPreviewUrl.value = streamUrl;
     } catch {
       if (audioPreviewLoadVersion !== loadVersion) {
         return;
       }
 
-      audioPreviewUrl.value = localFileAssetUrl(entry.path);
+      audioPreviewUrl.value = '';
     }
 
     if (!audioPreviewUrl.value) {
@@ -497,7 +497,11 @@ watch(
     }
 
     if (!isRemotePath(entry.path)) {
-      const assetUrl = localFileAssetUrl(entry.path);
+      const assetUrl = await localFileAssetUrl(entry.path).catch(() => '');
+
+      if (loadVersion !== imagePreviewLoadVersion) {
+        return;
+      }
 
       if (assetUrl) {
         imagePreviewUrl.value = assetUrl;
@@ -582,13 +586,13 @@ watch(
         return;
       }
 
-      videoPreviewUrl.value = streamUrl || localFileAssetUrl(entry.path);
-    } catch (error) {
+      videoPreviewUrl.value = streamUrl;
+    } catch {
       if (videoPreviewLoadVersion !== loadVersion) {
         return;
       }
 
-      videoPreviewUrl.value = localFileAssetUrl(entry.path);
+      videoPreviewUrl.value = '';
     }
 
     if (!videoPreviewUrl.value) {

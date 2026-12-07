@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useDialog } from './useDialog';
 import { isArchivePath } from '../utils/archivePaths';
+import { fewAtATime } from '../utils/fewAtATime';
 import {
   buildFileOperationBatchError,
   buildFileOperationSubset,
@@ -116,12 +117,22 @@ export function isRemotePath(path) {
   return String(path || '').startsWith('remote://');
 }
 
-// A URL the webview can load a local file from. It goes through the backend's
-// token-protected loopback media server, so the webview itself gets no access
-// to the filesystem.
+// Remote files get their URLs a few at a time: a remote that isn't mounted
+// here, such as an SFTP host reached with a key, downloads each file first,
+// over a connection of its own.
+const REMOTE_URLS_AT_ONCE = 4;
+const remoteUrlTurn = fewAtATime(REMOTE_URLS_AT_ONCE);
+
+// A URL the webview can load a file from, local or remote. It goes through the
+// backend's token-protected loopback media server, so the webview itself gets
+// no access to the filesystem.
 export async function localFileAssetUrl(path) {
-  if (!hasTauriBridge() || !path || isRemotePath(path) || isArchivePath(path)) {
+  if (!hasTauriBridge() || !path || isArchivePath(path)) {
     return '';
+  }
+
+  if (isRemotePath(path)) {
+    return remoteUrlTurn(() => createMediaStreamUrl(path));
   }
 
   return createMediaStreamUrl(path);
