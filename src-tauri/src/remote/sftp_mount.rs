@@ -129,6 +129,7 @@ fn ensure_linux_gvfs_sftp_mount(config: &RemoteConfig, share: &SftpShare) -> Res
     if let Err(failure) = gio_mount::mount(&uri, &share.login()) {
         // Another program may have mounted the server in the meantime.
         if let Some(path) = find_linux_gvfs_sftp_mount(share) {
+            gio_mount::settle(&path);
             return Ok(join_sftp_root(path, &share.root));
         }
         return Err(mount_error(share, failure).at(remote_config_path(config)));
@@ -137,6 +138,7 @@ fn ensure_linux_gvfs_sftp_mount(config: &RemoteConfig, share: &SftpShare) -> Res
     for _ in 0..20 {
         if let Some(path) = find_linux_gvfs_sftp_mount(share) {
             mark_owned_sftp_mount(&config.id);
+            gio_mount::settle(&path);
             return Ok(join_sftp_root(path, &share.root));
         }
 

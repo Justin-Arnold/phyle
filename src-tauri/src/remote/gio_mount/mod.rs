@@ -6,7 +6,9 @@
 //! line, where any local process could read it.
 
 use std::ffi::OsStr;
-use std::io::{Read, Write};
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -16,6 +18,9 @@ mod tests;
 
 /// How long a mount may take before Phyle stops waiting for the server.
 pub(crate) const MOUNT_LIMIT: Duration = Duration::from_secs(45);
+
+/// How long a new mount's folder may fail to read while GVFS catches up.
+pub(crate) const SETTLE_LIMIT: Duration = Duration::from_secs(4);
 
 /// gio reads each answer into a 256-byte buffer that also holds the newline
 /// and the terminating zero.
@@ -153,6 +158,35 @@ fn mount_with(
         Finish::Succeeded => Ok(()),
         Finish::Killed => Err(MountFailure::TimedOut),
         Finish::Failed => Err(stopped.unwrap_or_else(|| MountFailure::from_gio_error(&complaint))),
+    }
+}
+
+/// Waits until a new mount's folder can be read.
+///
+/// When a location is mounted again soon after it was unmounted, its folder
+/// shows up in GVFS's FUSE folder at once, but reading it fails with an
+/// input/output error until about a second and a half after the unmount.
+/// This waits while that lasts, up to [`SETTLE_LIMIT`]. Any other outcome
+/// returns at once, so a real error still reaches the caller's next read.
+pub(crate) fn settle(folder: &Path) {
+    settle_with(
+        || fs::metadata(folder).map(drop),
+        SETTLE_LIMIT,
+        Duration::from_millis(100),
+    );
+}
+
+/// Reads until `read` gives something other than an input/output error, or
+/// until `limit` has passed. True when the last read worked.
+fn settle_with(mut read: impl FnMut() -> io::Result<()>, limit: Duration, pause: Duration) -> bool {
+    let deadline = Instant::now() + limit;
+    loop {
+        match read() {
+            Err(error) if error.raw_os_error() == Some(libc::EIO) && Instant::now() < deadline => {
+                thread::sleep(pause);
+            }
+            outcome => return outcome.is_ok(),
+        }
     }
 }
 

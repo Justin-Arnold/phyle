@@ -289,3 +289,57 @@ fn an_unsendable_login_never_starts_gio() {
     );
     assert_eq!(gio.arguments(), "", "gio was not run");
 }
+
+fn input_output_error() -> std::io::Error {
+    std::io::Error::from_raw_os_error(libc::EIO)
+}
+
+#[test]
+fn settling_waits_out_input_output_errors() {
+    let mut reads = 0;
+    let settled = settle_with(
+        || {
+            reads += 1;
+            if reads < 3 {
+                Err(input_output_error())
+            } else {
+                Ok(())
+            }
+        },
+        Duration::from_secs(5),
+        Duration::from_millis(1),
+    );
+
+    assert!(settled);
+    assert_eq!(reads, 3);
+}
+
+#[test]
+fn settling_returns_at_once_on_any_other_outcome() {
+    let mut reads = 0;
+    let settled = settle_with(
+        || {
+            reads += 1;
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+        },
+        Duration::from_secs(5),
+        Duration::from_millis(1),
+    );
+
+    assert!(!settled);
+    assert_eq!(reads, 1, "a missing folder is not waited on");
+}
+
+#[test]
+fn settling_gives_up_at_its_limit() {
+    let started = Instant::now();
+    let settled = settle_with(
+        || Err(input_output_error()),
+        Duration::from_millis(200),
+        Duration::from_millis(10),
+    );
+
+    assert!(!settled);
+    assert!(started.elapsed() >= Duration::from_millis(200));
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
