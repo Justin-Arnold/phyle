@@ -8,10 +8,12 @@
 // - SMB, scheme `smb`: `endpoint` (smb://server[:port]/share), `username`,
 //   `password` and `domain`. `root` is a folder inside the share. gio mounts
 //   the share.
-// - SFTP, scheme `sftp`: `endpoint` (ssh://host[:port]), `user`, and either
-//   `password`, which has gio mount the server, or `key`, a private key
-//   file without a passphrase. With neither, the SSH agent is tried, then
-//   ~/.ssh/id_rsa, id_ecdsa and id_ed25519. ~/.ssh/config isn't read.
+// - SFTP, scheme `sftp`: `endpoint` (ssh://host), `port`, `user`, and `auth`,
+//   how it signs in: `ssh` as `ssh` would with ~/.ssh/config, `password`
+//   with `password`, `key` with the key file `key` and its `passphrase`, or
+//   `agent` with the one agent key whose fingerprint is `identity`. `root`
+//   is a folder from the login folder, or from / when it starts with /;
+//   without one the whole server shows, opening at the login folder.
 // - FTP, scheme `ftp`: `endpoint` (ftp:// or ftps://host[:port]), `user` and
 //   `password`.
 // - WebDAV, scheme `webdav`: `endpoint` (the folder's http(s) address),
@@ -56,13 +58,26 @@ export type FieldKey =
   | 'keyId'
   | 'applicationKey'
   | 'container'
-  | 'token';
+  | 'token'
+  | 'signIn'
+  | 'passphrase'
+  | 'agentKey';
 
 /** What is typed in each field. A switch is `'true'` when on and `''` when off. */
 export type FormValues = Record<FieldKey, string>;
 
-/** How a field is shown: plain text, a hidden secret, a port number, or an on/off switch. */
-export type FieldKind = 'text' | 'secret' | 'port' | 'switch';
+/**
+ * How a field is shown: plain text, a hidden secret, a port number, an
+ * on/off switch, one of fixed `choices`, a key file with the ones found
+ * offered, or one of the SSH agent's keys.
+ */
+export type FieldKind = 'text' | 'secret' | 'port' | 'switch' | 'choice' | 'key-file' | 'agent-key';
+
+/** One of a choice field's options. */
+export interface Choice {
+  readonly value: string;
+  readonly label: string;
+}
 
 export interface FieldSpec {
   readonly key: FieldKey;
@@ -72,6 +87,9 @@ export interface FieldSpec {
   readonly placeholder?: string;
   /** Said under the field. */
   readonly hint?: string;
+  readonly choices?: readonly Choice[];
+  /** The field shows only while the field `key` has one of the values `is`. */
+  readonly when?: { readonly key: FieldKey; readonly is: readonly string[] };
 }
 
 export interface ProviderSpec {
@@ -98,7 +116,7 @@ export type BuiltRemote =
 const field = (
   key: FieldKey,
   label: string,
-  options: { kind?: FieldKind; required?: boolean; placeholder?: string; hint?: string } = {},
+  options: Partial<Pick<FieldSpec, 'kind' | 'required' | 'placeholder' | 'hint' | 'choices' | 'when'>> = {},
 ): FieldSpec => ({
   key,
   label,
@@ -106,7 +124,21 @@ const field = (
   required: options.required ?? false,
   ...(options.placeholder === undefined ? {} : { placeholder: options.placeholder }),
   ...(options.hint === undefined ? {} : { hint: options.hint }),
+  ...(options.choices === undefined ? {} : { choices: options.choices }),
+  ...(options.when === undefined ? {} : { when: options.when }),
 });
+
+/** How an SFTP remote signs in, as the backend's `auth` option spells it. */
+export type SignIn = 'ssh' | 'password' | 'key' | 'agent';
+
+export const SIGN_IN_CHOICES: readonly Choice[] = [
+  { value: 'ssh', label: 'My SSH settings' },
+  { value: 'password', label: 'Password' },
+  { value: 'key', label: 'Key file' },
+  { value: 'agent', label: 'SSH agent key' },
+];
+
+const signingInWith = (...methods: SignIn[]) => ({ key: 'signIn' as const, is: methods });
 
 const username = field('username', 'Username');
 const password = field('password', 'Password', { kind: 'secret' });
@@ -146,12 +178,24 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     label: 'SFTP',
     detail: 'Files over SSH',
     fields: [
-      field('host', 'Server', { required: true, placeholder: 'server.example.com' }),
-      field('username', 'Username', { hint: 'Leave empty to use your SSH settings.' }),
-      field('password', 'Password', { kind: 'secret', hint: 'Leave empty to sign in with your SSH key or agent.' }),
-      field('keyFile', 'Key file', { placeholder: '~/.ssh/id_ed25519', hint: 'A private key to sign in with, instead of a password.' }),
-      field('folder', 'Folder', { placeholder: '/srv/files' }),
+      field('host', 'Server', { required: true, placeholder: 'server.example.com', hint: 'A name from your SSH settings works too.' }),
       field('port', 'Port', { kind: 'port', placeholder: '22' }),
+      field('username', 'Username', { hint: 'Leave empty to use your SSH settings.' }),
+      field('signIn', 'Sign in with', { kind: 'choice', choices: SIGN_IN_CHOICES }),
+      field('password', 'Password', { kind: 'secret', required: true, when: signingInWith('password') }),
+      field('keyFile', 'Key file', {
+        kind: 'key-file',
+        required: true,
+        placeholder: '~/.ssh/id_ed25519',
+        hint: 'A private key, or a .pub file whose key the SSH agent holds.',
+        when: signingInWith('key'),
+      }),
+      field('passphrase', 'Passphrase', { kind: 'secret', when: signingInWith('key') }),
+      field('agentKey', 'Agent key', { kind: 'agent-key', required: true, when: signingInWith('agent') }),
+      field('folder', 'Folder', {
+        placeholder: '/srv/files',
+        hint: 'From your login folder, or from / when it starts with /. Leave empty for the whole server.',
+      }),
     ],
   },
   {
@@ -252,7 +296,85 @@ export function emptyValues(): FormValues {
     applicationKey: '',
     container: '',
     token: '',
+    signIn: 'ssh',
+    passphrase: '',
+    agentKey: '',
   };
+}
+
+/** What Connect to Server knows of the SSH keys on this computer. */
+export interface SshKeys {
+  readonly files: readonly { readonly path: string; readonly encrypted: boolean }[];
+}
+
+/** `~/` at the start of a path, as the user's home folder. */
+function sameFile(a: string, b: string, home: string): boolean {
+  const full = (path: string) => (path.startsWith('~/') && home !== '' ? `${home}/${path.slice(2)}` : path);
+  return full(a.trim()) === full(b.trim());
+}
+
+/** Whether the key file typed is one of the encrypted keys found. */
+export function isEncryptedKey(keyFile: string, keys: SshKeys | null, home = ''): boolean {
+  return keys?.files.some((file) => file.encrypted && sameFile(file.path, keyFile, home)) ?? false;
+}
+
+/**
+ * The fields of `spec` to show for what's chosen: a field with `when` only
+ * while its condition holds. A passphrase shows only for a key file found to
+ * be encrypted, or once one has been typed.
+ */
+export function shownFields(spec: ProviderSpec, values: FormValues, keys: SshKeys | null = null, home = ''): FieldSpec[] {
+  return spec.fields.filter((each) => {
+    if (each.when && !each.when.is.includes(values[each.when.key])) {
+      return false;
+    }
+    if (each.key === 'passphrase') {
+      return values.passphrase !== '' || isEncryptedKey(values.keyFile, keys, home);
+    }
+    return true;
+  });
+}
+
+/** A key type as people say it: `ssh-ed25519` is ED25519. */
+export function keyType(algorithm: string): string {
+  if (algorithm.includes('ed25519')) {
+    return 'ED25519';
+  }
+  if (algorithm.includes('ecdsa')) {
+    return 'ECDSA';
+  }
+  if (algorithm.includes('rsa')) {
+    return 'RSA';
+  }
+  return algorithm.replace(/^ssh-/, '').toUpperCase();
+}
+
+/** The start of a `SHA256:` fingerprint, enough to tell keys apart. */
+export function shortFingerprint(fingerprint: string): string {
+  const [, hash = fingerprint] = fingerprint.split(':', 2);
+  return hash.slice(0, 12);
+}
+
+/**
+ * A server and port typed in one field, as in `host:2222` or
+ * `[::1]:2222`, split apart. A bare IPv6 address has no port. Null when the
+ * text has a stray colon or bracket.
+ */
+export function splitServer(text: string): { host: string; port: string } | null {
+  const typed = text.trim();
+  const bracketed = /^\[([^\]]+)\](?::(\d*))?$/.exec(typed);
+  if (bracketed) {
+    return { host: bracketed[1] ?? '', port: bracketed[2] ?? '' };
+  }
+  if (/[[\]]/.test(typed)) {
+    return null;
+  }
+  const colons = typed.split(':').length - 1;
+  if (colons === 1) {
+    const [host = '', port = ''] = typed.split(':');
+    return /^\d+$/.test(port) && host !== '' ? { host, port } : null;
+  }
+  return { host: typed, port: '' };
 }
 
 /** Fields an address can carry. Any other field a provider needs means picking that provider instead. */
@@ -343,8 +465,15 @@ export function readAddress(text: string): AddressReading {
       return { ok: true, provider: 'smb', values };
     }
     case 'sftp':
-    case 'ssh':
-      return { ok: true, provider: 'sftp', values: { host, folder: folder === '' ? '' : `/${folder}`, ...login(url) } };
+    case 'ssh': {
+      const values: Partial<FormValues> = { host: url.host.startsWith('[') ? host.slice(1, -1) : host, ...login(url) };
+      // sftp://host/~/docs is docs in the login folder.
+      values.folder = parts[0] === '~' ? parts.slice(1).join('/') : folder === '' ? '' : `/${folder}`;
+      if (values.password !== undefined) {
+        values.signIn = 'password';
+      }
+      return { ok: true, provider: 'sftp', values };
+    }
     case 'ftp':
     case 'ftps':
       return {
@@ -392,14 +521,18 @@ export function resolveForm(provider: ProviderId, values: FormValues): { provide
   return reading.ok ? { provider: reading.provider, values: withLogin(reading.values, values) } : null;
 }
 
-/** An address's fields on an empty form, with the username and password typed beside the address winning. */
-function withLogin(fromAddress: Partial<FormValues>, typed: FormValues): FormValues {
+/**
+ * An address's fields on an empty form, with the username and password typed
+ * beside the address winning. A password has SFTP sign in with it.
+ */
+function withLogin(fromAddress: Partial<FormValues>, typed: Pick<FormValues, 'username' | 'password'>): FormValues {
   const merged: FormValues = { ...emptyValues(), ...fromAddress };
   if (typed.username.trim() !== '') {
     merged.username = typed.username;
   }
   if (typed.password.trim() !== '') {
     merged.password = typed.password;
+    merged.signIn = 'password';
   }
   return merged;
 }
@@ -434,7 +567,10 @@ function valueProblem(key: FieldKey, text: string, provider: ServiceId): string 
       if (text.includes('@')) {
         return 'Put the username in its own field.';
       }
-      return /[\s/\\]/.test(text) ? 'Type just the server’s name or address, such as nas.local.' : null;
+      if (/[\s/\\]/.test(text) || splitServer(text) === null) {
+        return 'Type just the server’s name or address, such as nas.local.';
+      }
+      return valueProblem('port', splitServer(text)?.port || '1', provider);
     case 'port': {
       const port = /^\d+$/.test(text) ? Number(text) : 0;
       return port >= 1 && port <= 65_535 ? null : 'A port is a number from 1 to 65535.';
@@ -460,7 +596,7 @@ function valueProblem(key: FieldKey, text: string, provider: ServiceId): string 
 export function serviceProblems(provider: ServiceId, values: FormValues): Problems {
   const problems: Problems = {};
   const filled = (key: FieldKey) => values[key].trim() !== '';
-  for (const spec of providerSpec(provider).fields) {
+  for (const spec of shownFields(providerSpec(provider), values)) {
     if (spec.kind === 'switch') {
       continue;
     }
@@ -476,14 +612,10 @@ export function serviceProblems(provider: ServiceId, values: FormValues): Proble
       problems[spec.key] = problem;
     }
   }
-  if (provider === 'sftp' && filled('password')) {
-    // A password has gio mount the server, which needs to know who signs in.
-    if (!filled('username')) {
-      problems.username ??= 'Signing in with a password needs a username.';
-    }
-    if (filled('keyFile')) {
-      problems.keyFile ??= 'Use a password or a key file, not both.';
-    }
+  // A port typed after the server moves to Port, unless Port says otherwise.
+  const typedPort = splitServer(values.host)?.port ?? '';
+  if (typedPort !== '' && filled('port') && Number(typedPort) !== Number(values.port.trim()) && !problems.host) {
+    problems.host = `The port here is ${typedPort}, but Port says ${values.port.trim()}.`;
   }
   if (provider === 's3' && filled('accessKeyId') !== filled('secretAccessKey')) {
     if (filled('accessKeyId')) {
@@ -590,10 +722,21 @@ export function remoteId(name: string, taken: ReadonlySet<string>): string {
   return id;
 }
 
-/** The server and port as an address writes them, with brackets around an IPv6 address. */
-function hostPort(host: string, port: string): string {
-  const name = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
-  return port === '' ? name : `${name}:${port}`;
+/** The server and port typed, with a port typed after the server taken when Port is empty. */
+function server(values: FormValues): { host: string; port: string } {
+  const split = splitServer(values.host) ?? { host: values.host.trim(), port: '' };
+  return { host: split.host, port: values.port.trim() || split.port };
+}
+
+/** A server as an address writes it, with brackets around an IPv6 address. */
+function bracketed(host: string): string {
+  return host.includes(':') ? `[${host}]` : host;
+}
+
+/** The server and port as an address writes them. */
+function hostPort(values: FormValues): string {
+  const { host, port } = server(values);
+  return port === '' ? bracketed(host) : `${bracketed(host)}:${port}`;
 }
 
 /** A folder with no leading or trailing slashes, or null for none. */
@@ -602,14 +745,22 @@ function innerFolder(folder: string): string | null {
   return parts.length === 0 ? null : parts.join('/');
 }
 
-/**
- * A folder from the server's root, for SFTP and FTP, or null for none. The
- * backend reads an SFTP folder from the root when listing and when changing
- * permissions only if it starts with `/`.
- */
+/** A folder from the server's root, for FTP, or null for none. */
 function rootFolder(folder: string): string | null {
   const inner = innerFolder(folder);
   return inner === null ? null : `/${inner}`;
+}
+
+/**
+ * An SFTP folder as typed: from / when it starts with /, otherwise from the
+ * login folder. Null for none, and for / alone, which is the same.
+ */
+function sftpFolder(folder: string): string | null {
+  const inner = innerFolder(folder);
+  if (inner === null) {
+    return null;
+  }
+  return folder.trim().startsWith('/') ? `/${inner}` : inner;
 }
 
 /** Options with the empty ones left out. */
@@ -619,7 +770,7 @@ function options(entries: readonly (readonly [string, string])[]): Record<string
 
 /** The scheme, root and options the backend reads for one provider's fields. */
 function serviceConfig(provider: ServiceId, values: FormValues): Pick<RemoteConfig_Deserialize, 'scheme' | 'root' | 'options'> {
-  const v = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, key === 'password' ? value : value.trim()])) as FormValues;
+  const v = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, key === 'password' || key === 'passphrase' ? value : value.trim()])) as FormValues;
   const secret = (value: string) => (value.trim() === '' ? '' : value);
   switch (provider) {
     case 'smb': {
@@ -634,30 +785,37 @@ function serviceConfig(provider: ServiceId, values: FormValues): Pick<RemoteConf
         scheme: 'smb',
         root: innerFolder(v.folder),
         options: options([
-          ['endpoint', `smb://${hostPort(v.host, v.port)}/${encodeURIComponent(v.share)}`],
+          ['endpoint', `smb://${hostPort(v)}/${encodeURIComponent(v.share)}`],
           ['username', user],
           ['password', secret(v.password)],
           ['domain', domain],
         ]),
       };
     }
-    case 'sftp':
+    case 'sftp': {
+      const { host, port } = server(v);
+      const signIn = (SIGN_IN_CHOICES.some((choice) => choice.value === v.signIn) ? v.signIn : 'ssh') as SignIn;
       return {
         scheme: 'sftp',
-        root: rootFolder(v.folder),
+        root: sftpFolder(v.folder),
         options: options([
-          ['endpoint', `ssh://${hostPort(v.host, v.port)}`],
+          ['endpoint', `ssh://${bracketed(host)}`],
+          ['port', port],
           ['user', v.username],
-          ['password', secret(v.password)],
-          ['key', v.keyFile],
+          ['auth', signIn],
+          ['password', signIn === 'password' ? secret(v.password) : ''],
+          ['key', signIn === 'key' ? v.keyFile : ''],
+          ['passphrase', signIn === 'key' ? secret(v.passphrase) : ''],
+          ['identity', signIn === 'agent' ? v.agentKey : ''],
         ]),
       };
+    }
     case 'ftp':
       return {
         scheme: 'ftp',
         root: rootFolder(v.folder),
         options: options([
-          ['endpoint', `${v.secure === 'true' ? 'ftps' : 'ftp'}://${hostPort(v.host, v.port)}`],
+          ['endpoint', `${v.secure === 'true' ? 'ftps' : 'ftp'}://${hostPort(v)}`],
           ['user', v.username],
           ['password', secret(v.password)],
         ]),

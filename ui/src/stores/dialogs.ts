@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { computed, shallowRef } from 'vue';
-import type { AppChoices_Serialize } from '@/api/bindings';
+import type { AppChoices_Serialize, HostKey } from '@/api/bindings';
 import type { ConflictAnswer, FileOrFolder } from '@/model/transfer';
 
 export interface ConfirmRequest {
@@ -87,7 +87,13 @@ export type OpenWithReply =
   | { readonly kind: 'app'; readonly appId: string; readonly remember: boolean }
   | { readonly kind: 'reveal' };
 
+/** Asks whether to trust an SFTP server's key, the first time Phyle connects to it. */
+export interface HostKeyRequest extends HostKey {
+  readonly kind: 'host-key';
+}
+
 export type DialogRequest =
+  | HostKeyRequest
   | ConfirmRequest
   | PromptRequest
   | ChoiceRequest
@@ -108,6 +114,7 @@ const cancelled = {
   password: null,
   conflict: null,
   'open-with': null,
+  'host-key': false,
 } as const;
 
 /** Dialogs asked for anywhere, shown one at a time by the dialog host. */
@@ -155,5 +162,7 @@ export const useDialogs = defineStore('dialogs', () => {
     conflict: (request: Omit<ConflictRequest, 'kind'>) => ask<ConflictReply | null>({ kind: 'conflict', ...request }),
     /** The app picked, or a request to reveal the file; null if cancelled. */
     openWith: (request: Omit<OpenWithRequest, 'kind'>) => ask<OpenWithReply | null>({ kind: 'open-with', ...request }),
+    /** True if the user trusts the server's key; false if cancelled. */
+    hostKey: (key: HostKey) => ask<boolean>({ kind: 'host-key', ...key }),
   };
 });

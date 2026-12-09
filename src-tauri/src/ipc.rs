@@ -81,6 +81,10 @@ pub fn builder() -> Builder<Wry> {
             api::remote::remote_delete,
             api::remote::remote_test,
             api::remote::remote_set_open,
+            api::remote::remote_home,
+            api::remote::remote_host_key,
+            api::remote::remote_trust_host_key,
+            api::remote::ssh_identities,
         ])
         .events(events::all())
         .error_handling(ErrorHandlingMode::Result)

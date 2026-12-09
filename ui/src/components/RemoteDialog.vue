@@ -1,5 +1,5 @@
 <script setup vapor lang="ts">
-import { computed, nextTick, reactive, ref, watch } from 'vue';
+import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue';
 import {
   DialogContent,
   DialogDescription,
@@ -12,18 +12,26 @@ import {
   TabsRoot,
   TabsTrigger,
 } from 'reka-ui/vapor';
+import { commands, type Identities_Serialize } from '@/api/bindings';
+import { call } from '@/api/call';
 import {
   defaultName,
   emptyValues,
   formProblems,
+  keyType,
   PROVIDERS,
   readAddress,
+  shortFingerprint,
+  shownFields,
+  splitServer,
   type FieldKey,
   type FieldSpec,
   type Problems,
   type ProviderId,
+  type ProviderSpec,
 } from '@/model/remoteForm';
 import { useRemoteDialog } from '@/stores/remoteDialog';
+import { useWorkspace } from '@/stores/workspace';
 
 const dialog = useRemoteDialog();
 const provider = ref<ProviderId>('address');
@@ -67,6 +75,87 @@ watch(
 
 const suggestedName = computed(() => defaultName(provider.value, values));
 
+/** The SSH keys on this computer, for SFTP's key file and agent key; null until read. */
+const sshKeys = shallowRef<Identities_Serialize | null>(null);
+const readingKeys = ref(false);
+const home = computed(() => useWorkspace().home);
+let keysRequest = 0;
+let keysTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Reads the keys for the server typed: its SSH settings can name the agent. */
+async function readKeys(): Promise<void> {
+  const request = ++keysRequest;
+  readingKeys.value = true;
+  try {
+    const host = splitServer(values.host)?.host ?? '';
+    const keys = await call(commands.sshIdentities(host));
+    if (request === keysRequest) {
+      sshKeys.value = keys;
+    }
+  } catch (failure) {
+    if (request === keysRequest) {
+      sshKeys.value = { agent: [], agentError: failure instanceof Error ? failure.message : String(failure), files: [] };
+    }
+  } finally {
+    if (request === keysRequest) {
+      readingKeys.value = false;
+    }
+  }
+}
+
+// The keys are read when a key file or agent key is to be chosen, and again
+// a moment after the server changes.
+watch(
+  () => [dialog.isOpen, provider.value, values.signIn] as const,
+  ([open, chosen, signIn]) => {
+    if (open && chosen === 'sftp' && (signIn === 'key' || signIn === 'agent') && sshKeys.value === null) {
+      void readKeys();
+    }
+  },
+);
+watch(
+  () => values.host,
+  () => {
+    if (keysTimer !== null) {
+      clearTimeout(keysTimer);
+    }
+    keysTimer = setTimeout(() => {
+      keysTimer = null;
+      if (dialog.isOpen && provider.value === 'sftp' && (values.signIn === 'key' || values.signIn === 'agent')) {
+        void readKeys();
+      }
+    }, 400);
+  },
+);
+watch(
+  () => dialog.openings,
+  () => {
+    sshKeys.value = null;
+  },
+);
+
+/** The fields to show for a provider, as what's chosen so far allows. */
+const fieldsOf = (spec: ProviderSpec) => shownFields(spec, values, sshKeys.value, home.value);
+
+/** A key file found, as the key file field suggests it. */
+function keyFileLabel(file: Identities_Serialize['files'][number]): string {
+  const kind = file.algorithm ? keyType(file.algorithm) : 'Key';
+  const notes = [file.comment, file.publicOnly ? 'signs through the agent' : '', file.encrypted ? 'needs its passphrase' : ''].filter(Boolean);
+  return notes.length > 0 ? `${kind} · ${notes.join(' · ')}` : kind;
+}
+
+/** What's said under the agent key field. */
+const agentNote = computed(() => {
+  if (readingKeys.value && sshKeys.value === null) {
+    return 'Reading the SSH agent’s keys…';
+  }
+  const keys = sshKeys.value;
+  if (keys?.agentError) {
+    return keys.agentError;
+  }
+  return keys !== null && keys.agent.length === 0 ? 'The SSH agent holds no keys.' : 'Only this key is offered, so the server doesn’t run out of tries.';
+});
+
 /**
  * Picks a provider. Leaving Server Address for the provider its address
  * names fills that provider's fields from the address.
@@ -86,6 +175,7 @@ function choose(next: unknown): void {
       }
       if (typed.password.trim() !== '') {
         values.password = typed.password;
+        values.signIn = 'password';
       }
     }
   }
@@ -95,14 +185,17 @@ function choose(next: unknown): void {
 const idOf = (owner: ProviderId, key: FieldKey | 'name') => `remote-${owner}-${key}`;
 
 /** Fields that take a whole row; the rest sit two to a row. */
-const WIDE: ReadonlySet<FieldKey> = new Set(['address', 'host', 'url', 'endpoint', 'keyFile', 'secure']);
+const WIDE: ReadonlySet<FieldKey> = new Set(['address', 'host', 'url', 'endpoint', 'keyFile', 'agentKey', 'secure']);
+
+/** What's said under a field when it has no problem. */
+const hintOf = (spec: FieldSpec) => (spec.kind === 'agent-key' ? agentNote.value : spec.hint);
 
 /** The id of the text under a field, its problem or else its hint, for aria-describedby. */
 function describedBy(owner: ProviderId, spec: FieldSpec): string | undefined {
   if (problems.value[spec.key]) {
     return `${idOf(owner, spec.key)}-problem`;
   }
-  return spec.hint ? `${idOf(owner, spec.key)}-hint` : undefined;
+  return hintOf(spec) ? `${idOf(owner, spec.key)}-hint` : undefined;
 }
 
 function focusFirstProblem(): void {
@@ -200,7 +293,7 @@ const primary =
                 class="grid grid-cols-2 content-start gap-x-3 gap-y-2 outline-none"
               >
                 <div
-                  v-for="field in spec.fields"
+                  v-for="field in fieldsOf(spec)"
                   :key="field.key"
                   :class="WIDE.has(field.key) ? 'col-span-2' : ''"
                 >
@@ -222,7 +315,7 @@ const primary =
                       class="mb-1 block text-sm text-fg-muted"
                     >
                       {{ field.label }}<span
-                        v-if="!field.required"
+                        v-if="!field.required && field.kind !== 'choice'"
                         class="text-fg-faint"
                       > (optional)</span>
                     </label>
@@ -237,6 +330,62 @@ const primary =
                       :aria-invalid="problems[field.key] ? 'true' : undefined"
                       :aria-describedby="describedBy(spec.id, field)"
                     >
+                    <select
+                      v-else-if="field.kind === 'choice'"
+                      :id="idOf(spec.id, field.key)"
+                      v-model="values[field.key]"
+                      :class="[input, 'border-line']"
+                    >
+                      <option
+                        v-for="choice in field.choices"
+                        :key="choice.value"
+                        :value="choice.value"
+                      >
+                        {{ choice.label }}
+                      </option>
+                    </select>
+                    <select
+                      v-else-if="field.kind === 'agent-key'"
+                      :id="idOf(spec.id, field.key)"
+                      v-model="values[field.key]"
+                      :class="[input, problems[field.key] ? 'border-danger' : 'border-line']"
+                      :aria-invalid="problems[field.key] ? 'true' : undefined"
+                      :aria-describedby="describedBy(spec.id, field)"
+                    >
+                      <option value="">
+                        Choose a key
+                      </option>
+                      <option
+                        v-for="key in sshKeys?.agent ?? []"
+                        :key="key.fingerprint"
+                        :value="key.fingerprint"
+                      >
+                        {{ key.comment || 'No comment' }} · {{ keyType(key.algorithm) }} · {{ shortFingerprint(key.fingerprint) }}
+                      </option>
+                    </select>
+                    <template v-else-if="field.kind === 'key-file'">
+                      <input
+                        :id="idOf(spec.id, field.key)"
+                        v-model="values[field.key]"
+                        type="text"
+                        autocomplete="off"
+                        autocapitalize="off"
+                        spellcheck="false"
+                        :list="`${idOf(spec.id, field.key)}-found`"
+                        :placeholder="field.placeholder"
+                        :class="[input, problems[field.key] ? 'border-danger' : 'border-line']"
+                        :aria-invalid="problems[field.key] ? 'true' : undefined"
+                        :aria-describedby="describedBy(spec.id, field)"
+                      >
+                      <datalist :id="`${idOf(spec.id, field.key)}-found`">
+                        <option
+                          v-for="file in sshKeys?.files ?? []"
+                          :key="file.path"
+                          :value="file.path"
+                          :label="keyFileLabel(file)"
+                        />
+                      </datalist>
+                    </template>
                     <input
                       v-else-if="field.kind === 'port'"
                       :id="idOf(spec.id, field.key)"
@@ -270,11 +419,11 @@ const primary =
                       {{ problems[field.key] }}
                     </p>
                     <p
-                      v-else-if="field.hint"
+                      v-else-if="hintOf(field)"
                       :id="`${idOf(spec.id, field.key)}-hint`"
                       class="mt-1 text-xs text-fg-faint"
                     >
-                      {{ field.hint }}
+                      {{ hintOf(field) }}
                     </p>
                   </template>
                 </div>

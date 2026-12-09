@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
-import { commands, type RemoteInfo_Serialize } from '@/api/bindings';
+import { commands, type RemoteConfig_Deserialize, type RemoteInfo_Serialize } from '@/api/bindings';
 import { call } from '@/api/call';
+import { isUnknownHostKey, remoteHome, trustHostKey } from '@/api/hostKey';
 import { buildRemote, type FormValues, type Problems, type ProviderId } from '@/model/remoteForm';
 import { useDrives } from './drives';
 import { useWorkspace } from './workspace';
@@ -65,7 +66,7 @@ export const useRemoteDialog = defineStore('remoteDialog', () => {
       }
       let info: RemoteInfo_Serialize;
       try {
-        info = await call(commands.remoteSave(built.config));
+        info = await saveTrusting(built.config, current);
       } catch (error) {
         if (current()) {
           failure.value = messageOf(error);
@@ -78,13 +79,29 @@ export const useRemoteDialog = defineStore('remoteDialog', () => {
       }
       await drives.refresh();
       if (stillWanted) {
-        useWorkspace().openHere(info.path);
+        useWorkspace().openHere(await remoteHome(info.id, info.path));
       }
       return {};
     } finally {
       if (connectingIn.value === opening) {
         connectingIn.value = null;
       }
+    }
+  }
+
+  /**
+   * Saves `config`. When its SFTP server's key isn't trusted yet, shows the
+   * key and, if the user trusts it while the dialog is still open, saves
+   * again; otherwise the failure stands.
+   */
+  async function saveTrusting(config: RemoteConfig_Deserialize, current: () => boolean): Promise<RemoteInfo_Serialize> {
+    try {
+      return await call(commands.remoteSave(config));
+    } catch (error) {
+      if (!isUnknownHostKey(error) || !current() || !(await trustHostKey(config.id)) || !current()) {
+        throw error;
+      }
+      return call(commands.remoteSave(config));
     }
   }
 

@@ -5,7 +5,7 @@
 
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
-import type { BatchItem_Deserialize, ErrorKind, ItemReport_Serialize } from '@/api/bindings';
+import type { BatchItem_Deserialize, ErrorKind, HostKey, Identities_Serialize, ItemReport_Serialize } from '@/api/bindings';
 import { nameOf, parentOf } from '@/model/paths';
 import type { ListingChannel } from './listing';
 
@@ -41,6 +41,10 @@ export interface FakeRemote {
   /** What a connection check reports. */
   status: string;
   message?: string;
+  /** Where it opens, inside it: an SFTP server's login folder. */
+  home?: string;
+  /** Its SFTP server's key, not trusted yet: checks and listings fail until it is. */
+  hostKey?: HostKey;
 }
 
 export interface FakeCall {
@@ -68,6 +72,8 @@ export class FakeBackend {
   readonly tags = new Map<string, string>();
   drives: FakeDrive[] = [];
   remotes: FakeRemote[] = [];
+  /** The SSH keys Connect to Server offers for SFTP. */
+  sshKeys: Identities_Serialize = { agent: [], agentError: null, files: [] };
   /** The URL the media server gives for a file, by its path; any other gets a one-pixel picture. */
   readonly mediaUrls = new Map<string, string>();
   /** How many entries a listing sends at a time; 0 sends a folder in one batch. */
@@ -252,6 +258,10 @@ export class FakeBackend {
     const wait = () =>
       this.listingDelay > 0 ? new Promise((resolve) => setTimeout(resolve, this.listingDelay)) : Promise.resolve();
     await wait();
+    const untrusted = this.remotes.find((remote) => remote.hostKey && path.startsWith(`remote://${remote.id}/`));
+    if (untrusted) {
+      return fail('remote_host_key_unknown', 'Phyle hasn’t connected to this server before.', path);
+    }
     if (!this.items.has(path)) {
       return fail('missing', `No such folder: ${path}`, path);
     }
@@ -518,8 +528,27 @@ export class FakeBackend {
       case 'remote_test': {
         const remote = this.remotes.find((each) => each.id === args.id);
         const info = remote ? this.remoteInfo(remote) : null;
-        return info && remote ? { id: remote.id, name: remote.name, scheme: 'smb', path: info.path, root: null, capabilities: info.capabilities, health: { status: remote.status, message: remote.message ?? null, checkedAt: Date.now() } } : fail('missing', 'No such remote');
+        const health = remote?.hostKey
+          ? { status: 'untrusted', message: 'Phyle hasn’t connected to this server before.', checkedAt: Date.now() }
+          : { status: remote?.status, message: remote?.message ?? null, checkedAt: Date.now() };
+        return info && remote ? { id: remote.id, name: remote.name, scheme: 'smb', path: info.path, root: null, capabilities: info.capabilities, health } : fail('missing', 'No such remote');
       }
+      case 'remote_home': {
+        const remote = this.remotes.find((each) => each.id === args.id);
+        return remote ? `remote://${remote.id}/${remote.home ?? ''}` : fail('missing', 'No such remote');
+      }
+      case 'remote_host_key':
+        return this.remotes.find((each) => each.id === args.id)?.hostKey ?? null;
+      case 'remote_trust_host_key': {
+        const remote = this.remotes.find((each) => each.id === args.id);
+        if (!remote?.hostKey || remote.hostKey.fingerprint !== args.fingerprint) {
+          return fail('remote_host_key_unknown', 'The server’s key changed since it was shown.');
+        }
+        delete remote.hostKey;
+        return null;
+      }
+      case 'ssh_identities':
+        return this.sshKeys;
       case 'remote_delete':
         this.remotes = this.remotes.filter((each) => each.id !== args.id);
         return true;

@@ -108,7 +108,7 @@ pub async fn chmod(
         return at.provider().chmod(at.inner(), mode, recursive).await;
     }
 
-    // A mounted remote (fs, SMB, SFTP by password) has a real local path,
+    // A mounted remote (fs, SMB) has a real local path,
     // changed locally, so recursion and sudo work there too.
     if let Some(local) = at.provider().local_path(at.inner()) {
         let local = local.to_string_lossy().into_owned();
@@ -122,7 +122,7 @@ pub async fn chmod(
         return result;
     }
 
-    // SFTP by key has no mount, and its SETSTAT changes one item only.
+    // SFTP has no mount, and its SETSTAT changes one item only.
     if recursive {
         return Err(Error::new(
             ErrorKind::Unsupported,

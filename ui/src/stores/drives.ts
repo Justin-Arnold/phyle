@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import { computed, shallowRef, watch } from 'vue';
 import { commands, type Drive_Serialize, type RemoteHealth_Serialize } from '@/api/bindings';
 import { call, PhyleError } from '@/api/call';
+import { remoteHome, trustHostKey } from '@/api/hostKey';
 import { inDesktopApp } from '@/api/window';
 import { driveFor, mountPointOf } from '@/model/mounts';
 import { isSameOrInside, parseLocation } from '@/model/paths';
@@ -127,7 +128,8 @@ export const useDrives = defineStore('drives', () => {
       result = (await call(commands.remoteTest(id))).health;
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : String(failure);
-      const status = failure instanceof PhyleError && failure.code === 'remote_login_refused' ? 'authRequired' : 'error';
+      const code = failure instanceof PhyleError ? failure.code : null;
+      const status = code === 'remote_login_refused' ? 'authRequired' : code === 'remote_host_key_unknown' ? 'untrusted' : 'error';
       result = { status, message, checkedAt: Date.now() };
     }
     schedule.value = recordCheck(schedule.value, id, result.status, Date.now());
@@ -300,6 +302,25 @@ export const useDrives = defineStore('drives', () => {
     return (await mount(drive)) !== null;
   }
 
+  /**
+   * Opens a saved remote where it starts: an SFTP server with no folder set
+   * at its login folder, any other at its root.
+   */
+  async function openRemote(remote: RemoteEntry, inNewTab = false): Promise<void> {
+    useWorkspace().openHere(await remoteHome(remote.id, remote.drive.path), inNewTab);
+  }
+
+  /** Shows the key of a remote's SFTP server and, if the user trusts it, checks the remote again. */
+  async function trust(id: string): Promise<void> {
+    try {
+      if (await trustHostKey(id)) {
+        await check(id);
+      }
+    } catch (failure) {
+      notices.failed('Couldn’t trust the server’s key', failure);
+    }
+  }
+
   /** Forgets a saved remote, after asking. */
   async function disconnect(remote: RemoteEntry): Promise<void> {
     const ok = await dialogs.confirm({
@@ -332,6 +353,8 @@ export const useDrives = defineStore('drives', () => {
     open,
     eject,
     mountFor,
+    openRemote,
+    trust,
     disconnect,
   };
 });

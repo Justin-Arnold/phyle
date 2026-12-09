@@ -1,9 +1,8 @@
 //! Remotes: their registry and settings, and reading and writing their files
-//! through OpenDAL, an SFTP session, or a local mount.
+//! through OpenDAL, native SFTP, or a local mount.
 
 pub(crate) mod gio_mount;
 pub mod manage;
-pub mod sftp_mount;
 pub mod smb;
 pub mod staging;
 
@@ -16,14 +15,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::copier::Symlinks;
 use crate::error::{Error, ErrorKind, Result};
-use crate::jobs;
 use crate::model::{Drive, RemoteCaps, RemoteHealth};
-use crate::provider::dal::Dal;
 use crate::provider::recent::Recent;
-use crate::provider::registry::{self, Connections};
+use crate::provider::registry::{self, Conn, Connections};
+use crate::provider::sftp::known_hosts::HostKeys;
 use crate::provider::Role;
 use crate::provider::{transfer, Provider};
-use crate::remote::sftp_mount::{is_password_sftp_config, unmount_sftp_password};
 use crate::remote::smb::{is_smb_scheme, unmount_smb};
 
 const REMOTE_PATH_PREFIX: &str = "remote://";
@@ -249,8 +246,7 @@ impl RemoteConfig {
 
     pub fn capabilities(&self) -> RemoteCaps {
         let scheme = self.scheme.to_ascii_lowercase();
-        let is_mount_backed =
-            scheme == "fs" || is_smb_scheme(&scheme) || is_password_sftp_config(self);
+        let is_mount_backed = scheme == "fs" || is_smb_scheme(&scheme);
         let is_object_store = matches!(
             scheme.as_str(),
             "b2" | "dropbox" | "gdrive" | "memory" | "onedrive" | "s3" | "swift"
@@ -267,12 +263,6 @@ impl RemoteConfig {
             can_recursive_delete: true,
             can_server_side_copy: is_mount_backed
                 || scheme == "s3"
-                || (is_sftp
-                    && self
-                        .options
-                        .get("enable_copy")
-                        .map(|value| value.eq_ignore_ascii_case("true"))
-                        .unwrap_or(false))
                 || (is_webdav
                     && !self
                         .options
@@ -284,9 +274,9 @@ impl RemoteConfig {
             can_search_content: true,
             has_posix_permissions: is_mount_backed || is_sftp,
             has_owner_group: is_mount_backed || is_sftp,
-            has_symlinks: is_mount_backed,
+            has_symlinks: is_mount_backed || is_sftp,
             is_mount_backed,
-            needs_mount: is_smb_scheme(&scheme) || is_password_sftp_config(self),
+            needs_mount: is_smb_scheme(&scheme),
         }
     }
 }
@@ -323,8 +313,11 @@ fn remote_health_error(error: &Error) -> RemoteHealth {
 }
 
 fn remote_error_health_status(error: &Error) -> &'static str {
-    if error.kind == ErrorKind::RemoteLoginRefused {
-        return "authRequired";
+    match error.kind {
+        ErrorKind::RemoteLoginRefused => return "authRequired",
+        ErrorKind::RemoteHostKeyUnknown => return "untrusted",
+        ErrorKind::RemoteHostKeyChanged => return "error",
+        _ => {}
     }
 
     let text = format!("{} {}", error.kind, error.message).to_ascii_lowercase();
@@ -355,6 +348,7 @@ fn remote_sidebar_detail(remote: &RemoteInfo) -> String {
         "idle" => "Idle",
         "checking" => "Checking",
         "authRequired" => "Auth required",
+        "untrusted" => "Server key not trusted",
         "error" => "Offline",
         _ => "Not checked",
     };
@@ -391,8 +385,6 @@ pub fn remote_root_uri(id: &str) -> String {
 pub fn release_remote_volume_resources(config: &RemoteConfig) -> RemoteRelease {
     let result = if is_smb_scheme(&config.scheme) {
         unmount_smb(config)
-    } else if is_password_sftp_config(config) {
-        unmount_sftp_password(config)
     } else {
         Ok(false)
     };
@@ -415,7 +407,18 @@ impl Remotes {
     /// The live provider for the remote `id`.
     pub(crate) async fn provider(&self, id: &str, role: Role) -> Result<Arc<dyn Provider>> {
         let config = self.config(id)?;
-        Ok(self.connections.connect(&config, role).await?)
+        self.connections.connect(&config, role).await
+    }
+
+    /// Where the remote `id` opens: an SFTP remote without a folder opens at
+    /// the login folder, and every other remote at its root.
+    pub async fn home(&self, id: &str) -> Result<String> {
+        Ok(self.provider(id, Role::Browse).await?.home())
+    }
+
+    /// SFTP server keys waiting for the user to trust them.
+    pub fn host_keys(&self) -> &Arc<HostKeys> {
+        self.connections.host_keys()
     }
 
     /// Drops the live connection to the remote `id`, if there is one.
@@ -427,21 +430,39 @@ impl Remotes {
     /// is registered with these settings, otherwise a new one that isn't
     /// kept.
     pub async fn check(&self, config: &RemoteConfig) -> Result<()> {
+        if let Some(conn) = self.check_new(config).await? {
+            // Dropping a connection can wait on the network.
+            tauri::async_runtime::spawn_blocking(move || drop(conn));
+        }
+        Ok(())
+    }
+
+    /// Checks the connection `config` describes, as [`Remotes::check`] does,
+    /// and hands back a new connection for [`Remotes::adopt`] to keep.
+    pub(crate) async fn check_new(&self, config: &RemoteConfig) -> Result<Option<Conn>> {
         if self.config(&config.id).ok().as_ref() == Some(config) {
-            return self
-                .connections
+            self.connections
                 .connect(config, Role::Browse)
                 .await?
                 .check()
-                .await;
+                .await?;
+            return Ok(None);
         }
 
-        let opened = config.clone();
-        let provider = jobs::blocking(move || Dal::open(&opened)).await?;
-        let result = provider.check().await;
-        // Dropping a connection can wait on the network.
-        tauri::async_runtime::spawn_blocking(move || drop(provider));
-        result
+        let conn = registry::open(config, self.host_keys().clone()).await?;
+        match conn.for_role(Role::Browse).check().await {
+            Ok(()) => Ok(Some(conn)),
+            Err(error) => {
+                tauri::async_runtime::spawn_blocking(move || drop(conn));
+                Err(error)
+            }
+        }
+    }
+
+    /// Keeps `conn`, checked for `config`, as the registered remote's
+    /// connection, so its first use doesn't log in again.
+    pub(crate) fn adopt(&self, config: &RemoteConfig, conn: Conn) {
+        self.connections.adopt(config, conn);
     }
 
     /// Checks the registered remote `id` and records how it went.
@@ -638,6 +659,30 @@ mod tests {
             .filter(|entry| entry.file_name().to_string_lossy().starts_with(".phyle-"))
             .map(|entry| entry.path())
             .collect()
+    }
+
+    #[test]
+    fn server_key_failures_get_their_own_health() {
+        let status = |kind| remote_error_health_status(&Error::new(kind, "password prompt"));
+
+        assert_eq!(status(ErrorKind::RemoteHostKeyUnknown), "untrusted");
+        assert_eq!(status(ErrorKind::RemoteHostKeyChanged), "error");
+        assert_eq!(status(ErrorKind::RemoteLoginRefused), "authRequired");
+    }
+
+    #[test]
+    fn sftp_has_permissions_and_symlinks_and_never_mounts() {
+        let config = RemoteConfig {
+            id: "box".to_string(),
+            name: "Box".to_string(),
+            scheme: "sftp".to_string(),
+            root: None,
+            options: HashMap::from([("password".to_string(), "x".to_string())]),
+        };
+        let caps = config.capabilities();
+
+        assert!(caps.has_posix_permissions && caps.has_owner_group && caps.has_symlinks);
+        assert!(!caps.needs_mount && !caps.is_mount_backed && !caps.can_server_side_copy);
     }
 
     #[test]

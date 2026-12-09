@@ -14,17 +14,25 @@ const workspace = useWorkspace();
 const remoteDialog = useRemoteDialog();
 const here = computed(() => usePane(workspace.activePane).location);
 
-/** The icon's colour shows trouble only: a remote that needs a login, or one that can't connect. */
+/** The icon's colour shows trouble only: a remote that waits for the user, or one that can't connect. */
 const TONES: Partial<Record<RemoteStatus, string>> = {
   authRequired: 'text-warning',
+  untrusted: 'text-warning',
   error: 'text-danger',
 };
+
+/** Statuses said beside the remote's name. */
+const SAID: ReadonlySet<RemoteStatus> = new Set(['authRequired', 'untrusted', 'error', 'checking']);
+
+/** Statuses that can't take dropped items. */
+const CLOSED: ReadonlySet<RemoteStatus> = new Set(['authRequired', 'untrusted', 'error']);
 
 const WORDS: Record<RemoteStatus, string> = {
   connected: 'Connected',
   idle: 'Idle',
   checking: 'Checking…',
   authRequired: 'Needs login',
+  untrusted: 'Server key not trusted',
   error: 'Can’t connect',
   unknown: 'Not checked yet',
 };
@@ -51,12 +59,12 @@ const WORDS: Record<RemoteStatus, string> = {
       :label="remote.drive.name"
       icon="server"
       :tone="TONES[remote.status]"
-      :detail="remote.status === 'authRequired' || remote.status === 'error' || remote.status === 'checking' ? WORDS[remote.status] : ''"
+      :detail="SAID.has(remote.status) ? WORDS[remote.status] : ''"
       :current="here !== '' && isSameOrInside(here, remote.drive.path)"
       :hint="[remote.drive.detail, remote.message].filter(Boolean).join(' · ') || remote.drive.path"
       :status="WORDS[remote.status]"
-      :drop-folder="remote.status === 'authRequired' || remote.status === 'error' ? undefined : remote.drive.path"
-      @activate="(inNewTab: boolean) => workspace.openHere(remote.drive.path, inNewTab)"
+      :drop-folder="CLOSED.has(remote.status) ? undefined : remote.drive.path"
+      @activate="(inNewTab: boolean) => drives.openRemote(remote, inNewTab)"
     />
   </SidebarSection>
 </template>

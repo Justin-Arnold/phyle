@@ -5,13 +5,14 @@
 import type { RemoteHealth_Serialize } from '@/api/bindings';
 
 /** A remote's connection state, spelt as the backend sends it. */
-export type RemoteStatus = 'connected' | 'idle' | 'checking' | 'authRequired' | 'error' | 'unknown';
+export type RemoteStatus = 'connected' | 'idle' | 'checking' | 'authRequired' | 'untrusted' | 'error' | 'unknown';
 
 export const REMOTE_STATUSES: readonly RemoteStatus[] = [
   'connected',
   'idle',
   'checking',
   'authRequired',
+  'untrusted',
   'error',
   'unknown',
 ];
@@ -90,8 +91,9 @@ export function setInUse(state: HealthSchedule, ids: Iterable<string>): HealthSc
  *   its outcome is recorded.
  * - `error` counts one more failure, which lengthens the back-off.
  * - `connected` and `idle` are successes and clear the failures.
- * - `authRequired` clears the failures, and the remote then waits for the
- *   user: it is never due again on its own.
+ * - `authRequired` and `untrusted` (an SFTP server key not trusted yet)
+ *   clear the failures, and the remote then waits for the user: it is never
+ *   due again on its own.
  * - `unknown`, or any status the backend may add later, makes the remote
  *   unchecked, so it is due at once.
  *
@@ -121,6 +123,7 @@ export function recordCheck(
     case 'connected':
     case 'idle':
     case 'authRequired':
+    case 'untrusted':
       next = { status, checkedAt: now, failures: 0 };
       break;
     case 'unknown':
@@ -146,11 +149,11 @@ export function backoffDelay(failures: number): number {
 /**
  * When `remoteId` is next due for a check. Null when it isn't a saved
  * remote, when a check of it is running, and when it waits for the user to
- * sign in. An unchecked remote is due at 0, that is at once.
+ * sign in or trust its server's key. An unchecked remote is due at 0, that is at once.
  */
 export function nextCheckAt(state: HealthSchedule, remoteId: string): number | null {
   const remote = state.remotes.get(remoteId);
-  if (!remote || remote.status === 'checking' || remote.status === 'authRequired') {
+  if (!remote || remote.status === 'checking' || remote.status === 'authRequired' || remote.status === 'untrusted') {
     return null;
   }
   if (remote.checkedAt === null) {

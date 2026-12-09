@@ -55,8 +55,14 @@ const groups = computed<Item[][]>(() => {
       ];
     case 'recent':
       return [open, [copy], [{ action: 'remove-recent', label: 'Remove from recent' }]];
-    case 'remote':
-      return [open, [{ action: 'check', label: 'Check connection' }], [{ action: 'disconnect', label: 'Remove remote…' }]];
+    case 'remote': {
+      const remote = drives.remotes.find((each) => each.id === target.id);
+      const connection: Item[] = [{ action: 'check', label: 'Check connection' }];
+      if (remote?.status === 'untrusted') {
+        connection.unshift({ action: 'trust', label: 'Trust server key…' });
+      }
+      return [open, connection, [{ action: 'disconnect', label: 'Remove remote…' }]];
+    }
   }
   return [];
 });

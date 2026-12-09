@@ -1,9 +1,8 @@
 //! The OpenDAL provider: one operator per remote, for every service Phyle
-//! reaches through OpenDAL, and for SMB and password SFTP through their GVFS
-//! mounts until those get providers of their own.
+//! reaches through OpenDAL, and for SMB through its GVFS mount until it gets
+//! a provider of its own.
 
 pub mod options;
-pub mod ssh;
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -17,9 +16,17 @@ use opendal::{EntryMode, ErrorKind as DalErrorKind, Metadata, Operator};
 use super::{object, occupied, Caps, Listing, Provider, ReadFile, Stat, Walked, WriteFile};
 use crate::backend::local::perms_of;
 use crate::error::{Error, ErrorKind, Result};
-use crate::model::{Entry, EntryDetails, EntryKind};
+use crate::model::{Entry, EntryDetails, EntryKind, Perms};
 use crate::remote::{remote_root_uri, uri_for, RemoteConfig};
-use ssh::{Extra, Ssh};
+
+/// What a remote reached through a local folder adds to OpenDAL's stat.
+#[derive(Debug, Clone, Default)]
+struct Extra {
+    created_at: Option<u64>,
+    accessed_at: Option<u64>,
+    is_readonly: Option<bool>,
+    permissions: Option<Perms>,
+}
 
 /// The most entries a listing hands over at a time. It hands over fewer when
 /// no more are ready yet.
@@ -52,12 +59,11 @@ pub struct Dal {
     name: String,
     op: Operator,
     mount: Option<PathBuf>,
-    ssh: Option<Ssh>,
 }
 
 impl Dal {
-    /// The provider for `config`. For SMB and password SFTP this mounts the
-    /// share first if it isn't mounted, so it belongs on the blocking pool.
+    /// The provider for `config`. For SMB this mounts the share first if it
+    /// isn't mounted, so it belongs on the blocking pool.
     pub fn open(config: &RemoteConfig) -> Result<Self> {
         let built = options::build(config)?;
 
@@ -66,7 +72,6 @@ impl Dal {
             name: config.name.clone(),
             op: built.op,
             mount: built.mount,
-            ssh: Ssh::for_config(config),
         })
     }
 
@@ -91,20 +96,12 @@ impl Dal {
     }
 
     async fn extra(&self, inner: &str) -> Option<Extra> {
-        if let Some(path) = self.local_path(inner) {
-            let metadata = tauri::async_runtime::spawn_blocking(move || fs::metadata(path).ok())
-                .await
-                .ok()
-                .flatten();
-            if let Some(metadata) = metadata {
-                return Some(extra_from_local(&metadata));
-            }
-        }
-
-        match &self.ssh {
-            Some(ssh) => ssh.extra(inner).await.ok(),
-            None => None,
-        }
+        let path = self.local_path(inner)?;
+        let metadata = tauri::async_runtime::spawn_blocking(move || fs::metadata(path).ok())
+            .await
+            .ok()
+            .flatten()?;
+        Some(extra_from_local(&metadata))
     }
 }
 
@@ -330,18 +327,12 @@ impl Provider for Dal {
             .map_err(|error| self.fault(ErrorKind::RemoteDeleteFailed, inner, error))
     }
 
-    async fn chmod(&self, inner: &str, mode: u32, _recursive: bool) -> Result<()> {
-        let Some(ssh) = &self.ssh else {
-            return Err(Error::new(
-                ErrorKind::Unsupported,
-                "Editing permissions over this storage isn't supported (only local files and key-authenticated SFTP).",
-            )
-            .at(self.uri(inner)));
-        };
-
-        ssh.set_mode(&object::clean(inner), mode)
-            .await
-            .map_err(|message| Error::new(ErrorKind::RemoteFailed, message).at(self.uri(inner)))
+    async fn chmod(&self, inner: &str, _mode: u32, _recursive: bool) -> Result<()> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "Editing permissions over this storage isn't supported (only local files and SFTP).",
+        )
+        .at(self.uri(inner)))
     }
 }
 

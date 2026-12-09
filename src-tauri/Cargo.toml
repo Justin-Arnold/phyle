@@ -27,14 +27,9 @@ opendal = { version = "0.60", features = [
     "services-memory",
     "services-onedrive",
     "services-s3",
-    "services-sftp",
     "services-swift",
     "services-webdav",
 ] }
-openssh = "0.11.6"
-# Its Sftp::from_session needs the openssh feature, which OpenDAL turned on
-# until 0.60 moved its SFTP to russh.
-openssh-sftp-client = { version = "0.15.7", features = ["openssh"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The bindings generator is a release candidate, so all three are pinned
@@ -50,7 +45,13 @@ libc = "0.2"
 futures = "0.3"
 async-trait = "0.1"
 bytes = "1"
-tokio = { version = "1", features = ["sync", "time"] }
+tokio = { version = "1", features = ["sync", "time", "process", "net", "io-util"] }
+# Native SFTP: the client, and the server for its tests.
+russh = "0.66"
+russh-sftp = "4.0"
+# Hashed names in known_hosts.
+hmac = "0.12"
+sha1 = "0.10"
 base64 = "0.22"
 rand = "0.9"
 reqwest = { version = "0.13", default-features = false, features = ["form", "json", "query", "rustls"] }

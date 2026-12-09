@@ -404,4 +404,67 @@ describe('remotes', () => {
     expect(rowIcon('Remote Storage', 'NAS')?.classList).toContain('text-danger');
     expect(backend.callsOf('remote_test')).toEqual([{ id: 'nas' }]);
   });
+
+  const KEY = { host: 'box', port: 22, algorithm: 'ssh-ed25519', fingerprint: 'SHA256:7xq2pL0mVd9fYc3kR4sT8uWbN1eHgJ6aZoQiXyMvC5E' };
+
+  /** Answers the trust dialog, after checking it shows the key. */
+  async function trustInDialog(): Promise<void> {
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('Trust this server?');
+    expect(dialog()?.textContent).toContain('Phyle hasn’t connected to box before. Its ED25519 key is:');
+    expect(dialog()?.querySelector('[data-host-key-fingerprint]')?.textContent?.trim()).toBe(KEY.fingerprint);
+    const trust = [...(dialog()?.querySelectorAll('button') ?? [])].find((button) => button.textContent?.trim() === 'Trust and connect');
+    await userEvent.click(trust as HTMLElement);
+  }
+
+  it('says when a server’s key isn’t trusted, and trusts it from the menu', async () => {
+    backend.remotes = [{ id: 'box', name: 'Box', status: 'idle', hostKey: { ...KEY } }];
+    backend.add('remote://box/', { kind: 'directory' });
+    await useDrives().refresh();
+    await expect.poll(() => rowButton('Remote Storage', 'Box')?.textContent ?? '').toContain('Server key not trusted');
+    expect(rowIcon('Remote Storage', 'Box')?.classList).toContain('text-warning');
+
+    openMenu(rowButton('Remote Storage', 'Box'));
+    await expect.poll(() => menuItem('Trust server key…')).not.toBeNull();
+    await userEvent.click(menuItem('Trust server key…') as HTMLElement);
+    await trustInDialog();
+    await expect.poll(() => backend.callsOf('remote_trust_host_key')).toEqual([{ id: 'box', fingerprint: KEY.fingerprint }]);
+    await expect.poll(() => rowButton('Remote Storage', 'Box')?.textContent ?? '').not.toContain('Server key not trusted');
+    expect(backend.callsOf('remote_test').length).toBe(2);
+  });
+
+  it('cancelling the trust dialog trusts nothing', async () => {
+    backend.remotes = [{ id: 'box', name: 'Box', status: 'idle', hostKey: { ...KEY } }];
+    await useDrives().refresh();
+    await expect.poll(() => rowButton('Remote Storage', 'Box')?.textContent ?? '').toContain('Server key not trusted');
+    openMenu(rowButton('Remote Storage', 'Box'));
+    await expect.poll(() => menuItem('Trust server key…')).not.toBeNull();
+    await userEvent.click(menuItem('Trust server key…') as HTMLElement);
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('Trust this server?');
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(dialog).toBeNull();
+    expect(backend.callsOf('remote_trust_host_key')).toEqual([]);
+  });
+
+  it('opens a remote at its login folder', async () => {
+    backend.remotes = [{ id: 'box', name: 'Box', status: 'idle', home: 'home/tester' }];
+    backend.add('remote://box/home/tester/notes.txt', {});
+    await useDrives().refresh();
+    await expect.poll(() => rowButton('Remote Storage', 'Box')).not.toBeNull();
+    rowButton('Remote Storage', 'Box')?.click();
+    await expect.poll(() => usePane('left').location).toBe('remote://box/home/tester');
+  });
+
+  it('offers to trust the server’s key when a folder on it won’t list, then lists it', async () => {
+    backend.remotes = [{ id: 'box', name: 'Box', status: 'idle', hostKey: { ...KEY } }];
+    backend.add('remote://box/srv/notes.txt', {});
+    await usePane('left').open('remote://box/srv');
+    const trustButton = () =>
+      [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Trust server key…') ?? null;
+    await expect.poll(trustButton).not.toBeNull();
+    expect(document.body.textContent).not.toContain('Open with sudo');
+    await userEvent.click(trustButton() as HTMLElement);
+    await trustInDialog();
+    await expect.poll(() => usePane('left').entries.map((entry) => entry.name)).toEqual(['notes.txt']);
+    expect(trustButton()).toBeNull();
+  });
 });

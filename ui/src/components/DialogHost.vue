@@ -8,7 +8,8 @@ import {
   DialogRoot,
   DialogTitle,
 } from 'reka-ui/vapor';
-import { useDialogs, type ConflictReply, type OpenWithReply } from '@/stores/dialogs';
+import { keyType } from '@/model/remoteForm';
+import { useDialogs, type ConflictReply, type HostKeyRequest, type OpenWithReply } from '@/stores/dialogs';
 import ConflictView from './ConflictView.vue';
 import OpenWithView from './OpenWithView.vue';
 
@@ -18,6 +19,32 @@ const field = useTemplateRef<HTMLInputElement>('field');
 
 const request = computed(() => dialogs.current);
 const open = computed(() => request.value !== null);
+
+/** A server as `ssh` names it: its port only when it isn't 22. */
+function serverName(key: HostKeyRequest): string {
+  const host = key.host.includes(':') ? `[${key.host}]` : key.host;
+  return key.port === 22 ? key.host : `${host}:${key.port}`;
+}
+
+/** The title, description and confirm button of the dialogs drawn as a simple form. */
+const words = computed(() => {
+  const current = request.value;
+  if (current === null || current.kind === 'conflict' || current.kind === 'open-with') {
+    return null;
+  }
+  if (current.kind === 'host-key') {
+    return {
+      title: 'Trust this server?',
+      description: `Phyle hasn’t connected to ${serverName(current)} before. Its ${keyType(current.algorithm)} key is:`,
+      confirmLabel: 'Trust and connect',
+    };
+  }
+  return {
+    title: current.title,
+    description: current.description,
+    confirmLabel: current.kind === 'choice' ? '' : current.confirmLabel,
+  };
+});
 
 // A prompt starts with its value, and that's what's typed over. A password
 // field always starts empty, and what was typed goes once it's answered.
@@ -72,7 +99,7 @@ function submit(): void {
     if (typed !== '') {
       dialogs.answer(typed);
     }
-  } else if (current?.kind === 'confirm') {
+  } else if (current?.kind === 'confirm' || current?.kind === 'host-key') {
     dialogs.answer(true);
   }
 }
@@ -101,7 +128,7 @@ const primary =
       <DialogContent
         v-if="request"
         class="fixed top-1/2 left-1/2 z-(--layer-dialog) -translate-x-1/2 -translate-y-1/2 rounded-lg border border-line bg-overlay p-4 shadow-overlay outline-none"
-        :class="request.kind === 'conflict' ? 'w-136' : request.kind === 'open-with' ? 'w-112' : 'w-96'"
+        :class="request.kind === 'conflict' ? 'w-136' : request.kind === 'open-with' || request.kind === 'host-key' ? 'w-112' : 'w-96'"
         @open-auto-focus="onOpenAutoFocus"
       >
         <ConflictView
@@ -115,18 +142,29 @@ const primary =
           @answer="onOpenWithAnswer"
         />
         <form
-          v-else
+          v-else-if="words"
           @submit.prevent="submit"
         >
           <DialogTitle class="text-md font-semibold text-fg">
-            {{ request.title }}
+            {{ words.title }}
           </DialogTitle>
           <DialogDescription
-            v-if="request.description"
+            v-if="words.description"
             class="mt-2 text-sm text-fg-muted"
           >
-            {{ request.description }}
+            {{ words.description }}
           </DialogDescription>
+          <template v-if="request.kind === 'host-key'">
+            <p
+              class="mt-2 rounded-sm border border-line bg-bg px-2 py-1 font-mono text-sm break-all text-fg select-text"
+              data-host-key-fingerprint
+            >
+              {{ request.fingerprint }}
+            </p>
+            <p class="mt-2 text-sm text-fg-muted">
+              Trust it only if that’s the server’s key. Phyle adds it to ~/.ssh/known_hosts, where ssh trusts it too.
+            </p>
+          </template>
           <input
             v-if="request.kind === 'prompt'"
             ref="field"
@@ -184,7 +222,7 @@ const primary =
                 type="submit"
                 :class="[primary, request.kind === 'confirm' && request.danger ? 'bg-danger' : 'bg-accent']"
               >
-                {{ request.confirmLabel }}
+                {{ words.confirmLabel }}
               </button>
             </template>
           </div>

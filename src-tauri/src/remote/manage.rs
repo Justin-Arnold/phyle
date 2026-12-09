@@ -13,11 +13,15 @@ use crate::remote::{
 };
 
 /// Checks the connection to a new or changed remote, registers it and saves
-/// it. A remote no open tab uses is released again after the check.
+/// it, keeping the connection the check made. A mounted remote no open tab
+/// uses is released again after the check.
 pub async fn save(remotes: &Remotes, store: &Db, config: RemoteConfig) -> Result<RemoteInfo> {
-    remotes.check(&config).await?;
+    let checked = remotes.check_new(&config).await?;
     let added_id = config.id.clone();
     let info = remotes.register(config.clone())?;
+    if let Some(conn) = checked {
+        remotes.adopt(&config, conn);
+    }
     remotes.set_health(
         &info.id,
         RemoteHealth {
@@ -198,6 +202,12 @@ async fn release_inactive_remote_after_check(remotes: &Remotes, id: &str) -> Res
     }
 
     let config = remotes.config(id)?;
+    // An SFTP connection holds no mount, and keeping it spares a second
+    // login, and a second approval in the SSH agent, when the remote is
+    // opened. Unused, it's dropped after a few minutes.
+    if config.scheme.eq_ignore_ascii_case("sftp") {
+        return Ok(());
+    }
     remotes.drop_connection(id);
     let result =
         tauri::async_runtime::spawn_blocking(move || release_remote_volume_resources(&config))

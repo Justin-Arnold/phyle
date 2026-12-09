@@ -1,13 +1,11 @@
 //! Turning a saved remote into an OpenDAL operator: which service it uses,
-//! the options passed to it, and, for SMB and password SFTP, the GVFS mount
-//! it's rooted at.
+//! the options passed to it, and, for SMB, the GVFS mount it's rooted at.
 
 use std::path::PathBuf;
 
 use opendal::Operator;
 
 use crate::error::{Error, ErrorKind, Result};
-use crate::remote::sftp_mount::{is_password_sftp_config, sftp_password_fs_operator_options};
 use crate::remote::smb::{is_smb_scheme, smb_fs_operator_options};
 use crate::remote::{remote_root_uri, RemoteConfig};
 
@@ -18,9 +16,9 @@ pub struct Built {
     pub mount: Option<PathBuf>,
 }
 
-/// Builds the operator for `config`. For SMB and password SFTP this mounts
-/// the share with GVFS first if it isn't mounted, which can take a while, so
-/// it belongs on the blocking pool.
+/// Builds the operator for `config`. For SMB this mounts the share with GVFS
+/// first if it isn't mounted, which can take a while, so it belongs on the
+/// blocking pool.
 pub fn build(config: &RemoteConfig) -> Result<Built> {
     config.validate()?;
     let scheme = config.scheme.to_ascii_lowercase();
@@ -43,22 +41,11 @@ pub fn mount_root(config: &RemoteConfig) -> Result<Option<PathBuf>> {
     Ok(local_options(config, &scheme)?.and_then(|options| local_root(&options)))
 }
 
-/// Whether `config` is reached through a local folder: a plain `fs` remote,
-/// or a GVFS mount.
-pub fn is_local(config: &RemoteConfig) -> bool {
-    let scheme = config.scheme.to_ascii_lowercase();
-    scheme == "fs" || is_smb_scheme(&scheme) || is_password_sftp_config(config)
-}
-
 /// The `fs` service options for a remote reached through a local folder,
-/// mounting SMB and password SFTP as a side effect.
+/// mounting SMB as a side effect.
 fn local_options(config: &RemoteConfig, scheme: &str) -> Result<Option<Vec<(String, String)>>> {
     if is_smb_scheme(scheme) {
         return smb_fs_operator_options(config).map(Some);
-    }
-
-    if is_password_sftp_config(config) {
-        return sftp_password_fs_operator_options(config).map(Some);
     }
 
     if scheme == "fs" {

@@ -9,6 +9,7 @@ import {
 } from 'vue';
 import { commands } from '@/api/bindings';
 import { call, PhyleError } from '@/api/call';
+import { trustHostKey } from '@/api/hostKey';
 import { sudoAllowed, withPassword } from '@/api/sudo';
 import { inDesktopApp } from '@/api/window';
 import { measureSpan } from '@/diagnostics/latency';
@@ -96,6 +97,8 @@ interface TabState {
   error: string | null;
   /** The folder refused access, and sudo may be offered for it. */
   denied: boolean;
+  /** The folder's SFTP server has a key that isn't trusted yet. */
+  untrusted: boolean;
   sortKey: SortKey;
   sortDirection: SortDirection;
   query: string;
@@ -192,6 +195,7 @@ function definePane(id: PaneId) {
         loading: false,
         error: null,
         denied: false,
+        untrusted: false,
         sortKey: seed.sortKey ?? 'name',
         sortDirection: seed.sortDirection ?? 'asc',
         query: '',
@@ -316,6 +320,7 @@ function definePane(id: PaneId) {
       if (sudoPassword === null) {
         s.error = null;
         s.denied = false;
+        s.untrusted = false;
       }
       const path = await fullPath(asked);
       if (request !== tab.latestRequest) {
@@ -449,6 +454,7 @@ function definePane(id: PaneId) {
           // A listing that failed partway keeps the rows that came, under its error.
           s.error = failure instanceof Error ? failure.message : String(failure);
           s.denied = code === 'denied' && sudoAllowed([path]);
+          s.untrusted = code === 'remote_host_key_unknown';
           if (path !== s.location) {
             // A folder that wouldn't open still becomes the tab's place, so the error shows where it belongs.
             s.location = path;
@@ -491,6 +497,24 @@ function definePane(id: PaneId) {
         // Cancelled, or the password was refused twice: the refusal stays shown.
         return false;
       }
+    }
+    /** Shows the key of the folder's SFTP server, and lists the folder again if the user trusts it. */
+    async function trustServerKey(): Promise<boolean> {
+      const tab = active.value;
+      const path = tab.state.location;
+      const remote = parseLocation(path);
+      if (remote?.kind !== 'remote') {
+        return false;
+      }
+      try {
+        if (!(await trustHostKey(remote.remoteId))) {
+          return false;
+        }
+      } catch (failure) {
+        useNotices().failed('Couldn’t trust the server’s key', failure);
+        return false;
+      }
+      return openIn(tab, path, { record: false });
     }
     const refresh = () => (state.value.location ? open(state.value.location) : Promise.resolve(false));
 
@@ -894,6 +918,7 @@ function definePane(id: PaneId) {
       listed: computed(() => state.value.listed),
       error: computed(() => state.value.error),
       denied: computed(() => state.value.denied),
+      untrusted: computed(() => state.value.untrusted),
       sortKey: computed(() => state.value.sortKey),
       sortDirection: computed(() => state.value.sortDirection),
       query: computed(() => state.value.query),
@@ -914,6 +939,7 @@ function definePane(id: PaneId) {
       canGoForward: computed(() => (state.value.history ? canGoForward(state.value.history) : false)),
       open,
       openAsAdministrator,
+      trustServerKey,
       refresh,
       goParent,
       goBack,

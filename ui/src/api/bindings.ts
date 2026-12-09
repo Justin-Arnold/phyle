@@ -87,6 +87,27 @@ export const commands = {
 	remoteDelete: (id: string, options?: InvokeOptions) => typedError<boolean, CommandError_Serialize>(__TAURI_INVOKE("remote_delete", { id }, options)),
 	remoteTest: (id: string, options?: InvokeOptions) => typedError<RemoteInfo_Serialize, CommandError_Serialize>(__TAURI_INVOKE("remote_test", { id }, options)),
 	remoteSetOpen: (ids: string[], options?: InvokeOptions) => typedError<RemoteRelease_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("remote_set_open", { ids }, options)),
+	/**
+	 *  Where the remote `id` opens, as a URI: an SFTP remote without a folder
+	 *  opens at the login folder, and every other remote at its root.
+	 */
+	remoteHome: (id: string, options?: InvokeOptions) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("remote_home", { id }, options)),
+	/**
+	 *  The SFTP server key waiting to be trusted for the remote `id`, after a
+	 *  connection failed with `remote_host_key_unknown`.
+	 */
+	remoteHostKey: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<HostKey | null>("remote_host_key", { id }, options),
+	/**
+	 *  Records the waiting server key for the remote `id` in `known_hosts`, if
+	 *  it's still the one with `fingerprint`, the one the user was shown.
+	 */
+	remoteTrustHostKey: (id: string, fingerprint: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("remote_trust_host_key", { id, fingerprint }, options)),
+	/**
+	 *  The keys an SFTP server could be signed in to with: the agent's that the
+	 *  SSH settings name for `server`, and the key files in `~/.ssh`. Nothing is
+	 *  signed, so the agent doesn't ask.
+	 */
+	sshIdentities: (server: string, options?: InvokeOptions) => typedError<Identities_Serialize, CommandError_Serialize>(__TAURI_INVOKE("ssh_identities", { server }, options)),
 };
 
 /** Events */
@@ -100,6 +121,13 @@ export const events = {
 };
 
 /* Types */
+/**  One key the SSH agent holds. */
+export type AgentKey = {
+	fingerprint: string,
+	algorithm: string,
+	comment: string,
+};
+
 /**  One app in the open-with dialog. */
 export type AppChoice = {
 	id: string,
@@ -599,6 +627,16 @@ export type ErrorKind =
 "remote_login_refused" | 
 /**  A server could not be reached, or did not answer in time. */
 "remote_unreachable" | 
+/**
+ *  The server's key isn't on record; the user can trust it and connect
+ *  again.
+ */
+"remote_host_key_unknown" | 
+/**
+ *  The server's key differs from the one on record, or is revoked, so
+ *  the connection was refused.
+ */
+"remote_host_key_changed" | 
 /**  The encrypted drive did not accept the password. */
 "unlock_rejected" | 
 /**  Mounting, unlocking or ejecting a drive failed. */
@@ -741,6 +779,36 @@ export type Hit_Serialize = {
 	score: number,
 };
 
+/**  A server key shown to the user to trust. */
+export type HostKey = {
+	/**  The server, as its key is recorded: the host name or its alias. */
+	host: string,
+	port: number,
+	/**  The key type, such as `ssh-ed25519`. */
+	algorithm: string,
+	/**  `SHA256:…`, as `ssh` shows it. */
+	fingerprint: string,
+};
+
+/**  The keys a server could be signed in to with. */
+export type Identities = Identities_Serialize | Identities_Deserialize;
+
+/**  The keys a server could be signed in to with. */
+export type Identities_Deserialize = {
+	agent: AgentKey[],
+	/**  Why the agent's keys couldn't be listed, when they couldn't. */
+	agentError?: string | null,
+	files: KeyFile_Deserialize[],
+};
+
+/**  The keys a server could be signed in to with. */
+export type Identities_Serialize = {
+	agent: AgentKey[],
+	/**  Why the agent's keys couldn't be listed, when they couldn't. */
+	agentError: string | null,
+	files: KeyFile_Serialize[],
+};
+
 /**  An [`Error`] recorded against one batch item. */
 export type ItemError = ItemError_Serialize | ItemError_Deserialize;
 
@@ -869,6 +937,33 @@ export type JournalUpdate_Serialize = {
 	createdAt: number | null,
 	updatedAt: number | null,
 	finishedAt: number | null,
+};
+
+/**  One key file in `~/.ssh`. */
+export type KeyFile = KeyFile_Serialize | KeyFile_Deserialize;
+
+/**  One key file in `~/.ssh`. */
+export type KeyFile_Deserialize = {
+	path: string,
+	fingerprint?: string | null,
+	algorithm?: string | null,
+	comment: string,
+	/**  It needs a passphrase. */
+	encrypted: boolean,
+	/**  A public key alone, which signs through the agent. */
+	publicOnly: boolean,
+};
+
+/**  One key file in `~/.ssh`. */
+export type KeyFile_Serialize = {
+	path: string,
+	fingerprint: string | null,
+	algorithm: string | null,
+	comment: string,
+	/**  It needs a passphrase. */
+	encrypted: boolean,
+	/**  A public key alone, which signs through the agent. */
+	publicOnly: boolean,
 };
 
 /**

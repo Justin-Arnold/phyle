@@ -30,13 +30,17 @@ fn remote(scheme: &str, root: Option<&Path>) -> Dal {
     .expect("open the remote")
 }
 
-fn run<T>(future: impl std::future::Future<Output = T>) -> T {
+pub(crate) fn run<T>(future: impl std::future::Future<Output = T>) -> T {
     tauri::async_runtime::block_on(future)
 }
 
 /// The operations every provider has, with `path` turning a name below the
 /// scratch folder `root` into the provider's own path.
-fn single_operations(provider: &dyn Provider, root: &Path, path: impl Fn(&str) -> String) {
+pub(crate) fn single_operations(
+    provider: &dyn Provider,
+    root: &Path,
+    path: impl Fn(&str) -> String,
+) {
     run(provider.create_folder(&path("Folder"))).expect("create a folder");
     run(provider.create_file(&path("Folder/a.txt"))).expect("create a file");
     assert!(root.join("Folder/a.txt").is_file());
@@ -91,17 +95,16 @@ fn a_remote_does_the_single_operations() {
     single_operations(&dal, &root, str::to_string);
 }
 
-#[test]
-fn a_remote_reads_ranges_walks_and_tells_absent_from_failed() {
-    let root = Scratch::new("contract-read");
+/// Reading a range, walking a folder, and telling a missing item from a
+/// failure, on a remote whose root is the scratch folder `root`.
+pub(crate) fn reads_walks_and_lookups(provider: &dyn Provider, root: &Path) {
     fs::create_dir_all(root.join("a/b")).unwrap();
     fs::write(root.join("a/b/file.txt"), b"0123456789").unwrap();
-    let dal = remote("fs", Some(&root));
 
-    let reader = run(dal.open_read("a/b/file.txt")).expect("open the file");
+    let reader = run(provider.open_read("a/b/file.txt")).expect("open the file");
     assert_eq!(&run(reader.read(2..5)).unwrap()[..], b"234");
 
-    let mut walked: Vec<String> = run(dal.walk("a"))
+    let mut walked: Vec<String> = run(provider.walk("a"))
         .expect("walk the folder")
         .into_iter()
         .map(|item| item.inner)
@@ -109,10 +112,18 @@ fn a_remote_reads_ranges_walks_and_tells_absent_from_failed() {
     walked.sort();
     assert_eq!(walked, ["a/b", "a/b/file.txt"]);
 
-    assert_eq!(run(dal.lookup("missing")).unwrap(), None);
-    let missing = run(dal.stat("missing")).expect_err("nothing is there");
+    assert_eq!(run(provider.lookup("missing")).unwrap(), None);
+    let missing = run(provider.stat("missing")).expect_err("nothing is there");
     assert_eq!(missing.kind, ErrorKind::RemoteStatFailed);
-    assert_eq!(missing.path.as_deref(), Some("remote://test/missing"));
+    assert_eq!(missing.path, Some(provider.uri("missing")));
+}
+
+#[test]
+fn a_remote_reads_ranges_walks_and_tells_absent_from_failed() {
+    let root = Scratch::new("contract-read");
+    let dal = remote("fs", Some(&root));
+
+    reads_walks_and_lookups(&dal, &root);
 }
 
 #[test]

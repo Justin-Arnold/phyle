@@ -3,10 +3,11 @@ import { userEvent } from 'vitest/browser';
 import { createPinia, setActivePinia } from 'pinia';
 import { createVaporApp } from 'vue';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
-import type { RemoteCaps, RemoteConfig_Deserialize } from '@/api/bindings';
+import type { HostKey, Identities_Serialize, RemoteCaps, RemoteConfig_Deserialize } from '@/api/bindings';
 import { usePane } from '@/stores/pane';
 import { useRemoteDialog } from '@/stores/remoteDialog';
 import '@/theme/app.css';
+import DialogHost from './DialogHost.vue';
 import RemoteDialog from './RemoteDialog.vue';
 import { answerListing } from '@/testing/listing';
 
@@ -36,6 +37,10 @@ const CAPS: RemoteCaps = {
 let calls: Call[];
 /** What `remote_save` does with a config; by default it saves it. */
 let save: (config: RemoteConfig_Deserialize) => Promise<unknown>;
+/** The server key waiting to be trusted, and where a remote opens, by id. */
+let hostKey: HostKey | null;
+let homes: Record<string, string>;
+let sshKeys: Identities_Serialize;
 let unmount: () => void;
 
 const saved = (config: RemoteConfig_Deserialize) => ({
@@ -76,12 +81,24 @@ async function pick(name: string): Promise<void> {
 beforeEach(() => {
   calls = [];
   save = async (config) => saved(config);
+  hostKey = null;
+  homes = {};
+  sshKeys = { agent: [], agentError: null, files: [] };
   mockIPC(async (cmd, payload) => {
     const args = (payload ?? {}) as Record<string, unknown>;
     calls.push({ cmd, args });
     switch (cmd) {
       case 'remote_save':
         return save(args.config as RemoteConfig_Deserialize);
+      case 'remote_home':
+        return homes[args.id as string] ?? `remote://${args.id as string}/`;
+      case 'remote_host_key':
+        return hostKey;
+      case 'remote_trust_host_key':
+        hostKey = null;
+        return null;
+      case 'ssh_identities':
+        return sshKeys;
       case 'drives_list':
         return [];
       case 'folder_list':
@@ -99,9 +116,16 @@ beforeEach(() => {
   const app = createVaporApp(RemoteDialog);
   app.use(pinia);
   app.mount(host);
+  const dialogsHost = document.createElement('div');
+  document.body.append(dialogsHost);
+  const dialogs = createVaporApp(DialogHost);
+  dialogs.use(pinia);
+  dialogs.mount(dialogsHost);
   unmount = () => {
     app.unmount();
+    dialogs.unmount();
     host.remove();
+    dialogsHost.remove();
   };
 });
 
@@ -204,5 +228,139 @@ describe('Connect to Server', () => {
     expect(dialog()).not.toBeNull();
     expect(buttonNamed('Connect')?.disabled).toBe(false);
     expect(usePane('left').location).not.toBe('remote://media-on-nas/');
+  });
+});
+
+describe('Connect to Server, SFTP', () => {
+  const KEY: HostKey = { host: 'box', port: 2222, algorithm: 'ssh-ed25519', fingerprint: 'SHA256:7xq2pL0mVd9fYc3kR4sT8uWbN1eHgJ6aZoQiXyMvC5E' };
+  const select = (id: string) => document.getElementById(id) as HTMLSelectElement | null;
+  /** The dialog asking to trust a server's key, once it's open. */
+  const trustDialog = () => [...document.querySelectorAll<HTMLElement>('[role=dialog]')].find((each) => each.textContent?.includes('Trust this server?')) ?? null;
+  const trustButton = (name: string) =>
+    [...(trustDialog()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((button) => button.textContent?.trim() === name) ?? null;
+
+  async function signIn(how: string): Promise<void> {
+    await expect.poll(() => select('remote-sftp-signIn')).not.toBeNull();
+    await userEvent.selectOptions(select('remote-sftp-signIn') as HTMLSelectElement, how);
+  }
+
+  it('signs in with the SSH settings unless told otherwise, showing only what each way needs', async () => {
+    useRemoteDialog().open();
+    await pick('SFTP');
+    await fill('remote-sftp-host', 'agents');
+    expect(select('remote-sftp-signIn')?.value).toBe('ssh');
+    // A choice always has a value, so it's never marked optional.
+    expect(document.querySelector('label[for=remote-sftp-signIn]')?.textContent?.trim()).toBe('Sign in with');
+    expect(field('remote-sftp-password')).toBeNull();
+    await signIn('password');
+    await expect.poll(() => field('remote-sftp-password')).not.toBeNull();
+    expect(field('remote-sftp-password')?.type).toBe('password');
+    await signIn('ssh');
+    await expect.poll(() => field('remote-sftp-password')).toBeNull();
+    await click(buttonNamed('Connect'));
+    await expect.poll(() => callsOf('remote_save').length).toBe(1);
+    expect(callsOf('remote_save')[0]?.config).toMatchObject({ scheme: 'sftp', root: null, options: { endpoint: 'ssh://agents', auth: 'ssh' } });
+  });
+
+  it('lists the agent’s keys and signs in with the one chosen', async () => {
+    sshKeys = {
+      agent: [
+        { fingerprint: 'SHA256:aaaaaaaaaaaaaaaaaaaa', algorithm: 'ssh-ed25519', comment: 'Work' },
+        { fingerprint: 'SHA256:bbbbbbbbbbbbbbbbbbbb', algorithm: 'ssh-rsa', comment: 'Home' },
+      ],
+      agentError: null,
+      files: [],
+    };
+    useRemoteDialog().open();
+    await pick('SFTP');
+    await fill('remote-sftp-host', 'box:2222');
+    await signIn('agent');
+    await expect.poll(() => [...(select('remote-sftp-agentKey')?.options ?? [])].map((option) => option.textContent?.trim())).toEqual([
+      'Choose a key',
+      'Work · ED25519 · aaaaaaaaaaaa',
+      'Home · RSA · bbbbbbbbbbbb',
+    ]);
+    expect(callsOf('ssh_identities').at(-1)).toEqual({ server: 'box' });
+    await userEvent.selectOptions(select('remote-sftp-agentKey') as HTMLSelectElement, 'SHA256:bbbbbbbbbbbbbbbbbbbb');
+    await click(buttonNamed('Connect'));
+    await expect.poll(() => callsOf('remote_save').length).toBe(1);
+    expect(callsOf('remote_save')[0]?.config).toMatchObject({
+      options: { endpoint: 'ssh://box', port: '2222', auth: 'agent', identity: 'SHA256:bbbbbbbbbbbbbbbbbbbb' },
+    });
+  });
+
+  it('says why there are no agent keys', async () => {
+    sshKeys = { agent: [], agentError: 'No SSH agent is running.', files: [] };
+    useRemoteDialog().open();
+    await pick('SFTP');
+    await signIn('agent');
+    await expect.poll(() => document.getElementById('remote-sftp-agentKey-hint')?.textContent?.trim()).toBe('No SSH agent is running.');
+  });
+
+  it('offers the key files found, and asks for the passphrase of an encrypted one', async () => {
+    sshKeys = {
+      agent: [],
+      agentError: null,
+      files: [
+        { path: '~/.ssh/id_ed25519', fingerprint: 'SHA256:cc', algorithm: 'ssh-ed25519', comment: 'me@desk', encrypted: false, publicOnly: false },
+        { path: '~/.ssh/id_locked', fingerprint: 'SHA256:dd', algorithm: 'ssh-ed25519', comment: '', encrypted: true, publicOnly: false },
+      ],
+    };
+    useRemoteDialog().open();
+    await pick('SFTP');
+    await fill('remote-sftp-host', 'box');
+    await signIn('key');
+    await expect.poll(() => [...(document.getElementById('remote-sftp-keyFile-found')?.querySelectorAll('option') ?? [])].map((option) => option.value)).toEqual([
+      '~/.ssh/id_ed25519',
+      '~/.ssh/id_locked',
+    ]);
+    await fill('remote-sftp-keyFile', '~/.ssh/id_ed25519');
+    expect(field('remote-sftp-passphrase')).toBeNull();
+    await fill('remote-sftp-keyFile', '~/.ssh/id_locked');
+    await fill('remote-sftp-passphrase', 'open sesame');
+    expect(field('remote-sftp-passphrase')?.type).toBe('password');
+    await click(buttonNamed('Connect'));
+    await expect.poll(() => callsOf('remote_save').length).toBe(1);
+    expect(callsOf('remote_save')[0]?.config).toMatchObject({ options: { auth: 'key', key: '~/.ssh/id_locked', passphrase: 'open sesame' } });
+  });
+
+  it('asks to trust a new server’s key, then saves it and opens the login folder', async () => {
+    let tries = 0;
+    save = async (config) => {
+      tries += 1;
+      if (hostKey) {
+        throw { code: 'remote_host_key_unknown', message: 'Phyle hasn’t connected to box before.', path: null };
+      }
+      return saved(config);
+    };
+    hostKey = { ...KEY };
+    homes = { box: 'remote://box/home/me' };
+    useRemoteDialog().open('sftp://box:2222');
+    await expect.poll(() => field('remote-address-address')?.value).not.toBe('');
+    await fill('remote-name', 'Box');
+    await click(buttonNamed('Connect'));
+    await expect.poll(trustDialog).not.toBeNull();
+    expect(trustDialog()?.textContent).toContain('Phyle hasn’t connected to box:2222 before. Its ED25519 key is:');
+    expect(trustDialog()?.textContent).toContain(KEY.fingerprint);
+    await click(trustButton('Trust and connect'));
+    await expect.poll(() => callsOf('remote_trust_host_key')).toEqual([{ id: 'box', fingerprint: KEY.fingerprint }]);
+    await expect.poll(() => usePane('left').location).toBe('remote://box/home/me');
+    expect(tries).toBe(2);
+    expect(dialog()).toBeNull();
+  });
+
+  it('leaves the failure showing when the key isn’t trusted', async () => {
+    save = async () => {
+      throw { code: 'remote_host_key_unknown', message: 'Phyle hasn’t connected to box before.', path: null };
+    };
+    hostKey = { ...KEY };
+    useRemoteDialog().open('sftp://box');
+    await expect.poll(() => field('remote-address-address')?.value).not.toBe('');
+    await click(buttonNamed('Connect'));
+    await expect.poll(trustDialog).not.toBeNull();
+    await click(trustButton('Cancel'));
+    await expect.poll(() => dialog()?.querySelector('[role=alert]')?.textContent?.trim()).toBe('Phyle hasn’t connected to box before.');
+    expect(callsOf('remote_trust_host_key')).toEqual([]);
+    expect(callsOf('remote_save').length).toBe(1);
   });
 });

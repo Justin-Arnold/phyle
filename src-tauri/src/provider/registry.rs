@@ -1,13 +1,14 @@
-//! Live connections: one provider per remote, kept between calls.
+//! Live connections: one per remote, kept between calls.
 //!
-//! The first call for a remote builds its provider on the blocking pool,
-//! since building can mount a share. Callers that arrive while it's being
-//! built wait for the same build and share its result, a failure included,
-//! and a failure isn't kept: the next call tries again.
+//! The first call for a remote builds its connection: an SFTP one connects
+//! and logs in, and an OpenDAL one is built on the blocking pool, since
+//! building can mount a share. Callers that arrive while it's being built
+//! wait for the same build and share its result, a failure included, and a
+//! failure isn't kept: the next call tries again.
 //!
 //! A connection lasts until its remote's settings change, the remote is
 //! removed or released, or nothing has used it for [`IDLE`]. Calls already
-//! holding it carry on with it. Dropping one can run `ssh -O exit`, so it's
+//! holding it carry on with it. Dropping one can unmount a share, so it's
 //! done on the blocking pool.
 
 use std::collections::HashMap;
@@ -19,7 +20,9 @@ use std::time::{Duration, Instant};
 use futures::future::{BoxFuture, FutureExt, Shared};
 
 use super::dal::{options, Dal};
-use super::Role;
+use super::sftp::known_hosts::HostKeys;
+use super::sftp::Sftp;
+use super::{Provider, Role};
 use crate::error::{Error, ErrorKind, Result};
 use crate::remote::RemoteConfig;
 
@@ -29,11 +32,67 @@ pub const IDLE: Duration = Duration::from_secs(5 * 60);
 /// How often idle connections are looked for.
 pub const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
-type Build = Shared<BoxFuture<'static, std::result::Result<Arc<Dal>, Error>>>;
+/// One remote's connection.
+#[derive(Clone)]
+pub enum Conn {
+    /// Serves both roles.
+    Dal(Arc<Dal>),
+    /// Gives each role an SSH connection of its own.
+    Sftp(Sftp),
+}
+
+impl Conn {
+    /// The provider for `role`.
+    pub fn for_role(&self, role: Role) -> Arc<dyn Provider> {
+        match self {
+            Conn::Dal(dal) => dal.clone(),
+            Conn::Sftp(sftp) => Arc::new(sftp.for_role(role)),
+        }
+    }
+
+    /// Whether anything besides the registry holds it.
+    fn is_held(&self) -> bool {
+        match self {
+            Conn::Dal(dal) => Arc::strong_count(dal) > 1,
+            Conn::Sftp(sftp) => Arc::strong_count(sftp.shared()) > 1,
+        }
+    }
+
+    fn mount(&self) -> Option<&std::path::Path> {
+        match self {
+            Conn::Dal(dal) => dal.mount(),
+            Conn::Sftp(_) => None,
+        }
+    }
+
+    fn same(&self, other: &Conn) -> bool {
+        match (self, other) {
+            (Conn::Dal(a), Conn::Dal(b)) => Arc::ptr_eq(a, b),
+            (Conn::Sftp(a), Conn::Sftp(b)) => Arc::ptr_eq(a.shared(), b.shared()),
+            _ => false,
+        }
+    }
+}
+
+/// Connects to the remote `config` describes, outside the registry.
+pub async fn open(config: &RemoteConfig, host_keys: Arc<HostKeys>) -> Result<Conn> {
+    if config.scheme.eq_ignore_ascii_case("sftp") {
+        config.validate()?;
+        return Sftp::open(config, host_keys).await.map(Conn::Sftp);
+    }
+    let config = config.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        Dal::open(&config).map(|dal| Conn::Dal(Arc::new(dal)))
+    })
+    .await
+    .map_err(join_error)?
+}
+
+type Build = Shared<BoxFuture<'static, std::result::Result<Conn, Error>>>;
 
 enum Slot {
     Building(Build),
-    Ready(Arc<Dal>),
+    Ready(Conn),
 }
 
 struct Live {
@@ -48,7 +107,7 @@ struct Live {
 }
 
 enum Found {
-    Ready(Arc<Dal>, Arc<tokio::sync::Mutex<()>>),
+    Ready(Conn, Arc<tokio::sync::Mutex<()>>),
     Building(Build, u64),
 }
 
@@ -56,6 +115,8 @@ enum Found {
 pub struct Connections {
     live: Mutex<HashMap<String, Live>>,
     builds: AtomicU64,
+    /// SFTP server keys waiting for the user to trust them.
+    host_keys: Arc<HostKeys>,
 }
 
 impl fmt::Debug for Connections {
@@ -73,12 +134,22 @@ impl fmt::Debug for Connections {
 }
 
 impl Connections {
+    /// SFTP server keys waiting for the user to trust them.
+    pub fn host_keys(&self) -> &Arc<HostKeys> {
+        &self.host_keys
+    }
+
+    /// The provider for `role` on `config`'s connection, built if there's
+    /// none for these settings.
+    pub async fn connect(&self, config: &RemoteConfig, role: Role) -> Result<Arc<dyn Provider>> {
+        Ok(self.connection(config).await?.for_role(role))
+    }
+
     /// The connection for `config`, built if there's none for these settings.
-    /// A [`Dal`] serves both roles from one connection.
-    pub async fn connect(&self, config: &RemoteConfig, _role: Role) -> Result<Arc<Dal>> {
+    pub async fn connection(&self, config: &RemoteConfig) -> Result<Conn> {
         let (build, id) = match self.find(config)? {
-            Found::Ready(provider, mounting) => {
-                return self.checked(config, provider, mounting).await;
+            Found::Ready(conn, mounting) => {
+                return self.checked(config, conn, mounting).await;
             }
             Found::Building(build, id) => (build, id),
         };
@@ -89,7 +160,7 @@ impl Connections {
         if let Some(entry) = live.get_mut(&config.id) {
             if entry.build == id && matches!(entry.slot, Slot::Building(_)) {
                 match &built {
-                    Ok(provider) => entry.slot = Slot::Ready(provider.clone()),
+                    Ok(conn) => entry.slot = Slot::Ready(conn.clone()),
                     Err(_) => {
                         live.remove(&config.id);
                     }
@@ -98,6 +169,34 @@ impl Connections {
         }
 
         built
+    }
+
+    /// Keeps `conn`, made for `config` outside the registry, as its remote's
+    /// connection, unless one for these settings is already there.
+    pub fn adopt(&self, config: &RemoteConfig, conn: Conn) {
+        let Ok(mut live) = self.live.lock() else {
+            return;
+        };
+        if live
+            .get(&config.id)
+            .is_some_and(|entry| entry.config == *config)
+        {
+            drop(live);
+            drop_later(Some(conn));
+            return;
+        }
+        let stale = live.insert(
+            config.id.clone(),
+            Live {
+                config: config.clone(),
+                build: self.builds.fetch_add(1, Ordering::Relaxed),
+                slot: Slot::Ready(conn),
+                used: Instant::now(),
+                mounting: Arc::new(tokio::sync::Mutex::new(())),
+            },
+        );
+        drop(live);
+        drop_later(stale);
     }
 
     /// The live or building connection for `config`, starting a build when
@@ -109,7 +208,7 @@ impl Connections {
             if entry.config == *config {
                 entry.used = Instant::now();
                 return Ok(match &entry.slot {
-                    Slot::Ready(provider) => Found::Ready(provider.clone(), entry.mounting.clone()),
+                    Slot::Ready(conn) => Found::Ready(conn.clone(), entry.mounting.clone()),
                     Slot::Building(build) => Found::Building(build.clone(), entry.build),
                 });
             }
@@ -117,7 +216,7 @@ impl Connections {
 
         let stale = live.remove(&config.id);
         let id = self.builds.fetch_add(1, Ordering::Relaxed);
-        let build = start(config.clone());
+        let build = start(config.clone(), self.host_keys.clone());
         live.insert(
             config.id.clone(),
             Live {
@@ -134,17 +233,17 @@ impl Connections {
         Ok(Found::Building(build, id))
     }
 
-    /// `provider` for `config` after the check every use of a mounted
-    /// remote gets: mounted again if someone unmounted it, and rebuilt if it
-    /// came back somewhere else.
+    /// `conn` for `config` after the check every use of a mounted remote
+    /// gets: mounted again if someone unmounted it, and rebuilt if it came
+    /// back somewhere else.
     async fn checked(
         &self,
         config: &RemoteConfig,
-        provider: Arc<Dal>,
+        conn: Conn,
         mounting: Arc<tokio::sync::Mutex<()>>,
-    ) -> Result<Arc<Dal>> {
+    ) -> Result<Conn> {
         if !config.capabilities().needs_mount {
-            return Ok(provider);
+            return Ok(conn);
         }
 
         let root = {
@@ -155,20 +254,20 @@ impl Connections {
                 .map_err(join_error)??
         };
 
-        if root.as_deref() == provider.mount() {
-            return Ok(provider);
+        if root.as_deref() == conn.mount() {
+            return Ok(conn);
         }
 
         // Another caller may have rebuilt it already; only this one goes.
         let old = self.live.lock().ok().and_then(|mut live| {
-            let same = live.get(&config.id).is_some_and(
-                |entry| matches!(&entry.slot, Slot::Ready(live) if Arc::ptr_eq(live, &provider)),
-            );
+            let same = live
+                .get(&config.id)
+                .is_some_and(|entry| matches!(&entry.slot, Slot::Ready(live) if live.same(&conn)));
             same.then(|| live.remove(&config.id)).flatten()
         });
         drop_later(old);
-        drop_later(Some(provider));
-        Box::pin(self.connect(config, Role::Browse)).await
+        drop_later(Some(conn));
+        Box::pin(self.connection(config)).await
     }
 
     /// Drops the connection to the remote `id`, if there is one.
@@ -199,7 +298,7 @@ impl Connections {
                     .iter()
                     .filter(|(_, entry)| {
                         entry.used.elapsed() >= idle
-                            && matches!(&entry.slot, Slot::Ready(provider) if Arc::strong_count(provider) == 1)
+                            && matches!(&entry.slot, Slot::Ready(conn) if !conn.is_held())
                     })
                     .map(|(id, _)| id.clone())
                     .collect();
@@ -221,15 +320,11 @@ impl Connections {
     }
 }
 
-/// Starts building the provider for `config` on the blocking pool.
-fn start(config: RemoteConfig) -> Build {
-    async move {
-        tauri::async_runtime::spawn_blocking(move || Dal::open(&config).map(Arc::new))
-            .await
-            .map_err(join_error)?
-    }
-    .boxed()
-    .shared()
+/// Starts building the connection for `config`.
+fn start(config: RemoteConfig, host_keys: Arc<HostKeys>) -> Build {
+    async move { open(&config, host_keys).await }
+        .boxed()
+        .shared()
 }
 
 fn drop_later<T: Send + 'static>(value: Option<T>) {
@@ -272,7 +367,7 @@ mod tests {
         }
     }
 
-    fn connect(connections: &Connections, config: &RemoteConfig) -> Result<Arc<Dal>> {
+    fn connect(connections: &Connections, config: &RemoteConfig) -> Result<Arc<dyn Provider>> {
         tauri::async_runtime::block_on(connections.connect(config, Role::Browse))
     }
 

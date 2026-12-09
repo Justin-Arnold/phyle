@@ -751,6 +751,14 @@ onBeforeUnmount(() => {
         >
           Open with sudo
         </button>
+        <button
+          v-if="pane.untrusted && !pane.loading"
+          type="button"
+          class="pointer-events-auto h-7 rounded-md border border-line px-3 text-sm text-fg outline-none hover:bg-elevated focus-visible:border-accent"
+          @click="pane.trustServerKey()"
+        >
+          Trust server key…
+        </button>
       </div>
     </ContextMenuTrigger>
     <FileMenu

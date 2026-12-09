@@ -23,6 +23,7 @@ pub mod listing;
 pub mod object;
 pub mod recent;
 pub mod registry;
+pub mod sftp;
 pub mod stage;
 pub mod transfer;
 
@@ -112,6 +113,12 @@ pub trait Provider: Send + Sync {
 
     fn caps(&self) -> Caps {
         Caps::default()
+    }
+
+    /// Where the remote opens, as a URI: its root, unless the service says
+    /// otherwise.
+    fn home(&self) -> String {
+        self.uri("")
     }
 
     /// Where `inner` is on the local filesystem, when the provider reaches it

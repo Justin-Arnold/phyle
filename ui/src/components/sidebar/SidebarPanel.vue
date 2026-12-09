@@ -135,6 +135,11 @@ async function run(action: string, chosen: MenuTarget): Promise<void> {
     case 'new-tab':
       if (chosen.kind === 'device' && device) {
         await drives.open(device, action === 'new-tab');
+      } else if (chosen.kind === 'remote') {
+        const remote = drives.remotes.find((each) => each.id === chosen.id);
+        if (remote) {
+          await drives.openRemote(remote, action === 'new-tab');
+        }
       } else if (path) {
         workspace.openHere(path, action === 'new-tab');
       }
@@ -161,6 +166,8 @@ async function run(action: string, chosen: MenuTarget): Promise<void> {
       return library.removeRecent(chosen.id);
     case 'check':
       return drives.check(chosen.id);
+    case 'trust':
+      return drives.trust(chosen.id);
     case 'disconnect': {
       const remote = drives.remotes.find((each) => each.id === chosen.id);
       return remote ? drives.disconnect(remote) : undefined;

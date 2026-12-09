@@ -4,10 +4,15 @@ import {
   defaultName,
   emptyValues,
   formProblems,
+  keyType,
+  providerSpec,
   PROVIDERS,
   readAddress,
   remoteId,
   serviceProblems,
+  shortFingerprint,
+  shownFields,
+  splitServer,
   type FormValues,
   type ProviderId,
 } from './remoteForm';
@@ -33,7 +38,24 @@ describe('the providers', () => {
 
   it('shows passwords and keys as secrets', () => {
     const secrets = PROVIDERS.flatMap((provider) => provider.fields.filter((field) => field.kind === 'secret').map((field) => field.key));
-    expect(new Set(secrets)).toEqual(new Set(['password', 'secretAccessKey', 'applicationKey', 'token']));
+    expect(new Set(secrets)).toEqual(new Set(['password', 'passphrase', 'secretAccessKey', 'applicationKey', 'token']));
+  });
+
+  it('shows SFTP only the fields of the way it signs in', () => {
+    const shown = (values: Partial<FormValues>, encrypted = false) =>
+      shownFields(providerSpec('sftp'), form(values), { files: [{ path: '~/.ssh/id_locked', encrypted }] }, '/home/test').map((each) => each.key);
+    expect(shown({})).toEqual(['host', 'port', 'username', 'signIn', 'folder']);
+    expect(shown({ signIn: 'password' })).toEqual(['host', 'port', 'username', 'signIn', 'password', 'folder']);
+    expect(shown({ signIn: 'agent' })).toEqual(['host', 'port', 'username', 'signIn', 'agentKey', 'folder']);
+    expect(shown({ signIn: 'key', keyFile: '~/.ssh/id_locked' })).not.toContain('passphrase');
+    expect(shown({ signIn: 'key', keyFile: '/home/test/.ssh/id_locked' }, true)).toContain('passphrase');
+    expect(shown({ signIn: 'key', keyFile: '~/.ssh/other', passphrase: 'typed' })).toContain('passphrase');
+    expect(shown({ signIn: 'password', passphrase: 'typed' })).not.toContain('passphrase');
+  });
+
+  it('names key types and shortens fingerprints', () => {
+    expect(['ssh-ed25519', 'ecdsa-sha2-nistp256', 'rsa-sha2-512', 'ssh-rsa', 'ssh-dss'].map(keyType)).toEqual(['ED25519', 'ECDSA', 'RSA', 'RSA', 'DSS']);
+    expect(shortFingerprint('SHA256:abcdefghijklmnopqrstuvwxyz')).toBe('abcdefghijkl');
   });
 });
 
@@ -63,6 +85,12 @@ describe('readAddress', () => {
       values: { host: 'host', folder: '/srv/files', username: 'user', port: '2222' },
     });
     expect(readAddress('ssh://host')).toMatchObject({ provider: 'sftp', values: { host: 'host', folder: '' } });
+  });
+
+  it('reads an SFTP folder after ~ from the login folder, and a password as the way in', () => {
+    expect(readAddress('sftp://host/~/docs/notes')).toMatchObject({ values: { folder: 'docs/notes' } });
+    expect(readAddress('sftp://me:pw@host')).toMatchObject({ values: { password: 'pw', signIn: 'password' } });
+    expect(readAddress('sftp://[::1]:2222')).toMatchObject({ values: { host: '::1', port: '2222' } });
   });
 
   it('reads FTP and FTPS, marking which is encrypted', () => {
@@ -102,6 +130,25 @@ describe('checking the fields', () => {
     expect(Object.keys(serviceProblems('swift', form({})))).toEqual(['endpoint', 'container']);
   });
 
+  it('splits a port typed after the server', () => {
+    expect(splitServer('host:2222')).toEqual({ host: 'host', port: '2222' });
+    expect(splitServer('[::1]:2222')).toEqual({ host: '::1', port: '2222' });
+    expect(splitServer('[fe80::1]')).toEqual({ host: 'fe80::1', port: '' });
+    expect(splitServer('fe80::1')).toEqual({ host: 'fe80::1', port: '' });
+    expect(splitServer('host')).toEqual({ host: 'host', port: '' });
+    expect(splitServer('host:')).toBeNull();
+    expect(splitServer('host:ssh')).toBeNull();
+    expect(splitServer('[::1')).toBeNull();
+  });
+
+  it('takes a port typed after the server, unless Port says otherwise', () => {
+    expect(serviceProblems('sftp', form({ host: '10.0.0.152:22' }))).toEqual({});
+    expect(serviceProblems('sftp', form({ host: '10.0.0.152:22', port: '22' }))).toEqual({});
+    expect(serviceProblems('sftp', form({ host: '10.0.0.152:22', port: '2222' })).host).toBe('The port here is 22, but Port says 2222.');
+    expect(serviceProblems('sftp', form({ host: 'host:99999' })).host).toBe('A port is a number from 1 to 65535.');
+    expect(serviceProblems('sftp', form({ host: 'host:' })).host).toMatch(/just the server/);
+  });
+
   it('wants just a server name, and a port from 1 to 65535', () => {
     expect(serviceProblems('sftp', form({ host: 'sftp://host' })).host).toMatch(/just the server/);
     expect(serviceProblems('sftp', form({ host: 'me@host' })).host).toBe('Put the username in its own field.');
@@ -123,10 +170,14 @@ describe('checking the fields', () => {
     expect(serviceProblems('s3', form({ bucket: 'b', region: 'r', endpoint: 'http://minio:9000' }))).toEqual({});
   });
 
-  it('wants a username with an SFTP password, and not a key file as well', () => {
-    expect(serviceProblems('sftp', form({ host: 'host', password: 'pw' })).username).toMatch(/needs a username/);
-    expect(serviceProblems('sftp', form({ host: 'host', username: 'me', password: 'pw', keyFile: '~/.ssh/id' })).keyFile).toMatch(/not both/);
+  it('wants what the chosen SFTP sign-in needs, and nothing else', () => {
     expect(serviceProblems('sftp', form({ host: 'host' }))).toEqual({});
+    expect(serviceProblems('sftp', form({ host: 'host', signIn: 'password' }))).toEqual({ password: 'Password is needed.' });
+    expect(serviceProblems('sftp', form({ host: 'host', signIn: 'password', password: 'pw' }))).toEqual({});
+    expect(serviceProblems('sftp', form({ host: 'host', signIn: 'key' }))).toEqual({ keyFile: 'Key file is needed.' });
+    expect(serviceProblems('sftp', form({ host: 'host', signIn: 'agent' }))).toEqual({ agentKey: 'Agent key is needed.' });
+    // A key file left over from another choice is no problem.
+    expect(serviceProblems('sftp', form({ host: 'host', signIn: 'password', password: 'pw', keyFile: 'id' }))).toEqual({});
   });
 
   it('wants both S3 keys or neither', () => {
@@ -137,7 +188,7 @@ describe('checking the fields', () => {
   it('puts an address’s missing parts on the address', () => {
     expect(formProblems('address', form({ address: 'smb://nas' }))).toEqual({ address: 'Share is needed. Write the address as in smb://nas/share.' });
     expect(formProblems('address', form({ address: 's3://bucket' }))).toEqual({ address: 'S3 needs more than an address. Choose S3 to fill in the rest.' });
-    expect(formProblems('address', form({ address: 'sftp://host', password: 'pw' }))).toEqual({ username: 'Signing in with a password needs a username.' });
+    expect(formProblems('address', form({ address: 'sftp://host', password: 'pw' }))).toEqual({});
     expect(formProblems('address', form({ address: 'smb://nas/media' }))).toEqual({});
   });
 });
@@ -191,13 +242,39 @@ describe('buildRemote', () => {
     });
   });
 
-  it('builds SFTP with a key or a password, the folder from the root', () => {
-    expect(built('sftp', { host: 'host', port: '2222', username: 'me', keyFile: '~/.ssh/id_ed25519', folder: 'srv/files' })).toMatchObject({
-      scheme: 'sftp',
-      root: '/srv/files',
-      options: { endpoint: 'ssh://host:2222', user: 'me', key: '~/.ssh/id_ed25519' },
+  it('builds SFTP with the SSH settings, and only what the chosen sign-in uses', () => {
+    expect(built('sftp', { host: 'agents' })).toMatchObject({ scheme: 'sftp', root: null, options: { endpoint: 'ssh://agents', auth: 'ssh' } });
+    expect(built('sftp', { host: 'host', port: '2222', username: 'me', signIn: 'key', keyFile: '~/.ssh/id_ed25519', passphrase: ' p ', password: 'stale' }).options).toEqual({
+      endpoint: 'ssh://host',
+      port: '2222',
+      user: 'me',
+      auth: 'key',
+      key: '~/.ssh/id_ed25519',
+      passphrase: ' p ',
     });
-    expect(built('sftp', { host: '::1', username: 'me', password: 'pw' }).options).toEqual({ endpoint: 'ssh://[::1]', user: 'me', password: 'pw' });
+    expect(built('sftp', { host: '::1', username: 'me', signIn: 'password', password: 'pw', keyFile: 'stale' }).options).toEqual({
+      endpoint: 'ssh://[::1]',
+      user: 'me',
+      auth: 'password',
+      password: 'pw',
+    });
+    expect(built('sftp', { host: 'host', signIn: 'agent', agentKey: 'SHA256:abc' }).options).toEqual({ endpoint: 'ssh://host', auth: 'agent', identity: 'SHA256:abc' });
+  });
+
+  it('builds SFTP with a port typed after the server', () => {
+    expect(built('sftp', { host: '10.0.0.152:22' }).options).toEqual({ endpoint: 'ssh://10.0.0.152', port: '22', auth: 'ssh' });
+    expect(built('sftp', { host: '[::1]:2222' }).options).toMatchObject({ endpoint: 'ssh://[::1]', port: '2222' });
+  });
+
+  it('keeps an SFTP folder from the login folder unless it starts with /', () => {
+    expect(built('sftp', { host: 'host', folder: 'srv/files/' }).root).toBe('srv/files');
+    expect(built('sftp', { host: 'host', folder: '/srv/files' }).root).toBe('/srv/files');
+    expect(built('sftp', { host: 'host', folder: '/' }).root).toBeNull();
+  });
+
+  it('puts a port typed after the server into SMB and FTP addresses', () => {
+    expect(built('smb', { host: 'nas:4450', share: 'media' }).options).toMatchObject({ endpoint: 'smb://nas:4450/media' });
+    expect(built('ftp', { host: 'fe80::1', port: '21' }).options).toMatchObject({ endpoint: 'ftps://[fe80::1]:21' });
   });
 
   it('builds FTP and FTPS', () => {

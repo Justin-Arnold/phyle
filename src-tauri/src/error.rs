@@ -93,6 +93,12 @@ pub enum ErrorKind {
     RemoteLoginRefused,
     /// A server could not be reached, or did not answer in time.
     RemoteUnreachable,
+    /// The server's key isn't on record; the user can trust it and connect
+    /// again.
+    RemoteHostKeyUnknown,
+    /// The server's key differs from the one on record, or is revoked, so
+    /// the connection was refused.
+    RemoteHostKeyChanged,
     /// The encrypted drive did not accept the password.
     UnlockRejected,
     /// Mounting, unlocking or ejecting a drive failed.
@@ -158,6 +164,8 @@ impl ErrorKind {
             Self::RemoteFailed => "remote_failed",
             Self::RemoteLoginRefused => "remote_login_refused",
             Self::RemoteUnreachable => "remote_unreachable",
+            Self::RemoteHostKeyUnknown => "remote_host_key_unknown",
+            Self::RemoteHostKeyChanged => "remote_host_key_changed",
             Self::UnlockRejected => "unlock_rejected",
             Self::Drive => "drive",
             Self::Launch => "launch",
@@ -283,7 +291,7 @@ mod tests {
 
     /// Every kind, in declaration order. The test below checks this list
     /// against the enum itself, so a new kind can't be left out.
-    const ALL_KINDS: [ErrorKind; 47] = [
+    const ALL_KINDS: [ErrorKind; 49] = [
         ErrorKind::Cancelled,
         ErrorKind::Partial,
         ErrorKind::Denied,
@@ -319,6 +327,8 @@ mod tests {
         ErrorKind::RemoteFailed,
         ErrorKind::RemoteLoginRefused,
         ErrorKind::RemoteUnreachable,
+        ErrorKind::RemoteHostKeyUnknown,
+        ErrorKind::RemoteHostKeyChanged,
         ErrorKind::UnlockRejected,
         ErrorKind::Drive,
         ErrorKind::Launch,
