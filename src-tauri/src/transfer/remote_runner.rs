@@ -13,18 +13,18 @@ use crate::error::Result;
 use crate::jobs::JobCtx;
 use crate::model::ItemReport;
 use crate::paths;
-use crate::remote::{RemotePath, Remotes};
+use crate::remote::{RemoteRef, Remotes};
 
 /// Where a remote item goes.
 pub(super) enum Route {
     /// From a remote to a remote, the same one or another.
-    Across { from: RemotePath, to: RemotePath },
+    Across { from: RemoteRef, to: RemoteRef },
     /// From a remote to a local path.
-    Down { from: RemotePath, to: PathBuf },
+    Down { from: RemoteRef, to: PathBuf },
     /// From a local path to a remote.
     Up {
         from: PathBuf,
-        to: RemotePath,
+        to: RemoteRef,
         symlinks: Symlinks,
     },
 }
@@ -33,7 +33,7 @@ impl Route {
     /// The route of `item` when either side is on a remote. A local side
     /// that can't be expanded is an error.
     pub(super) fn of(item: &BatchItem) -> Option<Result<Self>> {
-        match (RemotePath::parse(&item.from), RemotePath::parse(&item.to)) {
+        match (RemoteRef::parse(&item.from), RemoteRef::parse(&item.to)) {
             (Some(from), Some(to)) => Some(Ok(Self::Across { from, to })),
             (Some(from), None) => Some(paths::expand(&item.to).map(|to| Self::Down { from, to })),
             (None, Some(to)) => Some(paths::expand(&item.from).map(|from| Self::Up {

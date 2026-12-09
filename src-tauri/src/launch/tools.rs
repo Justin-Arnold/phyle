@@ -11,7 +11,7 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::jobs;
 use crate::location::Location;
 use crate::paths;
-use crate::remote::{staging, RemotePath, Remotes};
+use crate::remote::{staging, RemoteRef, Remotes};
 
 use super::edit_sync::{EditSync, Target};
 use super::tokenize::{self, Unsplittable};
@@ -30,7 +30,7 @@ pub async fn run(
     cwd: Option<String>,
 ) -> Result<()> {
     let has_remote = paths.iter().any(|path| Location::is_remote(path))
-        || cwd.as_deref().and_then(RemotePath::parse).is_some();
+        || cwd.as_deref().and_then(RemoteRef::parse).is_some();
 
     if !has_remote {
         return jobs::blocking(move || Runner::Tool.run(&command, &paths, cwd.as_deref())).await;
@@ -41,7 +41,7 @@ pub async fn run(
     let mut synced = Vec::new();
 
     for path in paths {
-        let Some(remote_path) = RemotePath::parse(&path) else {
+        let Some(remote_path) = RemoteRef::parse(&path) else {
             local_paths.push(path);
             continue;
         };
@@ -58,7 +58,7 @@ pub async fn run(
         local_paths.push(local.to_string_lossy().into_owned());
     }
 
-    let local_cwd = match cwd.as_deref().map(|cwd| (cwd, RemotePath::parse(cwd))) {
+    let local_cwd = match cwd.as_deref().map(|cwd| (cwd, RemoteRef::parse(cwd))) {
         Some((_, Some(remote_path))) => {
             let local = paths::unique_child(&workspace, &staging::leaf_name(&remote_path, "cwd"));
             remotes.download(remote_path, &local, true).await?;

@@ -20,13 +20,14 @@
 //! - [`launch`]: opening items in apps, editors, tools and terminals.
 //! - [`desktop`]: clipboard, folder watching, git, folder compare, sizes,
 //!   the window.
+//! - [`provider`]: every place files live, behind one trait.
 //! - [`remote`]: remotes and their files.
 //! - [`api`]: the commands the UI invokes, one file per area.
 //! - [`ipc`]: the commands and events together, as the app serves them and
 //!   as the new UI's TypeScript bindings describe them.
 
-// Several commands and archive helpers take many arguments; the provider
-// layer replaces them with request structs.
+// Several commands and archive helpers take many arguments, one for each
+// thing the UI sends.
 #![allow(clippy::too_many_arguments)]
 
 pub mod api;
@@ -45,6 +46,7 @@ pub mod location;
 pub mod model;
 pub mod paths;
 pub mod preview;
+pub mod provider;
 pub mod remote;
 pub mod search;
 pub mod transfer;
@@ -87,10 +89,22 @@ pub fn run() {
             }
 
             app.manage(db);
+            sweep_connections(app.handle().clone());
             desktop::buttons::watch(app.handle().clone());
             desktop::window::open(app)?;
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("failed to run Phyle desktop application");
+}
+
+/// Drops remote connections nothing has used for a while, once a minute.
+fn sweep_connections(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut ticks = tokio::time::interval(provider::registry::SWEEP_EVERY);
+        loop {
+            ticks.tick().await;
+            app.state::<Remotes>().sweep_connections();
+        }
+    });
 }

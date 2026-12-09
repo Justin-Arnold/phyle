@@ -9,14 +9,13 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::model::RemoteHealth;
 use crate::preview::MediaServer;
 use crate::remote::{
-    check_registered_remote, check_remote, release_remote_volume_resources, RemoteConfig,
-    RemoteInfo, RemoteRelease, Remotes,
+    release_remote_volume_resources, RemoteConfig, RemoteInfo, RemoteRelease, Remotes,
 };
 
 /// Checks the connection to a new or changed remote, registers it and saves
 /// it. A remote no open tab uses is released again after the check.
 pub async fn save(remotes: &Remotes, store: &Db, config: RemoteConfig) -> Result<RemoteInfo> {
-    check_remote(&config).await?;
+    remotes.check(&config).await?;
     let added_id = config.id.clone();
     let info = remotes.register(config.clone())?;
     remotes.set_health(
@@ -60,6 +59,7 @@ pub async fn delete(
     id: String,
 ) -> Result<bool> {
     let config = remotes.config(&id).ok();
+    remotes.drop_connection(&id);
     let remote_ids = HashSet::from([id.clone()]);
     let _ = media_state.release_remotes(&remote_ids);
     if let Some(config) = config {
@@ -96,7 +96,7 @@ pub async fn test(remotes: &Remotes, store: &Db, id: String) -> Result<RemoteInf
         remotes.register(config)?;
     }
 
-    let info = check_registered_remote(remotes, id.clone()).await?;
+    let info = remotes.check_health(&id).await?;
     if info.health.status == "connected" {
         release_inactive_remote_after_check(remotes, &id).await?;
     }
@@ -198,6 +198,7 @@ async fn release_inactive_remote_after_check(remotes: &Remotes, id: &str) -> Res
     }
 
     let config = remotes.config(id)?;
+    remotes.drop_connection(id);
     let result =
         tauri::async_runtime::spawn_blocking(move || release_remote_volume_resources(&config))
             .await

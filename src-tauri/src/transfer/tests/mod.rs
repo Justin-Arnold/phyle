@@ -13,7 +13,7 @@ use crate::backend::scratch::Scratch;
 use crate::copier::Symlinks;
 use crate::error::{Error, ErrorKind};
 use crate::model::{ItemReport, ItemStatus};
-use crate::remote::{RemoteConfig, RemotePath, Remotes};
+use crate::remote::{RemoteConfig, RemoteRef, Remotes};
 
 const ARCHIVE_ITEM: &str = "archive:///srv/pack.zip!/docs/readme.txt";
 
@@ -26,8 +26,8 @@ fn transfer(from: &str, to: &str) -> BatchItem {
     }
 }
 
-fn remote(uri: &str) -> RemotePath {
-    RemotePath::parse(uri).expect("remote path parses")
+fn remote(uri: &str) -> RemoteRef {
+    RemoteRef::parse(uri).expect("remote path parses")
 }
 
 fn any_error() -> Error {

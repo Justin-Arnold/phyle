@@ -13,9 +13,9 @@ fn temp_root(label: &str) -> PathBuf {
 fn target(local_path: &Path) -> Target {
     Target {
         copy: local_path.to_path_buf(),
-        remote: RemotePath {
-            remote_id: "nas".to_string(),
-            path: "docs/file.txt".to_string(),
+        remote: RemoteRef {
+            remote: "nas".to_string(),
+            inner: "docs/file.txt".to_string(),
         },
     }
 }
@@ -265,6 +265,6 @@ fn the_remote_edit_path_is_the_remote_uri_of_the_target() {
     let mut target = target(Path::new("/tmp/local.txt"));
     assert_eq!(target.remote_uri(), "remote://nas/docs/file.txt");
 
-    target.remote.path = String::new();
+    target.remote.inner = String::new();
     assert_eq!(target.remote_uri(), "remote://nas/");
 }

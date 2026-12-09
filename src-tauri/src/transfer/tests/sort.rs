@@ -51,10 +51,10 @@ fn copy_between_remotes_is_a_remote_to_remote_task_labelled_with_the_target() {
     assert_eq!(task.label, "remote://right/Folder");
     match &task.route {
         Route::Across { from, to } => {
-            assert_eq!(from.remote_id, "left");
-            assert_eq!(from.path, "Folder");
-            assert_eq!(to.remote_id, "right");
-            assert_eq!(to.path, "Folder");
+            assert_eq!(from.remote, "left");
+            assert_eq!(from.inner, "Folder");
+            assert_eq!(to.remote, "right");
+            assert_eq!(to.inner, "Folder");
         }
         _ => panic!("expected a remote-to-remote task"),
     }
@@ -71,8 +71,8 @@ fn copy_from_a_remote_to_a_local_path_expands_the_target_and_labels_it_as_typed(
     assert_eq!(task.label, "~/report.pdf");
     match &task.route {
         Route::Down { from, to } => {
-            assert_eq!(from.remote_id, "vol");
-            assert_eq!(from.path, "report.pdf");
+            assert_eq!(from.remote, "vol");
+            assert_eq!(from.inner, "report.pdf");
             assert_eq!(to, &home.join("report.pdf"));
         }
         _ => panic!("expected a remote-to-local task"),
@@ -93,8 +93,8 @@ fn copy_from_a_local_path_to_a_remote_keeps_the_symlink_mode() {
     match &task.route {
         Route::Up { from, to, symlinks } => {
             assert_eq!(from, &PathBuf::from("/srv/photo.jpg"));
-            assert_eq!(to.remote_id, "vol");
-            assert_eq!(to.path, "");
+            assert_eq!(to.remote, "vol");
+            assert_eq!(to.inner, "");
             assert!(matches!(symlinks, Symlinks::Follow));
         }
         _ => panic!("expected a local-to-remote task"),

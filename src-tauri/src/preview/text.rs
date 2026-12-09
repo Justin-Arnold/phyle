@@ -7,7 +7,8 @@ use serde::Serialize;
 
 use crate::error::{Error, ErrorKind, Result};
 use crate::jobs;
-use crate::remote::{RemotePath, Remotes};
+use crate::provider::{self, Role};
+use crate::remote::{RemoteRef, Remotes};
 use crate::search::{local_root, looks_binary};
 
 const DEFAULT_LIMIT: usize = 96 * 1024;
@@ -47,8 +48,11 @@ pub async fn text(
 ) -> Result<PreviewText> {
     let requested = max_bytes.unwrap_or(DEFAULT_LIMIT);
 
-    if let Some(remote) = RemotePath::parse(&path) {
-        let head = remotes.read_head(remote, limit(requested) as u64).await?;
+    if let Some(remote) = RemoteRef::parse(&path) {
+        let head = provider::open_remote(remotes, remote, Role::Browse)
+            .await?
+            .read_head(limit(requested) as u64)
+            .await?;
         return PreviewText::from_bytes(&head.bytes, head.truncated, &path);
     }
 

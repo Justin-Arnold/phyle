@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::{Error, Result};
 use crate::paths;
-use crate::remote::{RemotePath, Remotes};
+use crate::remote::{RemoteRef, Remotes};
 
 /// A temporary folder that is deleted, with everything in it, when dropped.
 pub struct Workspace {
@@ -49,7 +49,7 @@ pub async fn stage_sources(
     let mut staged_paths = Vec::with_capacity(paths.len());
 
     for path in paths {
-        let Some(remote_path) = RemotePath::parse(path) else {
+        let Some(remote_path) = RemoteRef::parse(path) else {
             staged_paths.push(path.clone());
             continue;
         };
@@ -79,8 +79,8 @@ pub fn create_temp_folder(label: &str) -> Result<PathBuf> {
 }
 
 /// The last component of a remote path, or `fallback` for the remote's root.
-pub fn leaf_name(path: &RemotePath, fallback: &str) -> String {
-    path.path
+pub fn leaf_name(path: &RemoteRef, fallback: &str) -> String {
+    path.inner
         .trim_matches('/')
         .rsplit('/')
         .next()
@@ -91,8 +91,8 @@ pub fn leaf_name(path: &RemotePath, fallback: &str) -> String {
 
 /// Joins two remote object paths with one `/`, ignoring empty sides.
 pub fn join(parent: &str, child: &str) -> String {
-    let parent = parent.trim().trim_matches('/');
-    let child = child.trim().trim_matches('/');
+    let parent = parent.trim_matches('/');
+    let child = child.trim_matches('/');
 
     if parent.is_empty() {
         child.to_string()

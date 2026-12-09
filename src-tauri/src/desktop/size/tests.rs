@@ -355,7 +355,7 @@ fn merged_size_results_add_every_count_and_saturate() {
 
 #[test]
 fn a_remote_size_converts_field_for_field_and_drops_its_entry_count() {
-    let result = Sizes::from(RemoteSize {
+    let result = Sizes::from(Measured {
         logical_bytes: 1,
         disk_bytes: 2,
         files: 3,

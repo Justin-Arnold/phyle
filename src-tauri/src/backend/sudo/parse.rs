@@ -118,11 +118,12 @@ pub(super) fn listing(stdout: &[u8]) -> Result<Vec<Entry>> {
         return Ok(Vec::new());
     }
 
-    if fields.len() % LIST_FIELDS != 0 {
+    let (rows, rest) = fields.as_chunks::<LIST_FIELDS>();
+    if !rest.is_empty() {
         return Err(unreadable_listing());
     }
 
-    fields.chunks_exact(LIST_FIELDS).map(listed).collect()
+    rows.iter().map(listed).collect()
 }
 
 fn unreadable_listing() -> Error {
@@ -132,10 +133,8 @@ fn unreadable_listing() -> Error {
     )
 }
 
-fn listed(row: &[String]) -> Result<Entry> {
-    let [name, path, own_type, target_type, size, modified, mode_field, _, _] = row else {
-        return Err(unreadable_listing());
-    };
+fn listed(row: &[String; LIST_FIELDS]) -> Result<Entry> {
+    let [name, path, own_type, target_type, size, modified, mode_field, _, _] = row;
     let kind = find_kind(own_type, target_type);
     let bits = mode(mode_field)?;
 

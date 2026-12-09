@@ -11,7 +11,8 @@ use crate::db::{Db, DefaultApp};
 use crate::error::{Error, ErrorKind, Result};
 use crate::jobs;
 use crate::location::Location;
-use crate::remote::{RemotePath, Remotes};
+use crate::provider::{self, Role};
+use crate::remote::{RemoteRef, Remotes};
 
 use super::apps::{self, AppChoices};
 use super::edit_sync::{EditSync, Target};
@@ -146,7 +147,7 @@ impl Item {
     /// typed by its name; anything else by the file at its path.
     fn remembered(&self, store: &Db) -> Result<(FileType, Option<DefaultApp>)> {
         let file_type = match &self.location {
-            Location::Remote(remote) => FileType::of_name(&remote.path),
+            Location::Remote(remote) => FileType::of_name(&remote.inner),
             _ => FileType::of_file(Path::new(&self.path)),
         };
         let remembered = store.default_app(&file_type.key)?;
@@ -170,7 +171,10 @@ impl Item {
             Location::Archive(archive) => (extract(archive).await?, None),
             Location::Local(path) => (path.clone(), None),
             Location::Remote(remote) => (
-                remotes.materialize(remote.clone()).await?,
+                provider::open_remote(remotes, remote.clone(), Role::Transfer)
+                    .await?
+                    .materialize()
+                    .await?,
                 Some(remote.clone()),
             ),
         };
@@ -188,7 +192,7 @@ async fn extract(archive: &ArchiveRef) -> Result<PathBuf> {
 /// A local file to open, and the remote file it was downloaded from.
 struct LocalCopy {
     path: PathBuf,
-    remote: Option<RemotePath>,
+    remote: Option<RemoteRef>,
 }
 
 impl LocalCopy {

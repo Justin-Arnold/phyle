@@ -14,7 +14,8 @@ use crate::jobs;
 use crate::location::Location;
 use crate::model::{BatchReport, ItemReport};
 use crate::paths;
-use crate::remote::{RemotePath, Remotes};
+use crate::provider::{self, Role};
+use crate::remote::{RemoteRef, Remotes};
 
 /// Deletes each path, permanently or to the Trash, and reports each one.
 pub async fn delete(
@@ -31,7 +32,7 @@ pub async fn delete(
         if Location::is_archive(&path) {
             let error = archive::read_only(&path);
             ledger.add(ItemReport::error(index, path, None, error, false));
-        } else if let Some(remote_path) = RemotePath::parse(&path) {
+        } else if let Some(remote_path) = RemoteRef::parse(&path) {
             remote.push((index, path, remote_path));
         } else {
             local.push((index, path));
@@ -39,7 +40,7 @@ pub async fn delete(
     }
 
     for (index, path, remote_path) in remote {
-        ledger.add(match remotes.delete(remote_path).await {
+        ledger.add(match delete_remote(remotes, remote_path).await {
             Ok(()) => ItemReport::done(index, path, None),
             Err(error) => {
                 let affected = remote_delete_affected(&error);
@@ -66,6 +67,14 @@ pub async fn delete(
     }
 
     ledger.finish()
+}
+
+/// Deletes the remote item `item`, a folder with everything in it.
+async fn delete_remote(remotes: &Remotes, item: RemoteRef) -> Result<()> {
+    provider::open_remote(remotes, item, Role::Transfer)
+        .await?
+        .delete()
+        .await
 }
 
 /// Moves each local path to the Trash. The root folder is refused.

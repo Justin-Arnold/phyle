@@ -12,7 +12,7 @@ use crate::error::Result;
 use crate::jobs::{self, JobCtx};
 use crate::location::Location;
 use crate::remote::staging::{self, Workspace};
-use crate::remote::{RemotePath, Remotes};
+use crate::remote::{RemoteRef, Remotes};
 
 /// The job operation creating an archive reports progress under.
 const CREATING: &str = "archive";
@@ -31,7 +31,7 @@ pub async fn create(
 ) -> Result<()> {
     refuse_archive_paths(&paths, &destination)?;
     let options = options.unwrap_or_default();
-    let remote_destination = RemotePath::parse(&destination);
+    let remote_destination = RemoteRef::parse(&destination);
 
     if has_remote(&paths) || remote_destination.is_some() {
         return create_staged(
@@ -85,7 +85,7 @@ pub async fn extract(
     sudo_password: Option<String>,
 ) -> Result<Vec<String>> {
     refuse_archive_paths(&paths, &destination_directory)?;
-    let remote_destination = RemotePath::parse(&destination_directory);
+    let remote_destination = RemoteRef::parse(&destination_directory);
 
     if has_remote(&paths) || remote_destination.is_some() {
         return extract_staged(
@@ -147,7 +147,7 @@ async fn create_staged(
     destination: String,
     options: PackOptions,
     overwrite: bool,
-    remote_destination: Option<RemotePath>,
+    remote_destination: Option<RemoteRef>,
 ) -> Result<()> {
     let workspace = Workspace::new("archive")?;
     let local_paths = staging::stage_sources(remotes, &paths, &workspace).await?;
@@ -189,7 +189,7 @@ async fn extract_staged(
     remotes: &Remotes,
     paths: Vec<String>,
     destination_directory: String,
-    remote_destination: Option<RemotePath>,
+    remote_destination: Option<RemoteRef>,
 ) -> Result<Vec<String>> {
     let workspace = Workspace::new("unarchive")?;
     let local_paths = staging::stage_sources(remotes, &paths, &workspace).await?;
@@ -226,9 +226,9 @@ async fn extract_staged(
             .file_name()
             .and_then(OsStr::to_str)
             .unwrap_or("extracted");
-        let target = RemotePath {
-            remote_id: remote_destination.remote_id.clone(),
-            path: staging::join(&remote_destination.path, name),
+        let target = RemoteRef {
+            remote: remote_destination.remote.clone(),
+            inner: staging::join(&remote_destination.inner, name),
         };
         remotes
             .upload(&folder, target.clone(), false, Symlinks::Preserve)

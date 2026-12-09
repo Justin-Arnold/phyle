@@ -16,7 +16,7 @@ use crate::error::Result;
 use crate::jobs::{self, JobCtx};
 use crate::location::Location;
 use crate::model::{BatchReport, ItemReport, Progress};
-use crate::remote::{RemotePath, Remotes};
+use crate::remote::{RemoteRef, Remotes};
 
 /// Copies each item, reporting progress to `job` and each item's outcome.
 pub async fn copy(
@@ -77,7 +77,7 @@ pub(super) fn sort(op: Op, items: Vec<BatchItem>) -> Sorted {
         if let Some(refusal) = archive_side(&item.from, &item.to).map(archive::read_only) {
             let extractable = op == Op::Copy
                 && !Location::is_archive(&item.to)
-                && RemotePath::parse(&item.to).is_none();
+                && RemoteRef::parse(&item.to).is_none();
 
             match ArchiveRef::parse(&item.from).filter(|_| extractable) {
                 Some(source) => sorted.archived.push((Queued { index, item }, source)),

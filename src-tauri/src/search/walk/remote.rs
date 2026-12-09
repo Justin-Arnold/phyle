@@ -7,7 +7,8 @@ use std::path::Path;
 use crate::error::{ErrorKind, Result};
 use crate::jobs::JobCtx;
 use crate::model::{Entry, EntryKind};
-use crate::remote::{self, RemotePath, Remotes};
+use crate::provider::{self, At, Role};
+use crate::remote::{self, RemoteRef, Remotes};
 use crate::search::extract::searchable_text;
 use crate::search::index::{scan_key, NameIndex};
 use crate::search::text::{BestLine, LineHit};
@@ -21,7 +22,7 @@ pub(crate) async fn search_remote(
     remotes: &Remotes,
     index: &NameIndex,
     root: &str,
-    start: RemotePath,
+    start: RemoteRef,
     plan: &Plan,
 ) -> Result<SearchResults> {
     let key = scan_key("remote", root, &plan.reach);
@@ -29,12 +30,13 @@ pub(crate) async fn search_remote(
         ControlFlow::Break(results) => return Ok(results),
         ControlFlow::Continue(sweep) => sweep,
     };
-    let mut folders = vec![(start, 0_usize)];
+    let start = provider::open_remote(remotes, start, Role::Transfer).await?;
+    let mut folders = vec![(start.inner().to_string(), 0_usize)];
 
     while let Some((folder, depth)) = folders.pop() {
         job.checkpoint(None)?;
 
-        for entry in remotes.list_dir(folder).await? {
+        for entry in start.at(folder).list().await? {
             job.checkpoint(None)?;
 
             if entry.is_hidden && !plan.reach.hidden {
@@ -42,15 +44,15 @@ pub(crate) async fn search_remote(
             }
 
             if entry.kind == EntryKind::Directory && descends(depth, plan.reach.max_depth) {
-                if let Some(child) = RemotePath::parse(&entry.path) {
-                    folders.push((child, depth + 1));
+                if let Some(child) = RemoteRef::parse(&entry.path) {
+                    folders.push((child.inner, depth + 1));
                 }
             }
 
             let candidate = Candidate::remote(root, &entry);
 
             if let Some(category) = sweep.admit(&candidate) {
-                let line = file_content(job, remotes, &entry, &candidate, plan).await?;
+                let line = file_content(job, &start, &entry, &candidate, plan).await?;
                 sweep.settle(&candidate, category, line);
             }
 
@@ -70,7 +72,7 @@ fn descends(depth: usize, max_depth: Option<usize>) -> bool {
 /// searched and the file is small enough. A file that can't be read has none.
 async fn file_content(
     job: &JobCtx,
-    remotes: &Remotes,
+    start: &At<'_>,
     entry: &Entry,
     candidate: &Candidate,
     plan: &Plan,
@@ -85,11 +87,12 @@ async fn file_content(
         return Ok(None);
     }
 
-    let Some(path) = RemotePath::parse(&entry.path) else {
+    let Some(path) = RemoteRef::parse(&entry.path) else {
         return Ok(None);
     };
-    let head = match remotes
-        .read_head_with(path, plan.max_content_bytes, || job.checkpoint(None))
+    let head = match start
+        .at(path.inner)
+        .read_whole(plan.max_content_bytes, || job.checkpoint(None))
         .await
     {
         Ok(head) if !head.truncated => head,
@@ -129,11 +132,11 @@ impl Candidate {
 /// The URI of the folder holding the remote item `uri`, or an empty string
 /// when `uri` is not a remote URI.
 fn parent_uri(uri: &str) -> String {
-    let Some(item) = RemotePath::parse(uri) else {
+    let Some(item) = RemoteRef::parse(uri) else {
         return String::new();
     };
-    let path = item.path.trim_matches('/');
+    let path = item.inner.trim_matches('/');
     let folder = path.rfind('/').map_or("", |slash| &path[..slash]);
 
-    remote::uri_for(&item.remote_id, folder)
+    remote::uri_for(&item.remote, folder)
 }

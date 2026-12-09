@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use crate::archive::ArchiveRef;
-use crate::remote::RemotePath;
+use crate::remote::RemoteRef;
 
 const REMOTE_SCHEME: &str = "remote://";
 
@@ -14,7 +14,7 @@ pub enum Location {
     /// A local path, as given: not trimmed and `~` not expanded.
     Local(PathBuf),
     Archive(ArchiveRef),
-    Remote(RemotePath),
+    Remote(RemoteRef),
 }
 
 impl Location {
@@ -25,7 +25,7 @@ impl Location {
             return Self::Archive(archive);
         }
 
-        if let Some(remote) = RemotePath::parse(path) {
+        if let Some(remote) = RemoteRef::parse(path) {
             return Self::Remote(remote);
         }
 
@@ -101,7 +101,7 @@ mod tests {
         ] {
             assert_eq!(
                 Location::is_remote(path),
-                RemotePath::parse(path).is_some(),
+                RemoteRef::parse(path).is_some(),
                 "{path}"
             );
         }
@@ -115,7 +115,7 @@ mod tests {
         ));
         assert!(matches!(
             Location::parse("remote://nas/docs"),
-            Location::Remote(remote) if remote.remote_id == "nas" && remote.path == "docs"
+            Location::Remote(remote) if remote.remote == "nas" && remote.inner == "docs"
         ));
         assert_eq!(
             Location::parse(" ~/notes "),

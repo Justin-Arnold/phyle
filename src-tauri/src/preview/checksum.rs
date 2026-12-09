@@ -12,7 +12,8 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::jobs;
 use crate::location::Location;
 use crate::paths;
-use crate::remote::{RemotePath, Remotes};
+use crate::provider::{self, Role};
+use crate::remote::{RemoteRef, Remotes};
 
 const ALGORITHM: &str = "SHA-256";
 
@@ -83,9 +84,10 @@ pub async fn checksum(remotes: &Remotes, path: String) -> Result<Checksum> {
 
 /// `path` itself, or for a remote file the path of its downloaded copy.
 async fn local_copy(remotes: &Remotes, path: &str) -> Result<String> {
-    match RemotePath::parse(path) {
-        Some(remote) => Ok(remotes
-            .materialize(remote)
+    match RemoteRef::parse(path) {
+        Some(remote) => Ok(provider::open_remote(remotes, remote, Role::Transfer)
+            .await?
+            .materialize()
             .await?
             .to_string_lossy()
             .into_owned()),

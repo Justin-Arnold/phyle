@@ -11,7 +11,8 @@ use std::path::Path;
 use crate::error::{Error, ErrorKind, Result};
 use crate::jobs;
 use crate::paths;
-use crate::remote::{RemotePath, Remotes};
+use crate::provider::{self, Role};
+use crate::remote::{RemoteRef, Remotes};
 
 pub use server::MediaServer;
 
@@ -24,11 +25,13 @@ const BYTES_MAX: u64 = 128 * 1024 * 1024;
 pub async fn bytes(remotes: &Remotes, path: String, max_bytes: Option<u64>) -> Result<Vec<u8>> {
     let requested = max_bytes.unwrap_or(BYTES_MAX);
 
-    if let Some(remote) = RemotePath::parse(&path) {
-        let limit = limit(requested);
-        let head = remotes.read_head(remote, limit).await?;
+    if let Some(remote) = RemoteRef::parse(&path) {
+        let head = provider::open_remote(remotes, remote, Role::Browse)
+            .await?
+            .read_whole(limit(requested), || Ok(()))
+            .await?;
 
-        if head.total_bytes > limit {
+        if head.truncated {
             return Err(too_large(path));
         }
 
@@ -42,12 +45,13 @@ pub async fn bytes(remotes: &Remotes, path: String, max_bytes: Option<u64>) -> R
 /// remote mounted on this machine, such as an SMB share, is read where it
 /// is; one on any other remote is downloaded first.
 pub async fn stream_url(server: &MediaServer, remotes: &Remotes, path: String) -> Result<String> {
-    if let Some(remote) = RemotePath::parse(&path) {
-        let remote_id = remote.remote_id.clone();
-        if let Some(mounted) = remotes.local_path(&remote)? {
+    if let Some(remote) = RemoteRef::parse(&path) {
+        let remote_id = remote.remote.clone();
+        let at = provider::open_remote(remotes, remote, Role::Browse).await?;
+        if let Some(mounted) = at.provider().local_path(at.inner()) {
             return server.publish(MediaFile::mounted(remote_id, mounted));
         }
-        let download = remotes.materialize(remote).await?;
+        let download = at.materialize().await?;
         return server.publish(MediaFile::downloaded(remote_id, download));
     }
 

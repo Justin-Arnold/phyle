@@ -8,48 +8,35 @@ pub mod smb;
 pub mod staging;
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsStr;
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
-use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use futures::TryStreamExt;
-use opendal::{
-    Entry as DalEntry, EntryMode, ErrorKind as DalErrorKind, Metadata, Operator,
-    Writer as RemoteWriter,
-};
-use openssh::{KnownHosts, SessionBuilder};
-use openssh_sftp_client::metadata::{MetaData as SftpMetadata, Permissions as SftpPermissions};
-use openssh_sftp_client::{Sftp, SftpOptions};
 use serde::{Deserialize, Serialize};
 
-use crate::backend::local::{perms_from_mode, perms_of};
-use crate::copier::{StagedReplace, Symlinks};
+use crate::copier::Symlinks;
 use crate::error::{Error, ErrorKind, Result};
-use crate::model::{Drive, Entry, EntryDetails, EntryKind, Perms, RemoteCaps, RemoteHealth};
-use crate::paths;
-use crate::remote::sftp_mount::{
-    is_password_sftp_config, sftp_password_fs_operator_options, unmount_sftp_password,
-};
-use crate::remote::smb::{is_smb_scheme, smb_fs_operator_options, unmount_smb};
+use crate::jobs;
+use crate::model::{Drive, RemoteCaps, RemoteHealth};
+use crate::provider::dal::Dal;
+use crate::provider::recent::Recent;
+use crate::provider::registry::{self, Connections};
+use crate::provider::Role;
+use crate::provider::{transfer, Provider};
+use crate::remote::sftp_mount::{is_password_sftp_config, unmount_sftp_password};
+use crate::remote::smb::{is_smb_scheme, unmount_smb};
 
 const REMOTE_PATH_PREFIX: &str = "remote://";
-const TRANSFER_BUFFER_BYTES: usize = 256 * 1024;
-const REMOTE_SEARCH_READ_CHUNK_BYTES: usize = 256 * 1024;
-const REMOTE_METADATA_CACHE_TTL: Duration = Duration::from_secs(2);
-const REMOTE_METADATA_CACHE_MAX_ENTRIES: usize = 512;
-
 #[derive(Debug, Default)]
 pub struct Remotes {
     volumes: Mutex<HashMap<String, RemoteConfig>>,
     health: Mutex<HashMap<String, RemoteHealth>>,
     active_ids: Mutex<HashSet<String>>,
-    cache: Mutex<RemoteMetadataCache>,
+    recent: Recent,
+    connections: Connections,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteConfig {
     pub id: String,
@@ -81,48 +68,12 @@ pub struct RemoteRelease {
     pub message: Option<String>,
 }
 
+/// An item on a remote: the remote's id and the item's object path there,
+/// without leading or trailing slashes. Its URI is `remote://<remote>/<inner>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemotePath {
-    pub remote_id: String,
-    pub path: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct RemoteHead {
-    pub bytes: Vec<u8>,
-    pub truncated: bool,
-    pub total_bytes: u64,
-}
-
-#[derive(Debug, Clone, Default)]
-struct RemoteMetadataDetails {
-    created_at: Option<u64>,
-    accessed_at: Option<u64>,
-    is_readonly: Option<bool>,
-    permissions: Option<Perms>,
-}
-
-#[derive(Debug, Default)]
-struct RemoteMetadataCache {
-    directories: HashMap<String, CachedRemoteValue<Vec<Entry>>>,
-    metadata: HashMap<String, CachedRemoteValue<EntryDetails>>,
-}
-
-#[derive(Debug, Clone)]
-struct CachedRemoteValue<T> {
-    value: T,
-    created_at: Instant,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct RemoteSize {
-    pub logical_bytes: u64,
-    pub disk_bytes: u64,
-    pub files: u64,
-    pub directories: u64,
-    pub symlinks: u64,
-    pub skipped: u64,
-    pub processed_entries: u64,
+pub struct RemoteRef {
+    pub remote: String,
+    pub inner: String,
 }
 
 impl Remotes {
@@ -130,10 +81,11 @@ impl Remotes {
         config.validate()?;
         let info = config.info(self.health_for(&config.id)?);
         let id = config.id.clone();
+        self.connections.drop_if_changed(&config);
         let mut volumes = self.volumes.lock().map_err(lock_error)?;
         volumes.insert(config.id.clone(), config);
         drop(volumes);
-        self.invalidate_cache_for_volume(&id)?;
+        self.recent.forget_remote(&id);
         Ok(info)
     }
 
@@ -141,9 +93,10 @@ impl Remotes {
         let mut volumes = self.volumes.lock().map_err(lock_error)?;
         let removed = volumes.remove(id).is_some();
         drop(volumes);
+        self.connections.drop_remote(id);
         self.health.lock().map_err(lock_error)?.remove(id);
         self.active_ids.lock().map_err(lock_error)?.remove(id);
-        self.invalidate_cache_for_volume(id)?;
+        self.recent.forget_remote(id);
         Ok(removed)
     }
 
@@ -218,6 +171,9 @@ impl Remotes {
             .collect::<Vec<_>>();
 
         *active_ids = next_active;
+        for config in &released {
+            self.connections.drop_remote(&config.id);
+        }
         Ok(released)
     }
 
@@ -236,136 +192,20 @@ impl Remotes {
         )
     }
 
-    fn cached_directory(&self, path: &RemotePath) -> Result<Option<Vec<Entry>>> {
-        let key = remote_cache_key(path);
-        let cache = self.cache.lock().map_err(lock_error)?;
-        Ok(cache
-            .directories
-            .get(&key)
-            .filter(|entry| entry.created_at.elapsed() < REMOTE_METADATA_CACHE_TTL)
-            .map(|entry| entry.value.clone()))
+    /// Forgets what the remote said about `path`, its folder and everything
+    /// in it.
+    pub(crate) fn forget(&self, path: &RemoteRef) {
+        self.recent.forget(path);
     }
 
-    fn cache_directory(&self, path: &RemotePath, entries: Vec<Entry>) -> Result<()> {
-        let key = remote_cache_key(path);
-        let mut cache = self.cache.lock().map_err(lock_error)?;
-        cache.directories.insert(
-            key,
-            CachedRemoteValue {
-                value: entries,
-                created_at: Instant::now(),
-            },
-        );
-        trim_remote_cache(&mut cache);
-        Ok(())
-    }
-
-    fn cached_metadata(&self, path: &RemotePath) -> Result<Option<EntryDetails>> {
-        let key = remote_cache_key(path);
-        let cache = self.cache.lock().map_err(lock_error)?;
-        Ok(cache
-            .metadata
-            .get(&key)
-            .filter(|entry| entry.created_at.elapsed() < REMOTE_METADATA_CACHE_TTL)
-            .map(|entry| entry.value.clone()))
-    }
-
-    fn cache_metadata(&self, path: &RemotePath, metadata: EntryDetails) -> Result<()> {
-        let key = remote_cache_key(path);
-        let mut cache = self.cache.lock().map_err(lock_error)?;
-        cache.metadata.insert(
-            key,
-            CachedRemoteValue {
-                value: metadata,
-                created_at: Instant::now(),
-            },
-        );
-        trim_remote_cache(&mut cache);
-        Ok(())
-    }
-
-    pub(crate) fn forget(&self, path: &RemotePath) -> Result<()> {
-        let object_path = normalize_remote_object_path(&path.path);
-        let path_key = remote_cache_key_parts(&path.remote_id, &object_path);
-        let subtree_prefix = if object_path.is_empty() {
-            format!("{}\0", path.remote_id)
-        } else {
-            format!("{}\0{object_path}/", path.remote_id)
-        };
-        let mut keys = vec![path_key];
-
-        if let Some(parent) = remote_parent_object_path(&object_path) {
-            keys.push(remote_cache_key_parts(&path.remote_id, &parent));
-        }
-
-        let mut cache = self.cache.lock().map_err(lock_error)?;
-        for key in keys {
-            cache.directories.remove(&key);
-            cache.metadata.remove(&key);
-        }
-        cache
-            .directories
-            .retain(|key, _| !key.starts_with(&subtree_prefix));
-        cache
-            .metadata
-            .retain(|key, _| !key.starts_with(&subtree_prefix));
-
-        Ok(())
-    }
-
-    fn invalidate_cache_for_volume(&self, volume_id: &str) -> Result<()> {
-        let prefix = format!("{volume_id}\0");
-        let mut cache = self.cache.lock().map_err(lock_error)?;
-        cache.directories.retain(|key, _| !key.starts_with(&prefix));
-        cache.metadata.retain(|key, _| !key.starts_with(&prefix));
-        Ok(())
-    }
-}
-
-fn remote_cache_key(path: &RemotePath) -> String {
-    remote_cache_key_parts(&path.remote_id, &path.path)
-}
-
-fn remote_cache_key_parts(volume_id: &str, path: &str) -> String {
-    format!("{volume_id}\0{}", normalize_remote_object_path(path))
-}
-
-fn remote_parent_object_path(path: &str) -> Option<String> {
-    let path = normalize_remote_object_path(path);
-
-    if path.is_empty() {
-        return None;
-    }
-
-    Path::new(&path)
-        .parent()
-        .map(|parent| normalize_remote_object_path(&parent.to_string_lossy()))
-}
-
-fn trim_remote_cache(cache: &mut RemoteMetadataCache) {
-    trim_remote_cache_map(&mut cache.directories);
-    trim_remote_cache_map(&mut cache.metadata);
-}
-
-fn trim_remote_cache_map<T>(map: &mut HashMap<String, CachedRemoteValue<T>>) {
-    if map.len() <= REMOTE_METADATA_CACHE_MAX_ENTRIES {
-        return;
-    }
-
-    let mut entries = map
-        .iter()
-        .map(|(key, value)| (key.clone(), value.created_at))
-        .collect::<Vec<_>>();
-    entries.sort_by_key(|(_, created_at)| *created_at);
-
-    let remove_count = map.len().saturating_sub(REMOTE_METADATA_CACHE_MAX_ENTRIES);
-    for (key, _) in entries.into_iter().take(remove_count) {
-        map.remove(&key);
+    /// What remotes said a moment ago.
+    pub(crate) fn recent(&self) -> &Recent {
+        &self.recent
     }
 }
 
 impl RemoteConfig {
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if self.id.trim().is_empty() {
             return Err(Error::new(
                 ErrorKind::RemoteConfig,
@@ -449,90 +289,6 @@ impl RemoteConfig {
             needs_mount: is_smb_scheme(&scheme) || is_password_sftp_config(self),
         }
     }
-
-    fn operator(&self) -> Result<Operator> {
-        self.operator_with_local_root()
-            .map(|(operator, _)| operator)
-    }
-
-    fn operator_with_local_root(&self) -> Result<(Operator, Option<PathBuf>)> {
-        self.validate()?;
-        let scheme = self.scheme.to_ascii_lowercase();
-
-        if let Some(options) = self.fs_operator_options(&scheme)? {
-            let local_root = fs_root_from_options(&options);
-            let operator = Operator::via_iter("fs", options).map_err(|error| {
-                Error::new(
-                    ErrorKind::RemoteFailed,
-                    format!(
-                        "Unable to initialize remote volume '{}': {error}",
-                        self.name
-                    ),
-                )
-                .at(remote_root_uri(&self.id))
-            })?;
-            return Ok((operator, local_root));
-        }
-
-        let options = self.generic_operator_options();
-
-        let operator = Operator::via_iter(scheme, options).map_err(|error| {
-            Error::new(
-                ErrorKind::RemoteFailed,
-                format!(
-                    "Unable to initialize remote volume '{}': {error}",
-                    self.name
-                ),
-            )
-            .at(remote_root_uri(&self.id))
-        })?;
-
-        Ok((operator, None))
-    }
-
-    fn fs_operator_options(&self, scheme: &str) -> Result<Option<Vec<(String, String)>>> {
-        if is_smb_scheme(scheme) {
-            return smb_fs_operator_options(self).map(Some);
-        }
-
-        if is_password_sftp_config(self) {
-            return sftp_password_fs_operator_options(self).map(Some);
-        }
-
-        if scheme == "fs" {
-            return Ok(Some(self.generic_operator_options()));
-        }
-
-        Ok(None)
-    }
-
-    fn generic_operator_options(&self) -> Vec<(String, String)> {
-        let mut options: Vec<(String, String)> = self
-            .options
-            .iter()
-            .filter_map(|(key, value)| {
-                let key = key.trim();
-                if key.is_empty() {
-                    return None;
-                }
-                Some((key.to_string(), value.clone()))
-            })
-            .collect();
-
-        if let Some(root) = self.root.as_ref().filter(|root| !root.trim().is_empty()) {
-            options.push(("root".to_string(), root.clone()));
-        }
-
-        options
-    }
-}
-
-fn fs_root_from_options(options: &[(String, String)]) -> Option<PathBuf> {
-    options
-        .iter()
-        .rev()
-        .find(|(key, value)| key.eq_ignore_ascii_case("root") && !value.trim().is_empty())
-        .map(|(_, value)| PathBuf::from(value))
 }
 
 fn health_for_id(health: &HashMap<String, RemoteHealth>, id: &str) -> RemoteHealth {
@@ -606,7 +362,7 @@ fn remote_sidebar_detail(remote: &RemoteInfo) -> String {
     format!("{protocol} • {status}")
 }
 
-impl RemotePath {
+impl RemoteRef {
     /// Reads a `remote://<remote id>/<path>` URI. The id must not be empty.
     pub fn parse(path: &str) -> Option<Self> {
         let rest = path.strip_prefix(REMOTE_PATH_PREFIX)?;
@@ -616,54 +372,20 @@ impl RemotePath {
             return None;
         }
 
-        Some(RemotePath {
-            remote_id: volume_id.to_string(),
-            path: normalize_remote_object_path(path),
+        Some(RemoteRef {
+            remote: volume_id.to_string(),
+            inner: normalize_remote_object_path(path),
         })
     }
 
     /// This item's `remote://` URI, with its path normalized.
     pub fn uri(&self) -> String {
-        uri_for(&self.remote_id, &self.path)
+        uri_for(&self.remote, &self.inner)
     }
 }
 
 pub fn remote_root_uri(id: &str) -> String {
     format!("{REMOTE_PATH_PREFIX}{id}/")
-}
-
-pub async fn check_remote(config: &RemoteConfig) -> Result<()> {
-    let op = config.operator()?;
-    op.check().await.map_err(|error| {
-        Error::new(
-            ErrorKind::RemoteFailed,
-            format!(
-                "Remote volume '{}' failed its connection check: {error}",
-                config.name
-            ),
-        )
-        .at(remote_root_uri(&config.id))
-    })
-}
-
-pub async fn check_registered_remote(state: &Remotes, id: String) -> Result<RemoteInfo> {
-    let config = state.config(&id)?;
-    state.set_health(
-        &id,
-        RemoteHealth {
-            status: "checking".to_string(),
-            message: None,
-            checked_at: None,
-        },
-    )?;
-
-    let health = match check_remote(&config).await {
-        Ok(()) => remote_health_connected(),
-        Err(error) => remote_health_error(&error),
-    };
-
-    state.set_health(&id, health.clone())?;
-    Ok(config.info(health))
 }
 
 pub fn release_remote_volume_resources(config: &RemoteConfig) -> RemoteRelease {
@@ -690,556 +412,125 @@ pub fn release_remote_volume_resources(config: &RemoteConfig) -> RemoteRelease {
 }
 
 impl Remotes {
-    pub async fn list_dir(&self, remote_path: RemotePath) -> Result<Vec<Entry>> {
-        if let Some(entries) = self.cached_directory(&remote_path)? {
-            return Ok(entries);
-        }
-
-        let config = self.config(&remote_path.remote_id)?;
-        let op = config.operator()?;
-        let path = normalize_remote_directory_path(&remote_path.path);
-        let entries = op
-            .list(&path)
-            .await
-            .map_err(|error| remote_error(ErrorKind::RemoteFailed, &remote_path, error))?;
-        let mut result = Vec::new();
-
-        for entry in entries {
-            if same_remote_path(entry.path(), &path) {
-                continue;
-            }
-
-            result.push(entry_to_file_entry(&remote_path.remote_id, entry));
-        }
-
-        sort_remote_entries(&mut result);
-        self.cache_directory(&remote_path, result.clone())?;
-        Ok(result)
+    /// The live provider for the remote `id`.
+    pub(crate) async fn provider(&self, id: &str, role: Role) -> Result<Arc<dyn Provider>> {
+        let config = self.config(id)?;
+        Ok(self.connections.connect(&config, role).await?)
     }
 
-    pub async fn create_folder(&self, path: RemotePath) -> Result<()> {
-        let config = self.config(&path.remote_id)?;
-        let op = config.operator()?;
-        let object_path = normalize_remote_directory_path(&path.path);
-        let result = op
-            .create_dir(&object_path)
-            .await
-            .map_err(|error| remote_error(ErrorKind::RemoteFailed, &path, error));
+    /// Drops the live connection to the remote `id`, if there is one.
+    pub fn drop_connection(&self, id: &str) {
+        self.connections.drop_remote(id);
+    }
 
-        if result.is_ok() {
-            self.forget(&path)?;
+    /// Checks the connection `config` describes: the live one when the remote
+    /// is registered with these settings, otherwise a new one that isn't
+    /// kept.
+    pub async fn check(&self, config: &RemoteConfig) -> Result<()> {
+        if self.config(&config.id).ok().as_ref() == Some(config) {
+            return self
+                .connections
+                .connect(config, Role::Browse)
+                .await?
+                .check()
+                .await;
         }
 
+        let opened = config.clone();
+        let provider = jobs::blocking(move || Dal::open(&opened)).await?;
+        let result = provider.check().await;
+        // Dropping a connection can wait on the network.
+        tauri::async_runtime::spawn_blocking(move || drop(provider));
         result
     }
 
-    pub async fn create_file(&self, path: RemotePath) -> Result<()> {
-        let config = self.config(&path.remote_id)?;
-        let op = config.operator()?;
-        let object_path = normalize_remote_object_path(&path.path);
+    /// Checks the registered remote `id` and records how it went.
+    pub async fn check_health(&self, id: &str) -> Result<RemoteInfo> {
+        let config = self.config(id)?;
+        self.set_health(
+            id,
+            RemoteHealth {
+                status: "checking".to_string(),
+                message: None,
+                checked_at: None,
+            },
+        )?;
 
-        // Refuse to clobber an existing object (mirrors the local create_new path).
-        if op.stat(&object_path).await.is_ok() {
-            return Err(Error::new(
-                ErrorKind::RemoteFailed,
-                "A file with that name already exists.",
-            )
-            .at(path.uri()));
-        }
-
-        let result = op
-            .write(&object_path, Vec::<u8>::new())
-            .await
-            .map(|_| ())
-            .map_err(|error| remote_error(ErrorKind::RemoteFailed, &path, error));
-
-        if result.is_ok() {
-            self.forget(&path)?;
-        }
-
-        result
-    }
-
-    pub async fn rename(&self, from: RemotePath, to: RemotePath) -> Result<()> {
-        ensure_same_remote(&from, &to)?;
-        let config = self.config(&from.remote_id)?;
-        let op = config.operator()?;
-        ensure_remote_directory_target_not_descendant(&op, &from, &to).await?;
-        let result = op
-            .rename(
-                &normalize_remote_object_path(&from.path),
-                &normalize_remote_object_path(&to.path),
-            )
-            .await
-            .map_err(|error| remote_error(ErrorKind::RemoteFailed, &from, error));
-
-        if result.is_ok() {
-            self.forget(&from)?;
-            self.forget(&to)?;
-        }
-
-        result
-    }
-
-    pub async fn delete(&self, path: RemotePath) -> Result<()> {
-        let config = self.config(&path.remote_id)?;
-        let op = config.operator()?;
-        let object_path = normalize_remote_object_path(&path.path);
-        let stat = op
-            .stat(&object_path)
-            .await
-            .map_err(|error| remote_error(ErrorKind::RemoteStatFailed, &path, error))?;
-
-        let result = if stat.is_dir() {
-            op.delete_with(&normalize_remote_directory_path(&path.path))
-                .recursive(true)
-                .await
-                .map_err(|error| remote_error(ErrorKind::RemoteDeleteFailed, &path, error))
-        } else {
-            op.delete(&object_path)
-                .await
-                .map_err(|error| remote_error(ErrorKind::RemoteDeleteFailed, &path, error))
+        let health = match self.check(&config).await {
+            Ok(()) => remote_health_connected(),
+            Err(error) => remote_health_error(&error),
         };
 
-        if result.is_ok() {
-            self.forget(&path)?;
-        }
+        self.set_health(id, health.clone())?;
+        Ok(config.info(health))
+    }
 
+    /// Drops connections nothing has used for a while.
+    pub fn sweep_connections(&self) {
+        self.connections.sweep(registry::IDLE);
+    }
+
+    pub async fn rename(&self, from: RemoteRef, to: RemoteRef) -> Result<()> {
+        let provider = self.provider(&from.remote, Role::Transfer).await?;
+        let result = transfer::rename(provider.as_ref(), &from, &to).await;
+        self.forget(&from);
+        self.forget(&to);
         result
     }
 
-    pub async fn copy(&self, from: RemotePath, to: RemotePath, overwrite: bool) -> Result<()> {
-        let source_config = self.config(&from.remote_id)?;
-        let source_op = source_config.operator()?;
-        let source_path = normalize_remote_object_path(&from.path);
-        let source = source_op
-            .stat(&source_path)
-            .await
-            .map_err(|error| remote_error(ErrorKind::RemoteStatFailed, &from, error))?;
+    pub async fn copy(&self, from: RemoteRef, to: RemoteRef, overwrite: bool) -> Result<()> {
+        let source = self.provider(&from.remote, Role::Transfer).await?;
+        let target = || self.provider(&to.remote, Role::Transfer);
+        let result = transfer::copy_across(source.as_ref(), &from, &to, target, overwrite).await;
+        self.forget(&to);
+        result
+    }
 
-        if from.remote_id == to.remote_id {
-            if source.is_dir() {
-                ensure_remote_target_not_descendant(&from, &to)?;
-            }
-            let destination_existed =
-                ensure_remote_destination_available(&source_op, &from, &to, overwrite).await?;
-
-            let result = if source.is_dir() {
-                copy_remote_directory(&source_op, &from, &to).await
-            } else {
-                let target_path = normalize_remote_object_path(&to.path);
-                let capabilities = source_op.info().full_capability();
-                let copy = if !destination_existed && capabilities.copy_with_if_not_exists {
-                    source_op
-                        .copy_with(&source_path, &target_path)
-                        .if_not_exists(true)
-                        .await
-                } else {
-                    source_op.copy(&source_path, &target_path).await
-                };
-
-                match copy {
-                    Ok(()) => Ok(()),
-                    Err(error) if error.kind() == DalErrorKind::Unsupported => {
-                        copy_remote_file_path_between(
-                            &source_op,
-                            &source_op,
-                            &from,
-                            &source_path,
-                            &to,
-                            destination_existed && overwrite,
-                        )
-                        .await
-                    }
-                    Err(error)
-                        if matches!(
-                            error.kind(),
-                            DalErrorKind::AlreadyExists | DalErrorKind::ConditionNotMatch
-                        ) =>
-                    {
-                        Err(remote_destination_exists_error(&to))
-                    }
-                    Err(error) => Err(remote_error(ErrorKind::RemoteFailed, &from, error)),
-                }
-            };
-
-            if result.is_ok() {
-                self.forget(&to)?;
-            }
-
-            return result;
-        }
-
-        let target_config = self.config(&to.remote_id)?;
-        let target_op = target_config.operator()?;
-        let existed_before = ensure_remote_destination_available_for_type(
-            &target_op,
-            source.is_dir(),
-            &to,
-            overwrite,
-        )
-        .await?;
-
-        let result = if source.is_dir() {
-            copy_remote_directory_between(&source_op, &target_op, &from, &to).await
-        } else {
-            copy_remote_file_path_between(
-                &source_op,
-                &target_op,
-                &from,
-                &source_path,
-                &to,
-                existed_before && overwrite,
-            )
-            .await
-        };
-
-        if result.is_ok() {
-            self.forget(&to)?;
-        } else if !overwrite && !existed_before {
-            cleanup_remote_partial_copy(&target_op, &to).await;
-        }
-
+    pub async fn relocate(&self, from: RemoteRef, to: RemoteRef, overwrite: bool) -> Result<()> {
+        let source = self.provider(&from.remote, Role::Transfer).await?;
+        let target = || self.provider(&to.remote, Role::Transfer);
+        let result = transfer::move_across(source.as_ref(), &from, &to, target, overwrite).await;
+        self.forget(&from);
+        self.forget(&to);
         result
     }
 
     pub async fn upload(
         &self,
         from: &Path,
-        to: RemotePath,
+        to: RemoteRef,
         overwrite: bool,
         symlink_mode: Symlinks,
     ) -> Result<()> {
-        let config = self.config(&to.remote_id)?;
-        let op = config.operator()?;
-        let existed_before = remote_path_exists(&op, &to).await?;
-        let result = copy_local_path_to_remote(&op, from, &to, overwrite, symlink_mode).await;
-
-        if result.is_ok() {
-            self.forget(&to)?;
-        } else if !overwrite && !existed_before {
-            cleanup_remote_partial_copy(&op, &to).await;
-        }
-
-        result
-    }
-
-    pub async fn download(&self, from: RemotePath, to: &Path, overwrite: bool) -> Result<()> {
-        let config = self.config(&from.remote_id)?;
-        let op = config.operator()?;
-        let source_path = normalize_remote_object_path(&from.path);
-        let source = op
-            .stat(&source_path)
-            .await
-            .map_err(|error| remote_error(ErrorKind::RemoteStatFailed, &from, error))?;
-        ensure_local_destination_available(&source, to, overwrite)?;
-        let existed_before = paths::exists(to)?;
-
-        let result = if source.is_dir() {
-            copy_remote_directory_to_local(&op, &from, to).await
-        } else {
-            copy_remote_file_to_local(&op, &from, to, overwrite).await
-        };
-
-        if result.is_err() && !overwrite && !existed_before {
-            cleanup_local_partial_copy(to);
-        }
-
-        result
-    }
-
-    pub async fn relocate(&self, from: RemotePath, to: RemotePath, overwrite: bool) -> Result<()> {
-        if from.remote_id != to.remote_id {
-            self.copy(from.clone(), to, overwrite).await?;
-            return self.delete(from).await;
-        }
-
-        let config = self.config(&from.remote_id)?;
-        let op = config.operator()?;
-        ensure_remote_directory_target_not_descendant(&op, &from, &to).await?;
-        ensure_remote_destination_available(&op, &from, &to, overwrite).await?;
-        let result = op
-            .rename(
-                &normalize_remote_object_path(&from.path),
-                &normalize_remote_object_path(&to.path),
-            )
-            .await
-            .map_err(|error| remote_error(ErrorKind::RemoteFailed, &from, error));
-
-        if result.is_ok() {
-            self.forget(&from)?;
-            self.forget(&to)?;
-        }
-
+        let target = self.provider(&to.remote, Role::Transfer).await?;
+        let result = transfer::copy_up(target.as_ref(), from, &to, overwrite, symlink_mode).await;
+        self.forget(&to);
         result
     }
 
     pub async fn move_upload(
         &self,
         from: &Path,
-        to: RemotePath,
+        to: RemoteRef,
         overwrite: bool,
         symlink_mode: Symlinks,
     ) -> Result<()> {
-        self.upload(from, to, overwrite, symlink_mode).await?;
-        delete_local_path(from)
+        let target = self.provider(&to.remote, Role::Transfer).await?;
+        let result = transfer::move_up(target.as_ref(), from, &to, overwrite, symlink_mode).await;
+        self.forget(&to);
+        result
     }
 
-    pub async fn move_download(&self, from: RemotePath, to: &Path, overwrite: bool) -> Result<()> {
-        self.download(from.clone(), to, overwrite).await?;
-        self.delete(from).await
+    pub async fn download(&self, from: RemoteRef, to: &Path, overwrite: bool) -> Result<()> {
+        let source = self.provider(&from.remote, Role::Transfer).await?;
+        transfer::copy_down(source.as_ref(), &from, to, overwrite).await
     }
 
-    pub async fn details(&self, path: RemotePath) -> Result<EntryDetails> {
-        if let Some(metadata) = self.cached_metadata(&path)? {
-            return Ok(metadata);
-        }
-
-        let config = self.config(&path.remote_id)?;
-        let (op, local_root) = config.operator_with_local_root()?;
-        let object_path = normalize_remote_object_path(&path.path);
-        let metadata = op
-            .stat(&object_path)
-            .await
-            .map_err(|error| remote_error(ErrorKind::RemoteStatFailed, &path, error))?;
-        let details = if let Some(details) = local_root
-            .as_deref()
-            .and_then(|root| local_metadata_for_remote_object(root, &object_path))
-            .map(remote_metadata_details_from_local)
-        {
-            Some(details)
-        } else {
-            direct_sftp_metadata_details(&config, &object_path).await
-        };
-
-        let result = metadata_to_file_metadata(
-            &uri_for(&path.remote_id, &object_path),
-            &object_path,
-            &metadata,
-            details.as_ref(),
-        );
-        self.cache_metadata(&path, result.clone())?;
-        Ok(result)
-    }
-
-    pub async fn read_head(&self, path: RemotePath, max_bytes: u64) -> Result<RemoteHead> {
-        let config = self.config(&path.remote_id)?;
-        let op = config.operator()?;
-        let object_path = normalize_remote_object_path(&path.path);
-        let metadata = op
-            .stat(&object_path)
-            .await
-            .map_err(|error| remote_error(ErrorKind::RemoteStatFailed, &path, error))?;
-
-        if !metadata.is_file() {
-            return Err(
-                Error::new(ErrorKind::NotAFile, "Preview is available for files only.")
-                    .at(path.uri()),
-            );
-        }
-
-        let total_bytes = metadata.content_length();
-        let read_bytes = total_bytes.min(max_bytes);
-        let bytes = if read_bytes == 0 {
-            Vec::new()
-        } else {
-            op.reader(&object_path)
-                .await
-                .map_err(|error| remote_error(ErrorKind::RemoteFailed, &path, error))?
-                .read(0..read_bytes)
-                .await
-                .map_err(|error| remote_error(ErrorKind::RemoteFailed, &path, error))?
-                .to_vec()
-        };
-
-        Ok(RemoteHead {
-            bytes,
-            truncated: total_bytes > read_bytes,
-            total_bytes,
-        })
-    }
-
-    pub(crate) async fn read_head_with(
-        &self,
-        path: RemotePath,
-        max_bytes: u64,
-        checkpoint: impl FnMut() -> Result<()>,
-    ) -> Result<RemoteHead> {
-        read_remote_search_file_streamed(self, path, max_bytes, checkpoint).await
-    }
-}
-
-async fn read_remote_search_file_streamed(
-    state: &Remotes,
-    path: RemotePath,
-    max_bytes: u64,
-    mut checkpoint: impl FnMut() -> Result<()>,
-) -> Result<RemoteHead> {
-    checkpoint()?;
-    let config = state.config(&path.remote_id)?;
-    let op = config.operator()?;
-    let object_path = normalize_remote_object_path(&path.path);
-    let metadata = op
-        .stat(&object_path)
-        .await
-        .map_err(|error| remote_error(ErrorKind::RemoteStatFailed, &path, error))?;
-    checkpoint()?;
-
-    if !metadata.is_file() {
-        return Err(
-            Error::new(ErrorKind::NotAFile, "Preview is available for files only.").at(path.uri()),
-        );
-    }
-
-    let total_bytes = metadata.content_length();
-    if total_bytes > max_bytes {
-        return Ok(RemoteHead {
-            bytes: Vec::new(),
-            truncated: true,
-            total_bytes,
-        });
-    }
-
-    let read_bytes = total_bytes;
-    let mut bytes = Vec::new();
-
-    if read_bytes > 0 {
-        let reader = op
-            .reader_with(&object_path)
-            .chunk(REMOTE_SEARCH_READ_CHUNK_BYTES)
-            .await
-            .map_err(|error| remote_error(ErrorKind::RemoteFailed, &path, error))?;
-        let mut stream = reader
-            .into_stream(0..read_bytes)
-            .await
-            .map_err(|error| remote_error(ErrorKind::RemoteFailed, &path, error))?;
-
-        loop {
-            checkpoint()?;
-            let Some(chunk) = stream
-                .try_next()
-                .await
-                .map_err(|error| remote_error(ErrorKind::RemoteFailed, &path, error))?
-            else {
-                break;
-            };
-
-            for part in chunk.to_io_slice() {
-                bytes.extend_from_slice(part.as_ref());
-            }
-            checkpoint()?;
-        }
-
-        validate_remote_read_length(
-            &path.remote_id,
-            &object_path,
-            read_bytes,
-            bytes.len() as u64,
-        )?;
-    }
-
-    Ok(RemoteHead {
-        bytes,
-        truncated: false,
-        total_bytes,
-    })
-}
-
-impl Remotes {
-    pub async fn materialize(&self, path: RemotePath) -> Result<PathBuf> {
-        let metadata = self.details(path.clone()).await?;
-
-        if metadata.kind == EntryKind::Directory {
-            return Err(Error::new(
-                ErrorKind::NotAFile,
-                "Choose a file inside the remote volume.",
-            )
-            .at(path.uri()));
-        }
-
-        let target_directory = std::env::temp_dir().join("phyle-remote-open").join(format!(
-            "{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&target_directory).map_err(|error| {
-            Error::io(
-                "Unable to create temporary remote file directory",
-                &target_directory,
-                error,
-            )
-        })?;
-
-        let file_name = remote_entry_name(&path.path);
-        let target = target_directory.join(if file_name.is_empty() {
-            "remote-file".to_string()
-        } else {
-            file_name
-        });
-        self.download(path, &target, true).await?;
-        Ok(target)
-    }
-}
-
-impl Remotes {
-    pub async fn measure(&self, paths: Vec<RemotePath>) -> Result<RemoteSize> {
-        let mut accumulator = RemoteSize::default();
-
-        for root in paths {
-            let config = self.config(&root.remote_id)?;
-            let op = config.operator()?;
-            let mut stack = vec![normalize_remote_object_path(&root.path)];
-
-            while let Some(object_path) = stack.pop() {
-                let metadata = match op.stat(&object_path).await {
-                    Ok(metadata) => metadata,
-                    Err(_) => {
-                        accumulator.skipped = accumulator.skipped.saturating_add(1);
-                        accumulator.processed_entries =
-                            accumulator.processed_entries.saturating_add(1);
-                        continue;
-                    }
-                };
-
-                accumulator.processed_entries = accumulator.processed_entries.saturating_add(1);
-
-                match metadata.mode() {
-                    EntryMode::DIR => {
-                        accumulator.directories = accumulator.directories.saturating_add(1);
-                        let directory_path = normalize_remote_directory_path(&object_path);
-                        let entries = match op.list(&directory_path).await {
-                            Ok(entries) => entries,
-                            Err(_) => {
-                                accumulator.skipped = accumulator.skipped.saturating_add(1);
-                                continue;
-                            }
-                        };
-
-                        for entry in entries {
-                            if same_remote_path(entry.path(), &directory_path) {
-                                continue;
-                            }
-
-                            stack.push(normalize_remote_object_path(entry.path()));
-                        }
-                    }
-                    EntryMode::FILE => {
-                        let bytes = metadata.content_length();
-                        accumulator.files = accumulator.files.saturating_add(1);
-                        accumulator.logical_bytes = accumulator.logical_bytes.saturating_add(bytes);
-                        accumulator.disk_bytes = accumulator.disk_bytes.saturating_add(bytes);
-                    }
-                    EntryMode::Unknown => {
-                        accumulator.skipped = accumulator.skipped.saturating_add(1);
-                    }
-                }
-            }
-        }
-
-        Ok(accumulator)
+    pub async fn move_download(&self, from: RemoteRef, to: &Path, overwrite: bool) -> Result<()> {
+        let source = self.provider(&from.remote, Role::Transfer).await?;
+        let result = transfer::move_down(source.as_ref(), &from, to, overwrite).await;
+        self.forget(&from);
+        result
     }
 }
 
@@ -1254,1295 +545,10 @@ fn validate_remote_scheme(scheme: &str) -> Result<()> {
     }
 }
 
-async fn ensure_remote_destination_available(
-    op: &Operator,
-    from: &RemotePath,
-    to: &RemotePath,
-    overwrite: bool,
-) -> Result<bool> {
-    let object_path = normalize_remote_object_path(&to.path);
-    let destination = match op.stat(&object_path).await {
-        Ok(metadata) => Some(metadata),
-        Err(error) if error.kind() == DalErrorKind::NotFound => None,
-        Err(error) => return Err(remote_error(ErrorKind::RemoteStatFailed, to, error)),
-    };
-
-    if !overwrite {
-        return if destination.is_some() {
-            Err(remote_destination_exists_error(to))
-        } else {
-            Ok(false)
-        };
-    }
-
-    let Some(destination) = destination else {
-        return Ok(false);
-    };
-
-    let source_path = normalize_remote_object_path(&from.path);
-    let source = op
-        .stat(&source_path)
-        .await
-        .map_err(|error| remote_error(ErrorKind::RemoteStatFailed, from, error))?;
-
-    if source.is_dir() || destination.is_dir() {
-        return Err(Error::new(
-            ErrorKind::TypeConflict,
-            "The existing destination has an incompatible type.",
-        )
-        .at(uri_for(&to.remote_id, &object_path)));
-    }
-
-    Ok(true)
-}
-
-async fn ensure_remote_destination_available_for_type(
-    op: &Operator,
-    source_is_dir: bool,
-    to: &RemotePath,
-    overwrite: bool,
-) -> Result<bool> {
-    let object_path = normalize_remote_object_path(&to.path);
-    let destination = match op.stat(&object_path).await {
-        Ok(metadata) => Some(metadata),
-        Err(error) if error.kind() == DalErrorKind::NotFound => None,
-        Err(error) => return Err(remote_error(ErrorKind::RemoteStatFailed, to, error)),
-    };
-
-    if !overwrite {
-        return if destination.is_some() {
-            Err(remote_destination_exists_error(to))
-        } else {
-            Ok(false)
-        };
-    }
-
-    let destination_exists = destination.is_some();
-    if let Some(destination) = destination {
-        if source_is_dir || destination.is_dir() {
-            return Err(Error::new(
-                ErrorKind::TypeConflict,
-                "The existing destination has an incompatible type.",
-            )
-            .at(uri_for(&to.remote_id, &object_path)));
-        }
-    }
-
-    Ok(destination_exists)
-}
-
-async fn copy_remote_directory(op: &Operator, from: &RemotePath, to: &RemotePath) -> Result<()> {
-    copy_remote_directory_between(op, op, from, to).await
-}
-
-async fn copy_remote_directory_between(
-    source_op: &Operator,
-    target_op: &Operator,
-    from: &RemotePath,
-    to: &RemotePath,
-) -> Result<()> {
-    let source_prefix = normalize_remote_directory_path(&from.path);
-    let target_prefix = normalize_remote_directory_path(&to.path);
-
-    target_op
-        .create_dir(&target_prefix)
-        .await
-        .map_err(|error| remote_error(ErrorKind::RemoteFailed, to, error))?;
-
-    let entries = source_op
-        .list_with(&source_prefix)
-        .recursive(true)
-        .await
-        .map_err(|error| remote_error(ErrorKind::RemoteFailed, from, error))?;
-
-    for entry in entries {
-        if same_remote_path(entry.path(), &source_prefix) {
-            continue;
-        }
-
-        let Some(relative_path) = entry.path().strip_prefix(&source_prefix) else {
-            continue;
-        };
-        let target_path = format!("{target_prefix}{relative_path}");
-
-        match entry.metadata().mode() {
-            EntryMode::DIR => {
-                target_op
-                    .create_dir(&normalize_remote_directory_path(&target_path))
-                    .await
-                    .map_err(|error| remote_error(ErrorKind::RemoteFailed, to, error))?;
-            }
-            EntryMode::FILE => {
-                let target_remote = RemotePath {
-                    remote_id: to.remote_id.clone(),
-                    path: normalize_remote_object_path(&target_path),
-                };
-                copy_remote_file_path_between(
-                    source_op,
-                    target_op,
-                    from,
-                    entry.path(),
-                    &target_remote,
-                    false,
-                )
-                .await?;
-            }
-            EntryMode::Unknown => {
-                return Err(unknown_remote_entry_type_error(
-                    &from.remote_id,
-                    entry.path(),
-                ));
-            }
-        }
-    }
-
-    Ok(())
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RemoteWriteHookPoint {
-    Write,
-    Close,
-    Commit,
-}
-
-async fn open_remote_file_writer(
-    op: &Operator,
-    to: &RemotePath,
-    replace_existing: bool,
-) -> Result<(RemoteWriter, Option<String>)> {
-    let capabilities = op.info().full_capability();
-    let destination_path = normalize_remote_object_path(&to.path);
-
-    if !replace_existing {
-        let result = if capabilities.write_with_if_not_exists {
-            op.writer_with(&destination_path).if_not_exists(true).await
-        } else {
-            op.writer(&destination_path).await
-        };
-
-        return result
-            .map(|writer| (writer, None))
-            .map_err(|error| remote_write_open_error(to, error));
-    }
-
-    if !capabilities.rename {
-        let detail = if capabilities.copy {
-            "The provider advertises server-side copy, but OpenDAL does not guarantee that replacing an existing object by copy is atomic."
-        } else {
-            "The provider advertises neither remote rename nor another atomic replacement operation."
-        };
-        return Err(Error::new(ErrorKind::Unsupported, format!(
-                "This remote cannot safely replace an existing file. {detail} The original file was left untouched."
-            )).at(to.uri()));
-    }
-
-    for _ in 0..8 {
-        let stage_path = remote_stage_path(&destination_path);
-
-        if !capabilities.write_with_if_not_exists {
-            match op.stat(&stage_path).await {
-                Ok(_) => continue,
-                Err(error) if error.kind() == DalErrorKind::NotFound => {}
-                Err(error) => return Err(remote_error(ErrorKind::RemoteStatFailed, to, error)),
-            }
-        }
-
-        let result = if capabilities.write_with_if_not_exists {
-            op.writer_with(&stage_path).if_not_exists(true).await
-        } else {
-            op.writer(&stage_path).await
-        };
-
-        match result {
-            Ok(writer) => return Ok((writer, Some(stage_path))),
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    DalErrorKind::AlreadyExists | DalErrorKind::ConditionNotMatch
-                ) =>
-            {
-                continue;
-            }
-            Err(error) => {
-                cleanup_remote_stage(op, &stage_path).await;
-                return Err(remote_error(ErrorKind::RemoteFailed, to, error));
-            }
-        }
-    }
-
-    Err(Error::new(
-        ErrorKind::RemoteFailed,
-        "Unable to reserve a unique remote staging file for the overwrite.",
-    )
-    .at(to.uri()))
-}
-
-async fn finish_remote_file_write<H>(
-    op: &Operator,
-    mut writer: RemoteWriter,
-    stage_path: Option<&str>,
-    to: &RemotePath,
-    expected_bytes: u64,
-    hook: &mut H,
-) -> Result<()>
-where
-    H: FnMut(RemoteWriteHookPoint) -> Result<()>,
-{
-    if let Err(error) = hook(RemoteWriteHookPoint::Close) {
-        abort_remote_file_write(op, &mut writer, stage_path).await;
-        return Err(error);
-    }
-
-    let closed = match writer.close().await {
-        Ok(metadata) => metadata,
-        Err(error) => {
-            let _ = writer.abort().await;
-            if let Some(stage_path) = stage_path {
-                cleanup_remote_stage(op, stage_path).await;
-            }
-            return Err(remote_error(ErrorKind::RemoteFailed, to, error));
-        }
-    };
-
-    if closed.content_length() != expected_bytes {
-        if let Some(stage_path) = stage_path {
-            cleanup_remote_stage(op, stage_path).await;
-        }
-        return Err(remote_write_length_error(
-            to,
-            expected_bytes,
-            closed.content_length(),
-        ));
-    }
-
-    let written_path = stage_path.unwrap_or(to.path.as_str());
-    let written_path = normalize_remote_object_path(written_path);
-    let stored = match op.stat(&written_path).await {
-        Ok(metadata) => metadata,
-        Err(error) => {
-            if let Some(stage_path) = stage_path {
-                cleanup_remote_stage(op, stage_path).await;
-            }
-            return Err(remote_error(ErrorKind::RemoteStatFailed, to, error));
-        }
-    };
-
-    if !stored.is_file() || stored.content_length() != expected_bytes {
-        if let Some(stage_path) = stage_path {
-            cleanup_remote_stage(op, stage_path).await;
-        }
-        return Err(remote_write_length_error(
-            to,
-            expected_bytes,
-            stored.content_length(),
-        ));
-    }
-
-    if let Some(stage_path) = stage_path {
-        if let Err(error) = hook(RemoteWriteHookPoint::Commit) {
-            cleanup_remote_stage(op, stage_path).await;
-            return Err(error);
-        }
-
-        if let Err(error) = op
-            .rename(stage_path, &normalize_remote_object_path(&to.path))
-            .await
-        {
-            cleanup_remote_stage(op, stage_path).await;
-            return Err(remote_error(ErrorKind::RemoteFailed, to, error));
-        }
-    }
-
-    Ok(())
-}
-
-async fn abort_remote_file_write(
-    op: &Operator,
-    writer: &mut RemoteWriter,
-    stage_path: Option<&str>,
-) {
-    let _ = writer.abort().await;
-    if let Some(stage_path) = stage_path {
-        cleanup_remote_stage(op, stage_path).await;
-    }
-}
-
-async fn cleanup_remote_stage(op: &Operator, stage_path: &str) {
-    let _ = op.delete(stage_path).await;
-}
-
-fn remote_stage_path(destination_path: &str) -> String {
-    let token = rand::random::<[u8; 16]>();
-    let token = token
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    let stage_name = format!(".phyle-stage-{token}");
-
-    match destination_path.rsplit_once('/') {
-        Some((parent, _)) if !parent.is_empty() => format!("{parent}/{stage_name}"),
-        _ => stage_name,
-    }
-}
-
-fn remote_write_open_error(to: &RemotePath, error: opendal::Error) -> Error {
-    if matches!(
-        error.kind(),
-        DalErrorKind::AlreadyExists | DalErrorKind::ConditionNotMatch
-    ) {
-        remote_destination_exists_error(to)
-    } else {
-        remote_error(ErrorKind::RemoteFailed, to, error)
-    }
-}
-
-fn remote_write_length_error(to: &RemotePath, expected_bytes: u64, actual_bytes: u64) -> Error {
-    Error::new(
-        ErrorKind::RemoteFailed,
-        format!(
-            "Remote write length mismatch: expected {expected_bytes} bytes, stored {actual_bytes}."
-        ),
-    )
-    .at(to.uri())
-}
-
-async fn copy_remote_file_path_between(
-    source_op: &Operator,
-    target_op: &Operator,
-    from: &RemotePath,
-    source_path: &str,
-    to: &RemotePath,
-    replace_existing: bool,
-) -> Result<()> {
-    copy_remote_file_path_between_with_hook(
-        source_op,
-        target_op,
-        from,
-        source_path,
-        to,
-        replace_existing,
-        |_| Ok(()),
-    )
-    .await
-}
-
-async fn copy_remote_file_path_between_with_hook<H>(
-    source_op: &Operator,
-    target_op: &Operator,
-    from: &RemotePath,
-    source_path: &str,
-    to: &RemotePath,
-    replace_existing: bool,
-    mut hook: H,
-) -> Result<()>
-where
-    H: FnMut(RemoteWriteHookPoint) -> Result<()>,
-{
-    let metadata = source_op
-        .stat(source_path)
-        .await
-        .map_err(|error| remote_error(ErrorKind::RemoteStatFailed, from, error))?;
-    let reader = source_op
-        .reader(source_path)
-        .await
-        .map_err(|error| remote_error(ErrorKind::RemoteFailed, from, error))?;
-    let (mut writer, stage_path) = open_remote_file_writer(target_op, to, replace_existing).await?;
-    let total_bytes = metadata.content_length();
-    let mut offset = 0_u64;
-
-    while offset < total_bytes {
-        let end = offset
-            .saturating_add(TRANSFER_BUFFER_BYTES as u64)
-            .min(total_bytes);
-        let bytes = match reader.read(offset..end).await {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                abort_remote_file_write(target_op, &mut writer, stage_path.as_deref()).await;
-                return Err(remote_error(ErrorKind::RemoteFailed, from, error));
-            }
-        };
-        let expected_bytes = end.saturating_sub(offset);
-
-        if let Err(error) = validate_remote_read_length(
-            &from.remote_id,
-            source_path,
-            expected_bytes,
-            bytes.len() as u64,
-        ) {
-            abort_remote_file_write(target_op, &mut writer, stage_path.as_deref()).await;
-            return Err(error);
-        }
-
-        if let Err(error) = hook(RemoteWriteHookPoint::Write) {
-            abort_remote_file_write(target_op, &mut writer, stage_path.as_deref()).await;
-            return Err(error);
-        }
-
-        if let Err(error) = writer.write(bytes).await {
-            abort_remote_file_write(target_op, &mut writer, stage_path.as_deref()).await;
-            return Err(remote_error(ErrorKind::RemoteFailed, to, error));
-        }
-
-        offset = end;
-    }
-
-    finish_remote_file_write(
-        target_op,
-        writer,
-        stage_path.as_deref(),
-        to,
-        total_bytes,
-        &mut hook,
-    )
-    .await
-}
-
-async fn copy_local_path_to_remote(
-    op: &Operator,
-    from: &Path,
-    to: &RemotePath,
-    overwrite: bool,
-    symlink_mode: Symlinks,
-) -> Result<()> {
-    let source = local_source_metadata(from, symlink_mode)?;
-    let destination_existed =
-        ensure_remote_destination_available_for_type(op, source.is_dir(), to, overwrite).await?;
-
-    if source.is_dir() {
-        copy_local_directory_to_remote(op, from, to, overwrite, symlink_mode).await
-    } else {
-        copy_local_file_to_remote(op, from, to, destination_existed && overwrite).await
-    }
-}
-
-async fn copy_local_directory_to_remote(
-    op: &Operator,
-    from: &Path,
-    to: &RemotePath,
-    overwrite: bool,
-    symlink_mode: Symlinks,
-) -> Result<()> {
-    let target_prefix = normalize_remote_directory_path(&to.path);
-    let mut visited_directories = HashSet::new();
-    remember_local_directory(from, &mut visited_directories)?;
-
-    op.create_dir(&target_prefix)
-        .await
-        .map_err(|error| remote_error(ErrorKind::RemoteFailed, to, error))?;
-
-    let mut pending = vec![(from.to_path_buf(), normalize_remote_object_path(&to.path))];
-
-    while let Some((local_directory, remote_directory)) = pending.pop() {
-        for child in fs::read_dir(&local_directory).map_err(|error| {
-            Error::io("Unable to read source directory", &local_directory, error)
-        })? {
-            let child = child.map_err(|error| {
-                Error::io(
-                    "Unable to read source directory entry",
-                    &local_directory,
-                    error,
-                )
-            })?;
-            let child_path = child.path();
-            let child_remote_path = join_remote_child_path(&remote_directory, &child.file_name())?;
-            let child_remote = RemotePath {
-                remote_id: to.remote_id.clone(),
-                path: child_remote_path,
-            };
-            let child_source = local_source_metadata(&child_path, symlink_mode)?;
-
-            ensure_remote_destination_available_for_type(
-                op,
-                child_source.is_dir(),
-                &child_remote,
-                overwrite,
-            )
-            .await?;
-
-            if child_source.is_dir() {
-                remember_local_directory(&child_path, &mut visited_directories)?;
-                op.create_dir(&normalize_remote_directory_path(&child_remote.path))
-                    .await
-                    .map_err(|error| remote_error(ErrorKind::RemoteFailed, &child_remote, error))?;
-                pending.push((child_path, child_remote.path));
-            } else {
-                copy_local_file_to_remote(op, &child_path, &child_remote, false).await?;
-            }
-        }
-    }
-
-    Ok(())
-}
-
-async fn copy_local_file_to_remote(
-    op: &Operator,
-    from: &Path,
-    to: &RemotePath,
-    replace_existing: bool,
-) -> Result<()> {
-    copy_local_file_to_remote_with_hook(op, from, to, replace_existing, |_| Ok(())).await
-}
-
-async fn copy_local_file_to_remote_with_hook<H>(
-    op: &Operator,
-    from: &Path,
-    to: &RemotePath,
-    replace_existing: bool,
-    mut hook: H,
-) -> Result<()>
-where
-    H: FnMut(RemoteWriteHookPoint) -> Result<()>,
-{
-    let expected_bytes = fs::metadata(from)
-        .map_err(|error| Error::io("Unable to read source metadata", from, error))?
-        .len();
-    let mut reader =
-        File::open(from).map_err(|error| Error::io("Unable to open source file", from, error))?;
-    let (mut writer, stage_path) = open_remote_file_writer(op, to, replace_existing).await?;
-    let mut buffer = vec![0_u8; TRANSFER_BUFFER_BYTES];
-    let mut written_bytes = 0_u64;
-
-    loop {
-        let bytes_read = match reader.read(&mut buffer) {
-            Ok(bytes_read) => bytes_read,
-            Err(error) => {
-                abort_remote_file_write(op, &mut writer, stage_path.as_deref()).await;
-                return Err(Error::io("Unable to read source file", from, error));
-            }
-        };
-
-        if bytes_read == 0 {
-            break;
-        }
-
-        if let Err(error) = hook(RemoteWriteHookPoint::Write) {
-            abort_remote_file_write(op, &mut writer, stage_path.as_deref()).await;
-            return Err(error);
-        }
-
-        if let Err(error) = writer.write(buffer[..bytes_read].to_vec()).await {
-            abort_remote_file_write(op, &mut writer, stage_path.as_deref()).await;
-            return Err(remote_error(ErrorKind::RemoteFailed, to, error));
-        }
-
-        written_bytes = written_bytes.saturating_add(bytes_read as u64);
-    }
-
-    if written_bytes != expected_bytes {
-        abort_remote_file_write(op, &mut writer, stage_path.as_deref()).await;
-        return Err(remote_write_length_error(to, expected_bytes, written_bytes));
-    }
-
-    finish_remote_file_write(
-        op,
-        writer,
-        stage_path.as_deref(),
-        to,
-        expected_bytes,
-        &mut hook,
-    )
-    .await
-}
-
-async fn copy_remote_directory_to_local(op: &Operator, from: &RemotePath, to: &Path) -> Result<()> {
-    let source_prefix = normalize_remote_directory_path(&from.path);
-
-    fs::create_dir_all(to)
-        .map_err(|error| Error::io("Unable to create destination directory", to, error))?;
-
-    let entries = op
-        .list_with(&source_prefix)
-        .recursive(true)
-        .await
-        .map_err(|error| remote_error(ErrorKind::RemoteFailed, from, error))?;
-
-    for entry in entries {
-        if same_remote_path(entry.path(), &source_prefix) {
-            continue;
-        }
-
-        let Some(relative_path) = entry.path().strip_prefix(&source_prefix) else {
-            continue;
-        };
-        let target_path = to.join(relative_path);
-
-        match entry.metadata().mode() {
-            EntryMode::DIR => {
-                fs::create_dir_all(&target_path).map_err(|error| {
-                    Error::io(
-                        "Unable to create destination directory",
-                        &target_path,
-                        error,
-                    )
-                })?;
-            }
-            EntryMode::FILE => {
-                if let Some(parent) = target_path.parent() {
-                    fs::create_dir_all(parent).map_err(|error| {
-                        Error::io("Unable to create destination directory", parent, error)
-                    })?;
-                }
-                copy_remote_file_path_to_local(op, from, entry.path(), &target_path, false).await?;
-            }
-            EntryMode::Unknown => {
-                return Err(unknown_remote_entry_type_error(
-                    &from.remote_id,
-                    entry.path(),
-                ));
-            }
-        }
-    }
-
-    Ok(())
-}
-
-async fn copy_remote_file_to_local(
-    op: &Operator,
-    from: &RemotePath,
-    to: &Path,
-    overwrite: bool,
-) -> Result<()> {
-    copy_remote_file_path_to_local(
-        op,
-        from,
-        &normalize_remote_object_path(&from.path),
-        to,
-        overwrite,
-    )
-    .await
-}
-
-async fn copy_remote_file_path_to_local(
-    op: &Operator,
-    from: &RemotePath,
-    source_path: &str,
-    to: &Path,
-    overwrite: bool,
-) -> Result<()> {
-    copy_remote_file_path_to_local_with_read_hook(op, from, source_path, to, overwrite, || Ok(()))
-        .await
-}
-
-async fn copy_remote_file_path_to_local_with_read_hook<H>(
-    op: &Operator,
-    from: &RemotePath,
-    source_path: &str,
-    to: &Path,
-    overwrite: bool,
-    mut before_read: H,
-) -> Result<()>
-where
-    H: FnMut() -> Result<()>,
-{
-    let metadata = op
-        .stat(source_path)
-        .await
-        .map_err(|error| remote_error(ErrorKind::RemoteStatFailed, from, error))?;
-    let reader = op
-        .reader(source_path)
-        .await
-        .map_err(|error| remote_error(ErrorKind::RemoteFailed, from, error))?;
-    let mut writer = LocalDownloadWriter::new(to, overwrite)?;
-    let total_bytes = metadata.content_length();
-    let mut offset = 0_u64;
-
-    while offset < total_bytes {
-        before_read()?;
-        let end = offset
-            .saturating_add(TRANSFER_BUFFER_BYTES as u64)
-            .min(total_bytes);
-        let bytes = reader
-            .read(offset..end)
-            .await
-            .map_err(|error| remote_error(ErrorKind::RemoteFailed, from, error))?;
-        validate_remote_read_length(
-            &from.remote_id,
-            source_path,
-            end.saturating_sub(offset),
-            bytes.len() as u64,
-        )?;
-
-        for chunk in bytes.to_io_slice() {
-            writer.write_all(chunk.as_ref())?;
-        }
-
-        offset = end;
-    }
-
-    writer.finish()
-}
-
-fn validate_remote_read_length(
-    volume_id: &str,
-    source_path: &str,
-    expected_bytes: u64,
-    received_bytes: u64,
-) -> Result<()> {
-    if received_bytes == expected_bytes {
-        return Ok(());
-    }
-
-    Err(Error::new(ErrorKind::RemoteFailed, format!(
-            "Remote file ended unexpectedly: expected {expected_bytes} bytes, received {received_bytes}."
-        )).at(uri_for(volume_id, source_path)))
-}
-
-fn unknown_remote_entry_type_error(volume_id: &str, source_path: &str) -> Error {
-    Error::new(ErrorKind::RemoteFailed, "The remote item type could not be determined, so the directory copy was stopped before it could be reported as complete.").at(uri_for(volume_id, source_path))
-}
-
-struct LocalDownloadWriter {
-    writer: Option<File>,
-    stage: Option<StagedReplace>,
-    destination: PathBuf,
-}
-
-impl LocalDownloadWriter {
-    fn new(destination: &Path, overwrite: bool) -> Result<Self> {
-        let stage = if overwrite {
-            Some(StagedReplace::new(destination)?)
-        } else {
-            None
-        };
-        let write_path = stage
-            .as_ref()
-            .map(StagedReplace::path)
-            .unwrap_or(destination);
-        let writer = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(write_path)
-            .map_err(|error| Error::io("Unable to create destination file", destination, error))?;
-
-        Ok(Self {
-            writer: Some(writer),
-            stage,
-            destination: destination.to_path_buf(),
-        })
-    }
-
-    fn write_all(&mut self, bytes: &[u8]) -> Result<()> {
-        self.write_all_with(bytes, |writer, bytes| writer.write_all(bytes))
-    }
-
-    fn write_all_with<W>(&mut self, bytes: &[u8], write: W) -> Result<()>
-    where
-        W: FnOnce(&mut File, &[u8]) -> std::io::Result<()>,
-    {
-        let writer = self.writer.as_mut().ok_or_else(|| {
-            Error::new(
-                ErrorKind::Io,
-                "The local download destination is already closed.",
-            )
-            .at(self.destination.to_string_lossy().into_owned())
-        })?;
-
-        write(writer, bytes).map_err(|error| {
-            Error::io("Unable to write destination file", &self.destination, error)
-        })
-    }
-
-    fn finish(self) -> Result<()> {
-        self.finish_with(
-            |writer, staged, destination| {
-                writer.flush().map_err(|error| {
-                    Error::io("Unable to flush destination file", destination, error)
-                })?;
-
-                if staged {
-                    writer.sync_all().map_err(|error| {
-                        Error::io("Unable to sync destination file", destination, error)
-                    })?;
-                }
-
-                Ok(())
-            },
-            |stage, destination| stage.finish(destination),
-        )
-    }
-
-    fn finish_with<F, C>(mut self, flush: F, commit: C) -> Result<()>
-    where
-        F: FnOnce(&mut File, bool, &Path) -> Result<()>,
-        C: FnOnce(StagedReplace, &Path) -> Result<()>,
-    {
-        let staged = self.stage.is_some();
-        let mut writer = self.writer.take().ok_or_else(|| {
-            Error::new(
-                ErrorKind::Io,
-                "The local download destination is already closed.",
-            )
-            .at(self.destination.to_string_lossy().into_owned())
-        })?;
-
-        flush(&mut writer, staged, &self.destination)?;
-        drop(writer);
-
-        if let Some(stage) = self.stage.take() {
-            commit(stage, &self.destination)?;
-        }
-
-        Ok(())
-    }
-}
-
-impl Drop for LocalDownloadWriter {
-    fn drop(&mut self) {
-        // Close the destination before the stage guard removes it. This order
-        // is required on Windows when an async remote read/write returns early.
-        drop(self.writer.take());
-        drop(self.stage.take());
-    }
-}
-
-fn local_source_metadata(from: &Path, symlink_mode: Symlinks) -> Result<fs::Metadata> {
-    let symlink_metadata = fs::symlink_metadata(from)
-        .map_err(|error| Error::io("Unable to read source metadata", from, error))?;
-
-    if symlink_metadata.file_type().is_symlink() {
-        if matches!(symlink_mode, Symlinks::Preserve) {
-            return Err(Error::new(ErrorKind::Unsupported, "Remote volumes do not support preserving symbolic links. Resolve link targets before copying to a remote volume.").at(from.to_string_lossy().into_owned()));
-        }
-
-        return fs::metadata(from)
-            .map_err(|error| Error::io("Unable to read symlink target metadata", from, error));
-    }
-
-    Ok(symlink_metadata)
-}
-
-fn remember_local_directory(path: &Path, visited_directories: &mut HashSet<PathBuf>) -> Result<()> {
-    let canonical = fs::canonicalize(path)
-        .map_err(|error| Error::io("Unable to resolve source directory", path, error))?;
-
-    if visited_directories.insert(canonical) {
-        Ok(())
-    } else {
-        Err(
-            Error::new(ErrorKind::Cycle, "Refusing to transfer a directory cycle.")
-                .at(path.to_string_lossy().into_owned()),
-        )
-    }
-}
-
-fn ensure_local_destination_available(source: &Metadata, to: &Path, overwrite: bool) -> Result<()> {
-    let destination = match fs::symlink_metadata(to) {
-        Ok(metadata) => Some(metadata),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(Error::io("Unable to read destination metadata", to, error)),
-    };
-
-    if !overwrite {
-        return if destination.is_some() {
-            Err(paths::occupied(to))
-        } else {
-            Ok(())
-        };
-    }
-
-    if let Some(destination) = destination {
-        if source.is_dir() || destination.is_dir() {
-            return Err(paths::wrong_type(to));
-        }
-    }
-
-    Ok(())
-}
-
-async fn remote_path_exists(op: &Operator, path: &RemotePath) -> Result<bool> {
-    match op.stat(&normalize_remote_object_path(&path.path)).await {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == DalErrorKind::NotFound => Ok(false),
-        Err(error) => Err(remote_error(ErrorKind::RemoteStatFailed, path, error)),
-    }
-}
-
-fn delete_local_path(path: &Path) -> Result<()> {
-    let metadata = fs::symlink_metadata(path)
-        .map_err(|error| Error::io("Unable to read item before delete", path, error))?;
-
-    if metadata.is_dir() && !metadata.file_type().is_symlink() {
-        fs::remove_dir_all(path)
-            .map_err(|error| Error::io("Unable to delete directory", path, error))
-    } else {
-        fs::remove_file(path).map_err(|error| Error::io("Unable to delete file", path, error))
-    }
-}
-
-async fn cleanup_remote_partial_copy(op: &Operator, path: &RemotePath) {
-    let object_path = normalize_remote_object_path(&path.path);
-    let Ok(metadata) = op.stat(&object_path).await else {
-        return;
-    };
-
-    let _ = if metadata.is_dir() {
-        op.delete_with(&normalize_remote_directory_path(&path.path))
-            .recursive(true)
-            .await
-    } else {
-        op.delete(&object_path).await
-    };
-}
-
-fn cleanup_local_partial_copy(path: &Path) {
-    let Ok(metadata) = fs::symlink_metadata(path) else {
-        return;
-    };
-
-    let _ = if metadata.is_dir() && !metadata.file_type().is_symlink() {
-        fs::remove_dir_all(path)
-    } else {
-        fs::remove_file(path)
-    };
-}
-
-fn join_remote_child_path(parent: &str, child_name: &OsStr) -> Result<String> {
-    let parent = normalize_remote_object_path(parent);
-    let child_name = child_name.to_string_lossy();
-
-    if child_name.is_empty() {
-        return Err(Error::new(
-            ErrorKind::InvalidPath,
-            "Remote item names cannot be empty.",
-        ));
-    }
-
-    if parent.is_empty() {
-        Ok(child_name.into_owned())
-    } else {
-        Ok(format!("{parent}/{child_name}"))
-    }
-}
-
-fn remote_destination_exists_error(path: &RemotePath) -> Error {
-    Error::new(
-        ErrorKind::Exists,
-        "An item already exists at the destination.",
-    )
-    .at(path.uri())
-}
-
+/// A remote object path without its leading and trailing slashes. Spaces are
+/// kept: they can begin or end a real name, and OpenDAL no longer trims them.
 fn normalize_remote_object_path(path: &str) -> String {
-    path.trim()
-        .trim_start_matches('/')
-        .trim_end_matches('/')
-        .to_string()
-}
-
-fn normalize_remote_directory_path(path: &str) -> String {
-    let path = normalize_remote_object_path(path);
-
-    if path.is_empty() {
-        String::new()
-    } else {
-        format!("{path}/")
-    }
-}
-
-async fn ensure_remote_directory_target_not_descendant(
-    op: &Operator,
-    from: &RemotePath,
-    to: &RemotePath,
-) -> Result<()> {
-    let source = op
-        .stat(&normalize_remote_object_path(&from.path))
-        .await
-        .map_err(|error| remote_error(ErrorKind::RemoteStatFailed, from, error))?;
-
-    if source.is_dir() {
-        ensure_remote_target_not_descendant(from, to)?;
-    }
-
-    Ok(())
-}
-
-fn ensure_remote_target_not_descendant(from: &RemotePath, to: &RemotePath) -> Result<()> {
-    if from.remote_id != to.remote_id {
-        return Ok(());
-    }
-
-    let source = normalized_remote_components(&from.path);
-    let target = normalized_remote_components(&to.path);
-    let is_descendant = target.len() > source.len() && target.starts_with(&source);
-
-    if !is_descendant {
-        return Ok(());
-    }
-
-    Err(Error::new(
-        ErrorKind::InvalidPath,
-        "A remote directory cannot be copied or moved into one of its own descendants.",
-    )
-    .at(to.uri()))
-}
-
-fn normalized_remote_components(path: &str) -> Vec<String> {
-    let mut components = Vec::new();
-
-    for component in normalize_remote_object_path(path).split('/') {
-        match component {
-            "" | "." => {}
-            ".." => {
-                components.pop();
-            }
-            component => components.push(component.to_string()),
-        }
-    }
-
-    components
-}
-
-fn local_metadata_for_remote_object(root: &Path, object_path: &str) -> Option<fs::Metadata> {
-    let path = local_path_for_remote_object(root, object_path)?;
-    fs::metadata(path).ok()
-}
-
-fn remote_metadata_details_from_local(metadata: fs::Metadata) -> RemoteMetadataDetails {
-    RemoteMetadataDetails {
-        created_at: metadata.created().ok().and_then(system_time_seconds),
-        accessed_at: metadata.accessed().ok().and_then(system_time_seconds),
-        is_readonly: Some(metadata.permissions().readonly()),
-        permissions: perms_of(&metadata),
-    }
-}
-
-async fn direct_sftp_metadata_details(
-    config: &RemoteConfig,
-    object_path: &str,
-) -> Option<RemoteMetadataDetails> {
-    if !config.scheme.eq_ignore_ascii_case("sftp") || is_password_sftp_config(config) {
-        return None;
-    }
-
-    direct_sftp_metadata(config, object_path)
-        .await
-        .ok()
-        .map(remote_metadata_details_from_sftp)
-}
-
-// True when permission changes can be applied over the direct openssh-sftp
-// client (key/agent-authenticated SFTP). Password SFTP and object stores go
-// through opendal, which has no chmod equivalent.
-fn is_direct_sftp_config(config: &RemoteConfig) -> bool {
-    config.scheme.eq_ignore_ascii_case("sftp") && !is_password_sftp_config(config)
-}
-
-async fn connect_direct_sftp(config: &RemoteConfig) -> Result<Sftp, String> {
-    let endpoint = config
-        .options
-        .get("endpoint")
-        .map(|value| value.trim())
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "SFTP endpoint is not configured.".to_string())?;
-    let mut session = SessionBuilder::default();
-
-    if let Some(user) = config
-        .options
-        .get("user")
-        .or_else(|| config.options.get("username"))
-        .map(|value| value.trim())
-        .filter(|value| !value.is_empty())
-    {
-        session.user(user.to_string());
-    }
-
-    if let Some(key) = config
-        .options
-        .get("key")
-        .map(|value| value.trim())
-        .filter(|value| !value.is_empty())
-    {
-        session.keyfile(key);
-    }
-
-    session.known_hosts_check(known_hosts_strategy_for_config(config)?);
-
-    let session = session
-        .connect(endpoint)
-        .await
-        .map_err(|error| error.to_string())?;
-    Sftp::from_session(session, SftpOptions::default())
-        .await
-        .map_err(|error| error.to_string())
-}
-
-async fn direct_sftp_metadata(
-    config: &RemoteConfig,
-    object_path: &str,
-) -> Result<SftpMetadata, String> {
-    let sftp = connect_direct_sftp(config).await?;
-    let mut fs = sftp.fs();
-    fs.metadata(sftp_metadata_path(config, object_path)?)
-        .await
-        .map_err(|error| error.to_string())
-}
-
-impl Remotes {
-    /// For a mount-backed remote (fs / SMB / password-SFTP, all accessed through a
-    /// local mount), resolve the object's real local path so permission changes can
-    /// reuse the local chmod (which supports recursion and sudo). Returns None for
-    /// remotes that have no local mount (e.g. key-authenticated SFTP).
-    pub fn local_path(&self, path: &RemotePath) -> Result<Option<PathBuf>> {
-        let config = self.config(&path.remote_id)?;
-        let scheme = config.scheme.to_ascii_lowercase();
-
-        let Some(options) = config.fs_operator_options(&scheme)? else {
-            return Ok(None);
-        };
-        let Some(root) = fs_root_from_options(&options) else {
-            return Ok(None);
-        };
-
-        Ok(local_path_for_remote_object(
-            &root,
-            &normalize_remote_object_path(&path.path),
-        ))
-    }
-
-    /// Change POSIX permissions on a key-authenticated SFTP item via SSH_FXP_SETSTAT.
-    /// Non-recursive (recursive remote chmod would be one round-trip per item).
-    pub async fn chmod_sftp(&self, path: RemotePath, mode: u32) -> Result<()> {
-        let config = self.config(&path.remote_id)?;
-
-        if !is_direct_sftp_config(&config) {
-            return Err(Error::new(ErrorKind::Unsupported, "Editing permissions over this storage isn't supported (only local files and key-authenticated SFTP).").at(path.uri()));
-        }
-
-        // Resolve the same way the read path does so the item we chmod is exactly
-        // the one whose mode the dialog displayed.
-        let object_path = normalize_remote_object_path(&path.path);
-        let target = sftp_metadata_path(&config, &object_path)
-            .map_err(|message| Error::new(ErrorKind::RemoteFailed, message).at(path.uri()))?;
-
-        let sftp = connect_direct_sftp(&config)
-            .await
-            .map_err(|message| Error::new(ErrorKind::RemoteFailed, message).at(path.uri()))?;
-        let permissions = SftpPermissions::from((mode & 0o7777) as u16);
-        let result = sftp
-            .fs()
-            .set_permissions(target, permissions)
-            .await
-            .map_err(|error| Error::new(ErrorKind::RemoteFailed, error.to_string()).at(path.uri()));
-
-        if result.is_ok() {
-            self.forget(&path)?;
-        }
-
-        result
-    }
-}
-
-fn known_hosts_strategy_for_config(config: &RemoteConfig) -> Result<KnownHosts, String> {
-    match config
-        .options
-        .get("known_hosts_strategy")
-        .map(|value| value.trim().to_ascii_lowercase())
-        .as_deref()
-    {
-        None | Some("") | Some("strict") => Ok(KnownHosts::Strict),
-        Some("accept") => Ok(KnownHosts::Accept),
-        Some("add") => Ok(KnownHosts::Add),
-        Some(value) => Err(format!("Unknown SFTP known hosts strategy: {value}")),
-    }
-}
-
-fn sftp_metadata_path(config: &RemoteConfig, object_path: &str) -> Result<PathBuf, String> {
-    let root = config.root.as_deref().unwrap_or("").trim();
-    let mut path = if root.is_empty() {
-        PathBuf::from(".")
-    } else {
-        PathBuf::from(root)
-    };
-
-    for component in Path::new(object_path).components() {
-        match component {
-            Component::Normal(segment) => path.push(segment),
-            Component::CurDir => {}
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err("Remote path escapes its root.".to_string());
-            }
-        }
-    }
-
-    Ok(path)
-}
-
-fn remote_metadata_details_from_sftp(metadata: SftpMetadata) -> RemoteMetadataDetails {
-    let permissions = metadata.permissions();
-
-    RemoteMetadataDetails {
-        created_at: None,
-        accessed_at: metadata
-            .accessed()
-            .and_then(|time| system_time_seconds(time.as_system_time())),
-        is_readonly: permissions.map(|permissions| permissions.readonly()),
-        permissions: permissions.map(|permissions| {
-            perms_from_mode(
-                mode_from_sftp_permissions(permissions),
-                metadata.uid(),
-                metadata.gid(),
-                false,
-            )
-        }),
-    }
-}
-
-fn mode_from_sftp_permissions(permissions: SftpPermissions) -> u32 {
-    let mut mode = 0;
-
-    if permissions.suid() {
-        mode |= 0o4000;
-    }
-    if permissions.sgid() {
-        mode |= 0o2000;
-    }
-    if permissions.svtx() {
-        mode |= 0o1000;
-    }
-    if permissions.read_by_owner() {
-        mode |= 0o400;
-    }
-    if permissions.write_by_owner() {
-        mode |= 0o200;
-    }
-    if permissions.execute_by_owner() {
-        mode |= 0o100;
-    }
-    if permissions.read_by_group() {
-        mode |= 0o040;
-    }
-    if permissions.write_by_group() {
-        mode |= 0o020;
-    }
-    if permissions.execute_by_group() {
-        mode |= 0o010;
-    }
-    if permissions.read_by_other() {
-        mode |= 0o004;
-    }
-    if permissions.write_by_other() {
-        mode |= 0o002;
-    }
-    if permissions.execute_by_other() {
-        mode |= 0o001;
-    }
-
-    mode
-}
-
-fn local_path_for_remote_object(root: &Path, object_path: &str) -> Option<PathBuf> {
-    let mut path = root.to_path_buf();
-
-    for component in Path::new(object_path).components() {
-        match component {
-            Component::Normal(segment) => path.push(segment),
-            Component::CurDir => {}
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
-        }
-    }
-
-    Some(path)
+    path.trim_matches('/').to_string()
 }
 
 /// The `remote://` URI of `path` on the remote `remote_id`, with the path
@@ -2557,99 +563,6 @@ pub fn uri_for(volume_id: &str, path: &str) -> String {
     }
 }
 
-fn entry_to_file_entry(volume_id: &str, entry: DalEntry) -> Entry {
-    let path = entry.path().to_string();
-    let metadata = entry.metadata().clone();
-    let normalized_path = normalize_remote_object_path(&path);
-    let name = remote_entry_name(&path);
-    let is_hidden = name.starts_with('.');
-    let kind = entry_kind(&metadata);
-
-    Entry {
-        name,
-        path: uri_for(volume_id, &normalized_path),
-        kind,
-        size: metadata.is_file().then_some(metadata.content_length()),
-        modified_at: modified_seconds(&metadata),
-        is_hidden,
-        is_symlink: false,
-        is_readonly: false,
-        tag_color: None,
-        error: None,
-    }
-}
-
-fn metadata_to_file_metadata(
-    path: &str,
-    object_path: &str,
-    metadata: &Metadata,
-    details: Option<&RemoteMetadataDetails>,
-) -> EntryDetails {
-    EntryDetails {
-        path: path.to_string(),
-        kind: entry_kind(metadata),
-        size: metadata.is_file().then_some(metadata.content_length()),
-        modified_at: modified_seconds(metadata),
-        created_at: details.and_then(|details| details.created_at),
-        accessed_at: details.and_then(|details| details.accessed_at),
-        is_hidden: remote_entry_name(object_path).starts_with('.'),
-        is_symlink: false,
-        is_readonly: details
-            .and_then(|details| details.is_readonly)
-            .unwrap_or(false),
-        permissions: details.and_then(|details| details.permissions.clone()),
-    }
-}
-
-fn entry_kind(metadata: &Metadata) -> EntryKind {
-    match metadata.mode() {
-        EntryMode::DIR => EntryKind::Directory,
-        EntryMode::FILE => EntryKind::File,
-        EntryMode::Unknown => EntryKind::Other,
-    }
-}
-
-fn remote_entry_name(path: &str) -> String {
-    normalize_remote_object_path(path)
-        .rsplit('/')
-        .next()
-        .unwrap_or("")
-        .to_string()
-}
-
-fn modified_seconds(metadata: &Metadata) -> Option<u64> {
-    metadata.last_modified().and_then(|modified| {
-        let modified: std::time::SystemTime = modified.into();
-        system_time_seconds(modified)
-    })
-}
-
-fn system_time_seconds(time: SystemTime) -> Option<u64> {
-    time.duration_since(UNIX_EPOCH)
-        .ok()
-        .map(|duration| duration.as_secs())
-}
-
-fn same_remote_path(left: &str, right: &str) -> bool {
-    normalize_remote_object_path(left) == normalize_remote_object_path(right)
-}
-
-fn ensure_same_remote(from: &RemotePath, to: &RemotePath) -> Result<()> {
-    if from.remote_id == to.remote_id {
-        return Ok(());
-    }
-
-    Err(Error::new(
-        ErrorKind::Unsupported,
-        "Renaming across remote volumes is not supported. Move the item instead.",
-    )
-    .at(from.uri()))
-}
-
-fn remote_error(kind: ErrorKind, path: &RemotePath, error: opendal::Error) -> Error {
-    Error::new(kind, error.to_string()).at(path.uri())
-}
-
 fn lock_error<T>(error: std::sync::PoisonError<T>) -> Error {
     Error::new(
         ErrorKind::RemoteFailed,
@@ -2657,19 +570,11 @@ fn lock_error<T>(error: std::sync::PoisonError<T>) -> Error {
     )
 }
 
-fn sort_remote_entries(entries: &mut [Entry]) {
-    entries.sort_by_cached_key(|entry| {
-        (
-            entry.kind.order(),
-            entry.name.to_lowercase(),
-            entry.name.clone(),
-        )
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::EntryKind;
+    use crate::provider::{At, Measured};
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -2717,8 +622,13 @@ mod tests {
             .expect("fs remote should be registered");
     }
 
-    fn remote(path: &str) -> RemotePath {
-        RemotePath::parse(path).expect("remote path should parse")
+    fn at<'a>(state: &'a Remotes, uri: &str) -> At<'a> {
+        tauri::async_runtime::block_on(crate::provider::open(state, uri, None, Role::Browse))
+            .expect("open the remote item")
+    }
+
+    fn remote(path: &str) -> RemoteRef {
+        RemoteRef::parse(path).expect("remote path should parse")
     }
 
     fn phyle_temporary_items(path: &Path) -> Vec<PathBuf> {
@@ -2728,85 +638,6 @@ mod tests {
             .filter(|entry| entry.file_name().to_string_lossy().starts_with(".phyle-"))
             .map(|entry| entry.path())
             .collect()
-    }
-
-    fn assert_original_destination_and_no_stage(root: &Path, destination: &Path) {
-        assert_eq!(
-            fs::read(destination).expect("original destination should remain readable"),
-            b"original"
-        );
-        assert!(
-            phyle_temporary_items(root).is_empty(),
-            "remote download left a Phyle temporary item"
-        );
-    }
-
-    #[test]
-    fn remote_overwrite_hook_failures_preserve_destination_and_clean_stage() {
-        for hook_point in [
-            RemoteWriteHookPoint::Write,
-            RemoteWriteHookPoint::Close,
-            RemoteWriteHookPoint::Commit,
-        ] {
-            let remote_root = TestDir::new();
-            let local_root = TestDir::new();
-            let source = local_root.path().join("source.txt");
-            let destination = remote_root.path().join("destination.txt");
-            fs::write(&source, b"replacement").expect("write local source");
-            fs::write(&destination, b"original").expect("write remote destination");
-            let op = fs_config("test", "Test Remote", remote_root.path())
-                .operator()
-                .expect("create filesystem-backed remote operator");
-            let remote_destination = remote("remote://test/destination.txt");
-
-            let error = tauri::async_runtime::block_on(copy_local_file_to_remote_with_hook(
-                &op,
-                &source,
-                &remote_destination,
-                true,
-                |observed| {
-                    if observed == hook_point {
-                        Err(Error::new(
-                            ErrorKind::RemoteFailed,
-                            "Injected remote write failure.",
-                        ))
-                    } else {
-                        Ok(())
-                    }
-                },
-            ))
-            .expect_err("injected failure should abort staged overwrite");
-
-            assert_eq!(error.kind, ErrorKind::RemoteFailed);
-            assert_original_destination_and_no_stage(remote_root.path(), &destination);
-        }
-    }
-
-    #[test]
-    fn conditional_remote_writer_preserves_a_late_destination() {
-        let remote_root = TestDir::new();
-        let destination = remote_root.path().join("destination.txt");
-        fs::write(&destination, b"contender").expect("write racing destination");
-        let op = fs_config("test", "Test Remote", remote_root.path())
-            .operator()
-            .expect("create filesystem-backed remote operator");
-        let remote_destination = remote("remote://test/destination.txt");
-
-        let error = match tauri::async_runtime::block_on(open_remote_file_writer(
-            &op,
-            &remote_destination,
-            false,
-        )) {
-            Ok(_) => panic!("conditional writer must not overwrite a late destination"),
-            Err(error) => error,
-        };
-
-        assert_eq!(error.kind, ErrorKind::Exists);
-        assert_eq!(
-            fs::read(&destination).expect("read racing destination"),
-            b"contender"
-        );
-        assert!(phyle_temporary_items(remote_root.path()).is_empty());
     }
 
     #[test]
@@ -2850,27 +681,6 @@ mod tests {
     }
 
     #[test]
-    fn validates_exact_remote_ranges_and_rejects_short_reads() {
-        validate_remote_read_length("test", "source.txt", 8, 8)
-            .expect("an exact range should be accepted");
-
-        let error = validate_remote_read_length("test", "source.txt", 8, 3)
-            .expect_err("a short successful read must not complete a copy");
-
-        assert_eq!(error.kind, ErrorKind::RemoteFailed);
-        assert_eq!(error.path.as_deref(), Some("remote://test/source.txt"));
-        assert!(error.message.contains("expected 8 bytes, received 3"));
-    }
-
-    #[test]
-    fn unknown_remote_entries_are_reported_as_copy_failures() {
-        let error = unknown_remote_entry_type_error("test", "Folder/mystery");
-
-        assert_eq!(error.kind, ErrorKind::RemoteFailed);
-        assert_eq!(error.path.as_deref(), Some("remote://test/Folder/mystery"));
-    }
-
-    #[test]
     fn remote_to_local_overwrite_commits_complete_file_and_cleans_stage() {
         let state = Remotes::default();
         let remote_root = TestDir::new();
@@ -2896,125 +706,19 @@ mod tests {
     }
 
     #[test]
-    fn remote_read_failure_after_staging_preserves_destination_and_cleans_stage() {
-        let remote_root = TestDir::new();
-        let local_root = TestDir::new();
-        fs::write(remote_root.path().join("source.txt"), b"replacement")
-            .expect("remote source should be created");
-        let destination = local_root.path().join("destination.txt");
-        fs::write(&destination, b"original").expect("destination should be created");
-        let config = fs_config("test", "Test Remote", remote_root.path());
-        let op = config.operator().expect("remote operator should build");
-        let from = remote("remote://test/source.txt");
-
-        let error = tauri::async_runtime::block_on(copy_remote_file_path_to_local_with_read_hook(
-            &op,
-            &from,
-            "source.txt",
-            &destination,
-            true,
-            || {
-                Err(
-                    Error::new(ErrorKind::RemoteFailed, "Injected remote read failure.")
-                        .at("remote://test/source.txt".to_string()),
-                )
-            },
-        ))
-        .expect_err("injected remote read failure should abort overwrite");
-
-        assert_eq!(error.kind, ErrorKind::RemoteFailed);
-        assert_original_destination_and_no_stage(local_root.path(), &destination);
-    }
-
-    #[test]
-    fn remote_download_write_failure_preserves_destination_and_cleans_stage() {
-        let local_root = TestDir::new();
-        let destination = local_root.path().join("destination.txt");
-        fs::write(&destination, b"original").expect("destination should be created");
-        let mut writer =
-            LocalDownloadWriter::new(&destination, true).expect("download stage should open");
-
-        let error = writer
-            .write_all_with(b"replacement", |file, bytes| {
-                file.write_all(&bytes[..3])?;
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::WriteZero,
-                    "injected local write failure",
-                ))
-            })
-            .expect_err("injected write failure should abort overwrite");
-        drop(writer);
-
-        assert_eq!(error.kind, ErrorKind::Io);
-        assert_original_destination_and_no_stage(local_root.path(), &destination);
-    }
-
-    #[test]
-    fn remote_download_flush_failure_preserves_destination_and_cleans_stage() {
-        let local_root = TestDir::new();
-        let destination = local_root.path().join("destination.txt");
-        fs::write(&destination, b"original").expect("destination should be created");
-        let mut writer =
-            LocalDownloadWriter::new(&destination, true).expect("download stage should open");
-        writer
-            .write_all(b"replacement")
-            .expect("replacement should be staged");
-
-        let error = writer
-            .finish_with(
-                |_file, _staged, _destination| {
-                    Err(Error::new(ErrorKind::Io, "Injected local flush failure."))
-                },
-                |_stage, _destination| panic!("commit must not run after flush failure"),
-            )
-            .expect_err("injected flush failure should abort overwrite");
-
-        assert_eq!(error.kind, ErrorKind::Io);
-        assert_original_destination_and_no_stage(local_root.path(), &destination);
-    }
-
-    #[test]
-    fn remote_download_commit_failure_preserves_destination_and_cleans_stage() {
-        let local_root = TestDir::new();
-        let destination = local_root.path().join("destination.txt");
-        fs::write(&destination, b"original").expect("destination should be created");
-        let mut writer =
-            LocalDownloadWriter::new(&destination, true).expect("download stage should open");
-        writer
-            .write_all(b"replacement")
-            .expect("replacement should be staged");
-
-        let error = writer
-            .finish_with(
-                |file, _staged, _destination| {
-                    file.flush().expect("staged file should flush");
-                    file.sync_all().expect("staged file should sync");
-                    Ok(())
-                },
-                |_stage, _destination| {
-                    Err(Error::new(ErrorKind::Io, "Injected local commit failure."))
-                },
-            )
-            .expect_err("injected commit failure should abort overwrite");
-
-        assert_eq!(error.kind, ErrorKind::Io);
-        assert_original_destination_and_no_stage(local_root.path(), &destination);
-    }
-
-    #[test]
     fn parses_and_formats_remote_paths() {
-        let parsed = RemotePath::parse("remote://server-a/folder/file.txt")
+        let parsed = RemoteRef::parse("remote://server-a/folder/file.txt")
             .expect("remote path should parse");
 
-        assert_eq!(parsed.remote_id, "server-a");
-        assert_eq!(parsed.path, "folder/file.txt");
+        assert_eq!(parsed.remote, "server-a");
+        assert_eq!(parsed.inner, "folder/file.txt");
         assert_eq!(remote_root_uri("server-a"), "remote://server-a/");
         assert_eq!(
             uri_for("server-a", "/folder/file.txt/"),
             "remote://server-a/folder/file.txt"
         );
-        assert!(RemotePath::parse("remote:///missing-id").is_none());
-        assert!(RemotePath::parse("/local/path").is_none());
+        assert!(RemoteRef::parse("remote:///missing-id").is_none());
+        assert!(RemoteRef::parse("/local/path").is_none());
     }
 
     #[test]
@@ -3169,7 +873,7 @@ mod tests {
         }
         add_fs_remote(&state, root.path());
 
-        let entries = tauri::async_runtime::block_on(state.list_dir(remote("remote://test/")))
+        let entries = tauri::async_runtime::block_on(at(&state, "remote://test/").list())
             .expect("remote root should list");
 
         assert_eq!(
@@ -3185,7 +889,7 @@ mod tests {
         assert_eq!(entries[1].size, Some(5));
 
         let metadata =
-            tauri::async_runtime::block_on(state.details(remote("remote://test/alpha.txt")))
+            tauri::async_runtime::block_on(at(&state, "remote://test/alpha.txt").details())
                 .expect("remote file should stat");
         assert_eq!(metadata.kind, EntryKind::File);
         assert_eq!(metadata.size, Some(5));
@@ -3200,7 +904,7 @@ mod tests {
             assert!(!permissions.others.read);
 
             let folder_metadata =
-                tauri::async_runtime::block_on(state.details(remote("remote://test/Folder")))
+                tauri::async_runtime::block_on(at(&state, "remote://test/Folder").details())
                     .expect("remote folder should stat");
             let folder_permissions = folder_metadata
                 .permissions
@@ -3217,16 +921,14 @@ mod tests {
         fs::write(root.path().join("cached.txt"), b"old").expect("remote file should be created");
         add_fs_remote(&state, root.path());
 
-        let initial_entries =
-            tauri::async_runtime::block_on(state.list_dir(remote("remote://test/")))
-                .expect("remote root should list");
+        let initial_entries = tauri::async_runtime::block_on(at(&state, "remote://test/").list())
+            .expect("remote root should list");
         assert_eq!(initial_entries.len(), 1);
 
-        tauri::async_runtime::block_on(state.create_folder(remote("remote://test/New Folder")))
+        tauri::async_runtime::block_on(at(&state, "remote://test/New Folder").create_folder())
             .expect("remote folder should be created");
-        let refreshed_entries =
-            tauri::async_runtime::block_on(state.list_dir(remote("remote://test/")))
-                .expect("remote root should refresh after create");
+        let refreshed_entries = tauri::async_runtime::block_on(at(&state, "remote://test/").list())
+            .expect("remote root should refresh after create");
         assert_eq!(
             refreshed_entries
                 .iter()
@@ -3236,7 +938,7 @@ mod tests {
         );
 
         let initial_metadata =
-            tauri::async_runtime::block_on(state.details(remote("remote://test/cached.txt")))
+            tauri::async_runtime::block_on(at(&state, "remote://test/cached.txt").details())
                 .expect("remote file should stat");
         assert_eq!(initial_metadata.size, Some(3));
 
@@ -3251,7 +953,7 @@ mod tests {
         .expect("remote file should overwrite");
 
         let refreshed_metadata =
-            tauri::async_runtime::block_on(state.details(remote("remote://test/cached.txt")))
+            tauri::async_runtime::block_on(at(&state, "remote://test/cached.txt").details())
                 .expect("remote file metadata should refresh after overwrite");
         assert_eq!(refreshed_metadata.size, Some(11));
     }
@@ -3267,9 +969,8 @@ mod tests {
             .expect("second remote file should be created");
 
         add_fs_remote(&state, first_root.path());
-        let initial_entries =
-            tauri::async_runtime::block_on(state.list_dir(remote("remote://test/")))
-                .expect("first remote root should list");
+        let initial_entries = tauri::async_runtime::block_on(at(&state, "remote://test/").list())
+            .expect("first remote root should list");
         assert_eq!(
             initial_entries
                 .iter()
@@ -3279,9 +980,8 @@ mod tests {
         );
 
         add_fs_remote(&state, second_root.path());
-        let replaced_entries =
-            tauri::async_runtime::block_on(state.list_dir(remote("remote://test/")))
-                .expect("replaced remote root should list");
+        let replaced_entries = tauri::async_runtime::block_on(at(&state, "remote://test/").list())
+            .expect("replaced remote root should list");
         assert_eq!(
             replaced_entries
                 .iter()
@@ -3298,7 +998,7 @@ mod tests {
         fs::write(root.path().join("source.txt"), b"hello").expect("file should be created");
         add_fs_remote(&state, root.path());
 
-        tauri::async_runtime::block_on(state.create_folder(remote("remote://test/New Folder")))
+        tauri::async_runtime::block_on(at(&state, "remote://test/New Folder").create_folder())
             .expect("remote folder should be created");
         assert!(root.path().join("New Folder").is_dir());
         fs::write(root.path().join("New Folder").join("nested.txt"), b"nested")
@@ -3359,9 +1059,9 @@ mod tests {
             b"updated"
         );
 
-        tauri::async_runtime::block_on(state.delete(remote("remote://test/New Folder")))
+        tauri::async_runtime::block_on(at(&state, "remote://test/New Folder").delete())
             .expect("remote folder should delete recursively");
-        tauri::async_runtime::block_on(state.delete(remote("remote://test/moved.txt")))
+        tauri::async_runtime::block_on(at(&state, "remote://test/moved.txt").delete())
             .expect("remote file should delete");
         assert!(!root.path().join("New Folder").exists());
         assert!(!root.path().join("moved.txt").exists());
@@ -3487,15 +1187,12 @@ mod tests {
         add_fs_remote(&state, remote_root.path());
 
         let mut full_read_checkpoints = 0_u8;
-        let full = tauri::async_runtime::block_on(read_remote_search_file_streamed(
-            &state,
-            remote("remote://test/search.txt"),
-            10,
-            || {
+        let full = tauri::async_runtime::block_on(
+            at(&state, "remote://test/search.txt").read_whole(10, || {
                 full_read_checkpoints = full_read_checkpoints.saturating_add(1);
                 Ok(())
-            },
-        ))
+            }),
+        )
         .expect("remote search stream should read the complete file");
         assert_eq!(full.bytes, b"0123456789");
         assert!(!full.truncated);
@@ -3503,15 +1200,12 @@ mod tests {
         assert!(full_read_checkpoints >= 4);
 
         let mut checkpoints = 0_u8;
-        let preview = tauri::async_runtime::block_on(read_remote_search_file_streamed(
-            &state,
-            remote("remote://test/search.txt"),
-            9,
-            || {
+        let preview = tauri::async_runtime::block_on(
+            at(&state, "remote://test/search.txt").read_whole(9, || {
                 checkpoints = checkpoints.saturating_add(1);
                 Ok(())
-            },
-        ))
+            }),
+        )
         .expect("oversized remote search file should be skipped");
         assert!(preview.bytes.is_empty());
         assert!(preview.truncated);
@@ -3519,11 +1213,8 @@ mod tests {
         assert_eq!(checkpoints, 2);
 
         let mut cancellation_checkpoints = 0_u8;
-        let error = tauri::async_runtime::block_on(read_remote_search_file_streamed(
-            &state,
-            remote("remote://test/search.txt"),
-            10,
-            || {
+        let error = tauri::async_runtime::block_on(
+            at(&state, "remote://test/search.txt").read_whole(10, || {
                 cancellation_checkpoints = cancellation_checkpoints.saturating_add(1);
                 if cancellation_checkpoints == 4 {
                     Err(Error::new(ErrorKind::Cancelled, "Search cancelled.")
@@ -3531,8 +1222,8 @@ mod tests {
                 } else {
                     Ok(())
                 }
-            },
-        ))
+            }),
+        )
         .expect_err("remote stream should observe cancellation after receiving data");
         assert_eq!(error.kind, ErrorKind::Cancelled);
         assert_eq!(cancellation_checkpoints, 4);
@@ -3553,14 +1244,14 @@ mod tests {
         add_fs_remote(&state, remote_root.path());
 
         let preview =
-            tauri::async_runtime::block_on(state.read_head(remote("remote://test/preview.txt"), 5))
+            tauri::async_runtime::block_on(at(&state, "remote://test/preview.txt").read_head(5))
                 .expect("remote preview should read prefix");
         assert_eq!(preview.bytes, b"hello");
         assert!(preview.truncated);
         assert_eq!(preview.total_bytes, 12);
 
         let materialized =
-            tauri::async_runtime::block_on(state.materialize(remote("remote://test/preview.txt")))
+            tauri::async_runtime::block_on(at(&state, "remote://test/preview.txt").materialize())
                 .expect("remote file should materialize");
         assert_eq!(
             fs::read(&materialized).expect("materialized file should be readable"),
@@ -3572,8 +1263,8 @@ mod tests {
                 .expect("materialized file should have parent"),
         );
 
-        let measure = tauri::async_runtime::block_on(state.measure(vec![remote("remote://test/")]))
-            .expect("remote size should be measured");
+        let mut measure = Measured::default();
+        tauri::async_runtime::block_on(at(&state, "remote://test/").measure(&mut measure));
         assert_eq!(measure.files, 2);
         assert_eq!(measure.directories, 2);
         assert_eq!(measure.logical_bytes, 18);

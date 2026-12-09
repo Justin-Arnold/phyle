@@ -10,7 +10,8 @@
 //   the share.
 // - SFTP, scheme `sftp`: `endpoint` (ssh://host[:port]), `user`, and either
 //   `password`, which has gio mount the server, or `key`, a private key
-//   file. With neither, ssh signs in with the agent or ~/.ssh/config.
+//   file without a passphrase. With neither, the SSH agent is tried, then
+//   ~/.ssh/id_rsa, id_ecdsa and id_ed25519. ~/.ssh/config isn't read.
 // - FTP, scheme `ftp`: `endpoint` (ftp:// or ftps://host[:port]), `user` and
 //   `password`.
 // - WebDAV, scheme `webdav`: `endpoint` (the folder's http(s) address),

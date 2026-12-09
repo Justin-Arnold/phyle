@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 
 use crate::error::Result;
 use crate::jobs::{self, JobCtx};
-use crate::remote::{RemotePath, Remotes};
+use crate::remote::{RemoteRef, Remotes};
 use crate::search::category::Category;
 use crate::search::events::{Counts, Reporter};
 use crate::search::index::{Capture, NameIndex};
@@ -30,7 +30,7 @@ pub async fn run(
 ) -> Result<SearchResults> {
     let plan = Plan::new(options.unwrap_or_default(), &query)?;
 
-    if let Some(start) = RemotePath::parse(&root) {
+    if let Some(start) = RemoteRef::parse(&root) {
         return search_remote(job, remotes, index, &root, start, &plan).await;
     }
 

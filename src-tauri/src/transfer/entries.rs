@@ -13,7 +13,8 @@ use crate::jobs;
 use crate::location::Location;
 use crate::model::{Entry, EntryDetails};
 use crate::paths;
-use crate::remote::{RemotePath, Remotes};
+use crate::provider::{self, Role};
+use crate::remote::{RemoteRef, Remotes};
 
 /// The entries of a local folder, a folder inside an archive, or a remote
 /// folder.
@@ -22,11 +23,10 @@ pub async fn list(
     path: String,
     sudo_password: Option<String>,
 ) -> Result<Vec<Entry>> {
-    match Location::parse(&path) {
-        Location::Archive(archive) => jobs::blocking(move || archive.list()).await,
-        Location::Remote(remote) => remotes.list_dir(remote).await,
-        Location::Local(_) => backend::run(sudo_password, move |fs| fs.list(&path)).await,
-    }
+    provider::open(remotes, &path, sudo_password, Role::Browse)
+        .await?
+        .list()
+        .await
 }
 
 /// Whether every path in `paths` is on the same device or remote as
@@ -42,9 +42,9 @@ pub async fn same_device(paths: Vec<String>, target_directory: String) -> Result
         return Ok(false);
     }
 
-    if let Some(target) = RemotePath::parse(&target_directory) {
+    if let Some(target) = RemoteRef::parse(&target_directory) {
         return Ok(paths.iter().all(|path| {
-            RemotePath::parse(path).is_some_and(|remote| remote.remote_id == target.remote_id)
+            RemoteRef::parse(path).is_some_and(|remote| remote.remote == target.remote)
         }));
     }
 
@@ -78,11 +78,10 @@ pub async fn details(
     path: String,
     sudo_password: Option<String>,
 ) -> Result<EntryDetails> {
-    match Location::parse(&path) {
-        Location::Archive(archive) => jobs::blocking(move || archive.details()).await,
-        Location::Remote(remote) => remotes.details(remote).await,
-        Location::Local(_) => backend::run(sudo_password, move |fs| fs.details(&path)).await,
-    }
+    provider::open(remotes, &path, sudo_password, Role::Browse)
+        .await?
+        .details()
+        .await
 }
 
 pub async fn create_folder(
@@ -90,11 +89,10 @@ pub async fn create_folder(
     path: String,
     sudo_password: Option<String>,
 ) -> Result<()> {
-    match Location::parse(&path) {
-        Location::Archive(_) => Err(archive::read_only(&path)),
-        Location::Remote(remote) => remotes.create_folder(remote).await,
-        Location::Local(_) => backend::run(sudo_password, move |fs| fs.create_folder(&path)).await,
-    }
+    provider::open(remotes, &path, sudo_password, Role::Browse)
+        .await?
+        .create_folder()
+        .await
 }
 
 pub async fn create_file(
@@ -102,11 +100,10 @@ pub async fn create_file(
     path: String,
     sudo_password: Option<String>,
 ) -> Result<()> {
-    match Location::parse(&path) {
-        Location::Archive(_) => Err(archive::read_only(&path)),
-        Location::Remote(remote) => remotes.create_file(remote).await,
-        Location::Local(_) => backend::run(sudo_password, move |fs| fs.create_file(&path)).await,
-    }
+    provider::open(remotes, &path, sudo_password, Role::Browse)
+        .await?
+        .create_file()
+        .await
 }
 
 /// Sets the Unix mode of `path`, and of everything under it when
@@ -118,23 +115,21 @@ pub async fn chmod(
     recursive: bool,
     sudo_password: Option<String>,
 ) -> Result<()> {
-    if Location::is_archive(&path) {
-        return Err(archive::read_only(&path));
-    }
+    let at = provider::open(remotes, &path, sudo_password.clone(), Role::Browse).await?;
 
-    let Some(remote) = RemotePath::parse(&path) else {
-        return backend::run(sudo_password, move |fs| fs.chmod(&path, mode, recursive)).await;
-    };
+    if at.remote().is_none() {
+        return at.provider().chmod(at.inner(), mode, recursive).await;
+    }
 
     // A mounted remote (fs, SMB, SFTP by password) has a real local path,
     // changed locally, so recursion and sudo work there too.
-    if let Some(local) = remotes.local_path(&remote)? {
+    if let Some(local) = at.provider().local_path(at.inner()) {
         let local = local.to_string_lossy().into_owned();
         let result = backend::run(sudo_password, move |fs| fs.chmod(&local, mode, recursive)).await;
 
         if result.is_ok() {
             // Drop cached metadata so the new permissions show on refresh.
-            let _ = remotes.forget(&remote);
+            at.forget();
         }
 
         return result;
@@ -149,7 +144,9 @@ pub async fn chmod(
         .at(path));
     }
 
-    remotes.chmod_sftp(remote, mode).await
+    at.provider().chmod(at.inner(), mode, false).await?;
+    at.forget();
+    Ok(())
 }
 
 /// Renames or moves one item. Between remotes, or between a remote and a
@@ -164,8 +161,8 @@ pub async fn rename(
         return Err(archive::read_only(inside));
     }
 
-    match (RemotePath::parse(&from), RemotePath::parse(&to)) {
-        (Some(from), Some(to)) if from.remote_id == to.remote_id => remotes.rename(from, to).await,
+    match (RemoteRef::parse(&from), RemoteRef::parse(&to)) {
+        (Some(from), Some(to)) if from.remote == to.remote => remotes.rename(from, to).await,
         (Some(from), Some(to)) => remotes.relocate(from, to, false).await,
         (Some(from), None) => {
             remotes

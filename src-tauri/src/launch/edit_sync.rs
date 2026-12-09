@@ -15,7 +15,7 @@ use tauri::{AppHandle, Manager};
 use crate::copier::Symlinks;
 use crate::desktop::worker::LazyWorker;
 use crate::events;
-use crate::remote::{RemotePath, Remotes};
+use crate::remote::{RemoteRef, Remotes};
 
 /// How long a copy must stay unchanged before it is uploaded.
 const SETTLE: Duration = Duration::from_secs(2);
@@ -39,7 +39,7 @@ pub struct EditSync {
 #[derive(Clone)]
 pub struct Target {
     pub copy: PathBuf,
-    pub remote: RemotePath,
+    pub remote: RemoteRef,
 }
 
 impl Target {

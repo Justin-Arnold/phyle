@@ -13,7 +13,8 @@ use crate::jobs::{self, JobCtx};
 use crate::location::Location;
 use crate::model::Progress;
 use crate::paths;
-use crate::remote::{RemotePath, RemoteSize, Remotes};
+use crate::provider::{self, Measured, Role};
+use crate::remote::{RemoteRef, Remotes};
 
 /// Progress is reported after every this many entries.
 const PROGRESS_EVERY: u64 = 128;
@@ -52,8 +53,8 @@ impl Sizes {
     }
 }
 
-impl From<RemoteSize> for Sizes {
-    fn from(remote: RemoteSize) -> Self {
+impl From<Measured> for Sizes {
+    fn from(remote: Measured) -> Self {
         Self {
             logical_bytes: remote.logical_bytes,
             disk_bytes: remote.disk_bytes,
@@ -83,7 +84,7 @@ pub async fn measure(job: &JobCtx, remotes: &Remotes, paths: Vec<String>) -> Res
             .at(path));
         }
 
-        match RemotePath::parse(&path) {
+        match RemoteRef::parse(&path) {
             Some(remote_path) => remote.push(remote_path),
             None => local.push(path),
         }
@@ -92,7 +93,14 @@ pub async fn measure(job: &JobCtx, remotes: &Remotes, paths: Vec<String>) -> Res
     let mut sizes = Sizes::default();
 
     if !remote.is_empty() {
-        sizes = sizes.plus(remotes.measure(remote).await?.into());
+        let mut measured = Measured::default();
+        for item in remote {
+            provider::open_remote(remotes, item, Role::Transfer)
+                .await?
+                .measure(&mut measured)
+                .await;
+        }
+        sizes = sizes.plus(measured.into());
     }
 
     if local.is_empty() {

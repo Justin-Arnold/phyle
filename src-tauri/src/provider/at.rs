@@ -1,0 +1,369 @@
+//! Opening a path: which provider holds it, and the operations on it that
+//! callers share, such as a remote's short-lived listings and the bounded
+//! reads previews and search make.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use futures::TryStreamExt;
+
+use super::archive::Archive;
+use super::disk::Disk;
+use super::{object, transfer, Provider};
+use crate::backend::sort_listing;
+use crate::error::{Error, ErrorKind, Result};
+use crate::location::Location;
+use crate::model::{Entry, EntryDetails, EntryKind};
+use crate::remote::{RemoteRef, Remotes};
+
+/// What a remote connection is wanted for. Browsing stays quick while a
+/// transfer runs once a remote can give each its own session; for now both
+/// share one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// Listing, details, previews and opening.
+    Browse,
+    /// Copies, moves, deletes, sizes, search, staging and edit sync.
+    Transfer,
+}
+
+/// An item and the provider that holds it.
+#[derive(Clone)]
+pub struct At<'a> {
+    provider: Arc<dyn Provider>,
+    inner: String,
+    remote: Option<RemoteRef>,
+    remotes: &'a Remotes,
+}
+
+/// The start of a file, or the whole of a small one.
+#[derive(Debug, Clone)]
+pub struct Head {
+    pub bytes: Vec<u8>,
+    /// Whether the file goes on past `bytes`.
+    pub truncated: bool,
+    pub total_bytes: u64,
+}
+
+/// What [`At::measure`] counts below one or more items.
+#[derive(Debug, Clone, Default)]
+pub struct Measured {
+    pub logical_bytes: u64,
+    pub disk_bytes: u64,
+    pub files: u64,
+    pub directories: u64,
+    pub symlinks: u64,
+    pub skipped: u64,
+    pub processed_entries: u64,
+}
+
+/// Opens `path`: a local path on the disk (as root when `sudo` is given), an
+/// entry inside an archive, or an item on a remote, reached through its live
+/// connection.
+pub async fn open<'a>(
+    remotes: &'a Remotes,
+    path: &str,
+    sudo: Option<String>,
+    role: Role,
+) -> Result<At<'a>> {
+    match Location::parse(path) {
+        Location::Local(_) => Ok(At {
+            provider: Arc::new(Disk::new(sudo)),
+            inner: path.to_string(),
+            remote: None,
+            remotes,
+        }),
+        Location::Archive(_) => Ok(At {
+            provider: Arc::new(Archive),
+            inner: path.to_string(),
+            remote: None,
+            remotes,
+        }),
+        Location::Remote(remote) => open_remote(remotes, remote, role).await,
+    }
+}
+
+/// Opens the remote item `remote`.
+pub async fn open_remote(remotes: &Remotes, remote: RemoteRef, role: Role) -> Result<At<'_>> {
+    Ok(At {
+        provider: remotes.provider(&remote.remote, role).await?,
+        inner: remote.inner.clone(),
+        remote: Some(remote),
+        remotes,
+    })
+}
+
+impl<'a> At<'a> {
+    pub fn provider(&self) -> &dyn Provider {
+        self.provider.as_ref()
+    }
+
+    /// The item's path in its provider's own terms.
+    pub fn inner(&self) -> &str {
+        &self.inner
+    }
+
+    /// The item, when it's on a remote.
+    pub fn remote(&self) -> Option<&RemoteRef> {
+        self.remote.as_ref()
+    }
+
+    pub fn uri(&self) -> String {
+        self.provider.uri(&self.inner)
+    }
+
+    /// Another item of the same provider, at its path `inner`.
+    pub fn at(&self, inner: String) -> At<'a> {
+        At {
+            provider: self.provider.clone(),
+            remote: self.remote.as_ref().map(|remote| RemoteRef {
+                remote: remote.remote.clone(),
+                inner: inner.clone(),
+            }),
+            inner,
+            remotes: self.remotes,
+        }
+    }
+
+    /// The folder's entries. A remote's come sorted as the UI shows them
+    /// and are kept for a moment.
+    pub async fn list(&self) -> Result<Vec<Entry>> {
+        let Some(remote) = &self.remote else {
+            return self.provider.list(&self.inner).await?.try_concat().await;
+        };
+
+        let recent = self.remotes.recent();
+        if let Some(entries) = recent.listing(remote) {
+            return Ok(entries);
+        }
+
+        let changes = recent.changes(&remote.remote);
+        let mut entries: Vec<Entry> = self.provider.list(&self.inner).await?.try_concat().await?;
+        sort_listing(&mut entries);
+        recent.keep_listing(remote, entries.clone(), changes);
+        Ok(entries)
+    }
+
+    /// The item's details; a remote's are kept for a moment.
+    pub async fn details(&self) -> Result<EntryDetails> {
+        let Some(remote) = &self.remote else {
+            return self.provider.details(&self.inner).await;
+        };
+
+        let recent = self.remotes.recent();
+        if let Some(details) = recent.details(remote) {
+            return Ok(details);
+        }
+
+        let changes = recent.changes(&remote.remote);
+        let details = self.provider.details(&self.inner).await?;
+        recent.keep_details(remote, details.clone(), changes);
+        Ok(details)
+    }
+
+    pub async fn create_folder(&self) -> Result<()> {
+        self.provider.create_folder(&self.inner).await?;
+        self.forget();
+        Ok(())
+    }
+
+    pub async fn create_file(&self) -> Result<()> {
+        self.provider.create_file(&self.inner).await?;
+        self.forget();
+        Ok(())
+    }
+
+    pub async fn delete(&self) -> Result<()> {
+        self.provider.delete(&self.inner).await?;
+        self.forget();
+        Ok(())
+    }
+
+    /// Forgets what a remote said about the item, its folder and everything
+    /// in it.
+    pub fn forget(&self) {
+        if let Some(remote) = &self.remote {
+            self.remotes.recent().forget(remote);
+        }
+    }
+
+    /// Up to `max_bytes` from the start of the file, as one read. A read
+    /// that ends early isn't refused: a preview shows what came.
+    pub async fn read_head(&self, max_bytes: u64) -> Result<Head> {
+        let total_bytes = self.file_size().await?;
+        let read_bytes = total_bytes.min(max_bytes);
+        let bytes = if read_bytes == 0 {
+            Vec::new()
+        } else {
+            self.provider
+                .open_read(&self.inner)
+                .await?
+                .read(0..read_bytes)
+                .await?
+                .to_vec()
+        };
+
+        Ok(Head {
+            bytes,
+            truncated: total_bytes > read_bytes,
+            total_bytes,
+        })
+    }
+
+    /// The whole file when it's at most `max_bytes`, read in chunks with
+    /// `checkpoint` asked before and after each one; nothing but its size
+    /// when it's bigger. A read that ends early is refused.
+    pub async fn read_whole(
+        &self,
+        max_bytes: u64,
+        mut checkpoint: impl FnMut() -> Result<()>,
+    ) -> Result<Head> {
+        checkpoint()?;
+        let total_bytes = self.file_size().await?;
+        checkpoint()?;
+
+        if total_bytes > max_bytes {
+            return Ok(Head {
+                bytes: Vec::new(),
+                truncated: true,
+                total_bytes,
+            });
+        }
+
+        let mut bytes = Vec::new();
+
+        if total_bytes > 0 {
+            let reader = self.provider.open_read(&self.inner).await?;
+            let mut offset = 0;
+
+            loop {
+                checkpoint()?;
+                if offset >= total_bytes {
+                    break;
+                }
+
+                let end = offset.saturating_add(transfer::CHUNK).min(total_bytes);
+                bytes.extend_from_slice(&reader.read(offset..end).await?);
+                offset = end;
+                checkpoint()?;
+            }
+
+            if let Some(remote) = &self.remote {
+                transfer::check_length(
+                    &remote.remote,
+                    &remote.inner,
+                    total_bytes,
+                    bytes.len() as u64,
+                )?;
+            }
+        }
+
+        Ok(Head {
+            bytes,
+            truncated: false,
+            total_bytes,
+        })
+    }
+
+    /// The size of the file, refusing anything else.
+    async fn file_size(&self) -> Result<u64> {
+        let stat = self.provider.stat(&self.inner).await?;
+
+        if !stat.is_file() {
+            return Err(
+                Error::new(ErrorKind::NotAFile, "Preview is available for files only.")
+                    .at(self.uri()),
+            );
+        }
+
+        Ok(stat.size)
+    }
+
+    /// Adds what's below the item to `measured`, one stat for each item. An
+    /// item that can't be read is counted as skipped.
+    pub async fn measure(&self, measured: &mut Measured) {
+        let mut pending = vec![object::clean(&self.inner)];
+
+        while let Some(inner) = pending.pop() {
+            measured.processed_entries = measured.processed_entries.saturating_add(1);
+            let Ok(stat) = self.provider.stat(&inner).await else {
+                measured.skipped = measured.skipped.saturating_add(1);
+                continue;
+            };
+
+            match stat.kind {
+                EntryKind::Directory => {
+                    measured.directories = measured.directories.saturating_add(1);
+                    let listing = match self.provider.list(&inner).await {
+                        Ok(listing) => listing.try_concat().await,
+                        Err(error) => Err(error),
+                    };
+                    let Ok(entries) = listing else {
+                        measured.skipped = measured.skipped.saturating_add(1);
+                        continue;
+                    };
+
+                    pending.extend(
+                        entries
+                            .iter()
+                            .map(|entry| object::join(&inner, &entry.name)),
+                    );
+                }
+                EntryKind::File => {
+                    measured.files = measured.files.saturating_add(1);
+                    measured.logical_bytes = measured.logical_bytes.saturating_add(stat.size);
+                    measured.disk_bytes = measured.disk_bytes.saturating_add(stat.size);
+                }
+                _ => measured.skipped = measured.skipped.saturating_add(1),
+            }
+        }
+    }
+
+    /// Downloads the remote file to a fresh temporary folder and returns
+    /// where it went.
+    pub async fn materialize(&self) -> Result<PathBuf> {
+        let Some(remote) = &self.remote else {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "Only remote files are downloaded to open them.",
+            )
+            .at(self.uri()));
+        };
+
+        if self.details().await?.kind == EntryKind::Directory {
+            return Err(Error::new(
+                ErrorKind::NotAFile,
+                "Choose a file inside the remote volume.",
+            )
+            .at(self.uri()));
+        }
+
+        // Under `phyle-remote-open`, where the media server clears up.
+        let folder = std::env::temp_dir().join("phyle-remote-open").join(format!(
+            "{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&folder).map_err(|error| {
+            Error::io(
+                "Unable to create temporary remote file directory",
+                &folder,
+                error,
+            )
+        })?;
+
+        let name = object::leaf(&remote.inner);
+        let target = folder.join(if name.is_empty() {
+            "remote-file".to_string()
+        } else {
+            name
+        });
+        transfer::copy_down(self.provider(), remote, &target, true).await?;
+        Ok(target)
+    }
+}
