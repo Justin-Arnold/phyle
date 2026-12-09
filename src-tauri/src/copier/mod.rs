@@ -37,7 +37,7 @@ pub struct CopyItem {
 
 /// What a copy does with a symlink: copy the link itself, or what it points
 /// to.
-#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum Symlinks {
     #[default]

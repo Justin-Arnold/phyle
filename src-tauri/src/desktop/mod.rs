@@ -9,4 +9,4 @@ pub mod watch;
 pub mod window;
 pub(crate) mod worker;
 
-pub use watch::FolderWatch;
+pub use watch::{FolderChanged, FolderWatch};

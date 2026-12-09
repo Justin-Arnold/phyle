@@ -15,7 +15,7 @@ use super::file_types::FileType;
 use super::xdg;
 
 /// What the open-with dialog shows for a file.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AppChoices {
     pub file_type: FileType,
@@ -25,7 +25,7 @@ pub struct AppChoices {
 }
 
 /// One app in the open-with dialog.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AppChoice {
     pub id: String,

@@ -13,7 +13,7 @@ use crate::search::{local_root, looks_binary};
 const DEFAULT_LIMIT: usize = 96 * 1024;
 
 /// The start of a text file.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewText {
     pub text: String,

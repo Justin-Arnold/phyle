@@ -1,13 +1,67 @@
-//! Names of the events the backend emits to the UI. `src/constants.js`
-//! (`EVENTS`) holds the same names.
+//! The events the backend emits to the UI: each one's name, and the payload
+//! type that goes with it. `src/constants.js` (`EVENTS`) holds the same names.
+//!
+//! Each payload type implements [`Event`] with its name set here, so the
+//! bindings and [`emit`] both use these names rather than ones derived from
+//! the type.
 
-/// A job's progress: [`crate::jobs::JobProgress`].
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Runtime};
+use tauri_specta::{collect_events, Event, Events};
+
+use crate::desktop::FolderChanged;
+use crate::jobs::JobProgress;
+use crate::launch::{EditSyncDone, EditSyncFailed};
+use crate::search::SearchBatch;
+
+/// A job's progress: [`JobProgress`].
 pub const JOB_PROGRESS: &str = "job:progress";
-/// A watched folder changed: `{ path }`.
+/// A watched folder changed: [`FolderChanged`].
 pub const WATCH_CHANGED: &str = "watch:changed";
-/// A file opened from a remote was saved back to it: `{ path, localPath, message }`.
+/// A file opened from a remote was saved back to it: [`EditSyncDone`].
 pub const EDIT_SYNC_DONE: &str = "edit-sync:done";
-/// Saving a file opened from a remote back to it failed: `{ path, localPath, message }`.
+/// Saving a file opened from a remote back to it failed: [`EditSyncFailed`].
 pub const EDIT_SYNC_FAILED: &str = "edit-sync:failed";
-/// A batch of search results while a search runs.
+/// A batch of search results while a search runs: [`SearchBatch`].
 pub const SEARCH_RESULTS: &str = "search:results";
+
+impl Event for JobProgress {
+    const NAME: &'static str = JOB_PROGRESS;
+}
+
+impl Event for FolderChanged {
+    const NAME: &'static str = WATCH_CHANGED;
+}
+
+impl Event for EditSyncDone {
+    const NAME: &'static str = EDIT_SYNC_DONE;
+}
+
+impl Event for EditSyncFailed {
+    const NAME: &'static str = EDIT_SYNC_FAILED;
+}
+
+impl Event for SearchBatch {
+    const NAME: &'static str = SEARCH_RESULTS;
+}
+
+/// Every event, for the bindings and for mounting at start.
+pub fn all() -> Events {
+    collect_events![
+        JobProgress,
+        FolderChanged,
+        EditSyncDone,
+        EditSyncFailed,
+        SearchBatch,
+    ]
+}
+
+/// Sends `event` to the UI under its name. Delivery is best-effort: an
+/// event no window is listening for is simply dropped.
+pub fn emit<E, R>(app: &AppHandle<R>, event: E)
+where
+    E: Event + Serialize + Clone,
+    R: Runtime,
+{
+    let _ = app.emit(E::NAME, event);
+}

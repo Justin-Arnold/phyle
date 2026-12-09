@@ -3,7 +3,7 @@ use serde::Serialize;
 use crate::error::{Error, ErrorKind};
 
 /// The outcome of each item of a batch copy, move or delete, in input order.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchReport {
     pub items: Vec<ItemReport>,
@@ -28,7 +28,7 @@ impl BatchReport {
 
 /// What happened to one item of a batch. `affected` says whether the item's
 /// source or destination may have changed, so a retry is not known to be safe.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemReport {
     pub index: usize,
@@ -104,7 +104,7 @@ impl ItemReport {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ItemStatus {
     Completed,
@@ -115,7 +115,7 @@ pub enum ItemStatus {
 }
 
 /// An [`Error`] recorded against one batch item.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemError {
     #[serde(rename = "code")]

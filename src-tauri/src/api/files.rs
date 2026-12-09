@@ -11,6 +11,7 @@ use crate::remote::Remotes;
 use crate::transfer::{self, BatchItem, Disposal};
 
 #[tauri::command]
+#[specta::specta]
 pub async fn folder_list(
     path: String,
     sudo_password: Option<String>,
@@ -23,11 +24,13 @@ pub async fn folder_list(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn folder_home() -> Result<String> {
     paths::home().map(|path| path.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn folder_create(
     path: String,
     sudo_password: Option<String>,
@@ -37,6 +40,7 @@ pub async fn folder_create(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn file_create(
     path: String,
     sudo_password: Option<String>,
@@ -46,6 +50,7 @@ pub async fn file_create(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn entry_details(
     path: String,
     sudo_password: Option<String>,
@@ -55,6 +60,7 @@ pub async fn entry_details(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn entry_rename(
     from: String,
     to: String,
@@ -65,6 +71,7 @@ pub async fn entry_rename(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn entry_chmod(
     path: String,
     mode: u32,
@@ -76,11 +83,13 @@ pub async fn entry_chmod(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn paths_same_device(paths: Vec<String>, target_directory: String) -> Result<bool> {
     transfer::same_device(paths, target_directory).await
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn items_copy(
     app: AppHandle,
     jobs: State<'_, Jobs>,
@@ -96,6 +105,7 @@ pub async fn items_copy(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn items_move(
     app: AppHandle,
     jobs: State<'_, Jobs>,
@@ -111,6 +121,7 @@ pub async fn items_move(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn items_delete(
     paths: Vec<String>,
     delete_mode: Option<Disposal>,
@@ -121,6 +132,7 @@ pub async fn items_delete(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn items_restore(paths: Vec<String>) -> Result<()> {
     transfer::restore(paths).await
 }

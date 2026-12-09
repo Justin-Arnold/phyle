@@ -9,7 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
 use crate::error::{Error, ErrorKind, Result};
 use crate::events;
@@ -132,7 +132,7 @@ impl Drop for JobGuard {
 }
 
 /// The payload of [`events::JOB_PROGRESS`].
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct JobProgress {
     job_id: String,
@@ -204,8 +204,8 @@ impl JobCtx {
             return;
         };
 
-        let _ = app.emit(
-            events::JOB_PROGRESS,
+        events::emit(
+            app,
             JobProgress {
                 job_id: id.clone(),
                 operation: operation.to_string(),

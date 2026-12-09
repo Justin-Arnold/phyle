@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use serde::{Serialize, Serializer};
+use serde::Serialize;
 
 use crate::model::BatchReport;
 
@@ -15,8 +15,10 @@ use crate::model::BatchReport;
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// What went wrong, grouped by meaning. The UI and Rust branch on the kind;
-/// the message carries the detail.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// the message carries the detail. It reaches the UI as its snake_case name,
+/// the same string [`ErrorKind::as_str`] gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
 pub enum ErrorKind {
     /// The user cancelled the job.
     Cancelled,
@@ -175,13 +177,9 @@ impl std::fmt::Display for ErrorKind {
     }
 }
 
-impl Serialize for ErrorKind {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
+// The bindings call it `CommandError`; JSON never carries a type's own name.
+#[serde(rename = "CommandError")]
 pub struct Error {
     #[serde(rename = "code")]
     pub kind: ErrorKind,
@@ -246,6 +244,8 @@ impl std::error::Error for Error {}
 
 #[cfg(test)]
 mod tests {
+    use specta::datatype::{DataType, Reference};
+
     use super::*;
 
     #[test]
@@ -276,5 +276,84 @@ mod tests {
         assert_eq!(value["code"], "io");
         assert!(value["path"].is_null());
         assert!(value.get("batch").is_none());
+    }
+
+    /// Every kind, in declaration order. The test below checks this list
+    /// against the enum itself, so a new kind can't be left out.
+    const ALL_KINDS: [ErrorKind; 46] = [
+        ErrorKind::Cancelled,
+        ErrorKind::Partial,
+        ErrorKind::Denied,
+        ErrorKind::Io,
+        ErrorKind::Missing,
+        ErrorKind::Exists,
+        ErrorKind::TypeConflict,
+        ErrorKind::NotAFile,
+        ErrorKind::NotAFolder,
+        ErrorKind::InvalidPath,
+        ErrorKind::InvalidInput,
+        ErrorKind::Unsupported,
+        ErrorKind::ReadOnly,
+        ErrorKind::Cycle,
+        ErrorKind::UnsafeArchiveEntry,
+        ErrorKind::CorruptArchive,
+        ErrorKind::ArchiveFormat,
+        ErrorKind::ArchivePassword,
+        ErrorKind::ArchiveFailed,
+        ErrorKind::TaskJoin,
+        ErrorKind::Db,
+        ErrorKind::Keyring,
+        ErrorKind::SudoRejected,
+        ErrorKind::SudoNeedsPassword,
+        ErrorKind::SudoForbidden,
+        ErrorKind::SudoUnavailable,
+        ErrorKind::SudoFailed,
+        ErrorKind::SudoOutput,
+        ErrorKind::RemoteConfig,
+        ErrorKind::RemoteStatFailed,
+        ErrorKind::RemoteDeleteFailed,
+        ErrorKind::RemoteFailed,
+        ErrorKind::RemoteLoginRefused,
+        ErrorKind::RemoteUnreachable,
+        ErrorKind::UnlockRejected,
+        ErrorKind::Drive,
+        ErrorKind::Launch,
+        ErrorKind::Tool,
+        ErrorKind::TerminalUnavailable,
+        ErrorKind::SearchPattern,
+        ErrorKind::Clipboard,
+        ErrorKind::Watch,
+        ErrorKind::MediaServer,
+        ErrorKind::Binary,
+        ErrorKind::TooLarge,
+        ErrorKind::Trash,
+    ];
+
+    #[test]
+    fn every_kind_serializes_to_the_code_as_str_gives() {
+        let mut types = specta::Types::default();
+        let declared: Vec<String> = match <ErrorKind as specta::Type>::definition(&mut types) {
+            DataType::Reference(Reference::Named(reference)) => {
+                match types.get(&reference).and_then(|named| named.ty.as_ref()) {
+                    Some(DataType::Enum(kinds)) => kinds
+                        .variants
+                        .iter()
+                        .map(|(name, _)| name.to_string())
+                        .collect(),
+                    other => panic!("ErrorKind is not an enum: {other:?}"),
+                }
+            }
+            other => panic!("ErrorKind is not a named type: {other:?}"),
+        };
+        let listed: Vec<String> = ALL_KINDS.iter().map(|kind| format!("{kind:?}")).collect();
+        assert_eq!(listed, declared);
+
+        for kind in ALL_KINDS {
+            assert_eq!(
+                serde_json::to_value(kind).expect("serializes"),
+                serde_json::Value::from(kind.as_str()),
+                "{kind:?}"
+            );
+        }
     }
 }

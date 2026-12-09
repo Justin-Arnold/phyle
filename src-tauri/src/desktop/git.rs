@@ -10,7 +10,7 @@ use crate::jobs;
 use crate::location::Location;
 use crate::paths;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GitStatus {
     /// The repository's top folder.

@@ -33,6 +33,9 @@ rustPlatform.buildRustPackage (finalAttrs: {
       ../src
       ../src-tauri
       ../test
+      # The new UI. Its checked-in bindings are compared with the backend by
+      # a Rust test, so the build needs them too.
+      ../ui
     ];
   };
 

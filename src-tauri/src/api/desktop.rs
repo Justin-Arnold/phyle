@@ -13,6 +13,7 @@ use crate::jobs::{JobCtx, Jobs};
 use crate::remote::Remotes;
 
 #[tauri::command]
+#[specta::specta]
 pub async fn folders_compare(
     left: String,
     right: String,
@@ -22,11 +23,13 @@ pub async fn folders_compare(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn git_info(path: String) -> Result<Option<GitStatus>> {
     git::info(path).await
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn watch_folders(
     app: AppHandle,
     paths: Vec<String>,
@@ -36,16 +39,19 @@ pub async fn watch_folders(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn clipboard_put_files(app: AppHandle, payload: ClipboardRequest) -> Result<bool> {
     clipboard::put_files(app, payload).await
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn clipboard_get_files(app: AppHandle) -> Result<Option<ClipboardFiles>> {
     clipboard::get_files(app).await
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn items_measure(
     app: AppHandle,
     jobs: State<'_, Jobs>,
@@ -59,6 +65,7 @@ pub async fn items_measure(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn app_quit(app: AppHandle) {
     window::save(&app);
     app.exit(0);

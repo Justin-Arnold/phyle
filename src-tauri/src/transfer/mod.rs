@@ -29,7 +29,7 @@ pub use delete::{delete, restore};
 pub use entries::{chmod, create_file, create_folder, details, list, rename, same_device};
 
 /// One item of a copy or move batch, as the UI sends it.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchItem {
     pub from: String,
@@ -52,7 +52,7 @@ impl From<&BatchItem> for CopyItem {
 }
 
 /// Where a delete sends local items.
-#[derive(Debug, Clone, Copy, Default, Deserialize, Eq, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, Eq, PartialEq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum Disposal {
     #[default]

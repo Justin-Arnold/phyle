@@ -23,7 +23,7 @@ use mountinfo::{Mount, MountTable};
 use naming::State;
 
 /// What ejecting a drive did.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Ejected {
     pub ejected: bool,

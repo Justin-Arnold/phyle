@@ -18,7 +18,7 @@ use crate::remote::{RemotePath, RemoteSize, Remotes};
 /// Progress is reported after every this many entries.
 const PROGRESS_EVERY: u64 = 128;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Sizes {
     pub logical_bytes: u64,

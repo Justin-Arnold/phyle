@@ -33,6 +33,11 @@ openssh = "0.11.6"
 openssh-sftp-client = "0.15.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The bindings generator is a release candidate, so all three are pinned
+# exactly and moved up together.
+specta = { version = "=2.0.0-rc.28", features = ["derive", "function", "serde_json"] }
+specta-typescript = "=0.0.15"
+tauri-specta = { version = "=2.0.0-rc.29", features = ["typescript"] }
 tauri = { version = "~2.12", features = [] }
 tauri-plugin-opener = "2"
 libc = "0.2"

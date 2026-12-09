@@ -8,6 +8,7 @@ use crate::remote::Remotes;
 use crate::search::{self, NameIndex, SearchOptions, SearchResults};
 
 #[tauri::command]
+#[specta::specta]
 pub async fn search_run(
     app: AppHandle,
     jobs: State<'_, Jobs>,

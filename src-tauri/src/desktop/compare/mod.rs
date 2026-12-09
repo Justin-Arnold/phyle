@@ -13,8 +13,10 @@ use crate::jobs;
 use crate::location::Location;
 use crate::paths;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
+// The bindings call it `CompareOptions`; JSON never carries a type's own name.
+#[serde(rename = "CompareOptions")]
 pub struct Options {
     #[serde(default)]
     pub include_hidden: bool,
@@ -39,8 +41,10 @@ impl Default for Options {
 }
 
 /// How an entry differs between the sides.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
+// The bindings call it `CompareStatus`; JSON never carries a type's own name.
+#[serde(rename = "CompareStatus")]
 pub enum Status {
     OnlyLeft,
     OnlyRight,
@@ -67,8 +71,10 @@ impl Status {
 }
 
 /// One side of a differing entry.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
+// The bindings call it `CompareSide`; JSON never carries a type's own name.
+#[serde(rename = "CompareSide")]
 pub struct Side {
     pub size: Option<u64>,
     pub modified_at: Option<u64>,
@@ -76,7 +82,7 @@ pub struct Side {
 }
 
 /// An entry that differs between the sides.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Difference {
     /// `/`-separated, from the roots.
@@ -90,7 +96,7 @@ pub struct Difference {
 
 /// The differences, sorted by path, and counts of every outcome. Entries
 /// that match are only counted.
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Default, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Comparison {
     pub left_root: String,

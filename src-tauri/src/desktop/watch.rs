@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
 use crate::error::{Error, ErrorKind, Result};
 use crate::events;
@@ -30,9 +30,9 @@ pub struct FolderWatch {
 }
 
 /// The payload of [`events::WATCH_CHANGED`].
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-struct FolderChanged {
+pub struct FolderChanged {
     path: String,
 }
 
@@ -155,8 +155,8 @@ fn run(app: AppHandle, commands: Receiver<Command>, mut watcher: RecommendedWatc
 
         if announce_at.is_some_and(|at| Instant::now() >= at) {
             for folder in changed.drain() {
-                let _ = app.emit(
-                    events::WATCH_CHANGED,
+                events::emit(
+                    &app,
                     FolderChanged {
                         path: folder.to_string_lossy().into_owned(),
                     },

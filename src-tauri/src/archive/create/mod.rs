@@ -23,7 +23,7 @@ pub(super) use walk::{Sink, Walker};
 
 /// How to create an archive. A field the request leaves out takes its value
 /// from [`PackOptions::default`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PackOptions {
     pub format: PackFormat,

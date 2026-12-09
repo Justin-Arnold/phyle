@@ -1,7 +1,7 @@
 use serde::Serialize;
 
 /// A mounted or attachable drive, or a remote, as the sidebar lists it.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Drive {
     pub name: String,
@@ -17,7 +17,7 @@ pub struct Drive {
 }
 
 /// What a remote's backend can do.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteCaps {
     pub can_read: bool,
@@ -38,7 +38,7 @@ pub struct RemoteCaps {
 }
 
 /// The last known connection state of a remote.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteHealth {
     pub status: String,

@@ -13,8 +13,10 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::location::Location;
 
 /// Whether the files on the clipboard are to be copied or moved.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
+// The bindings call it `ClipboardMode`; JSON never carries a type's own name.
+#[serde(rename = "ClipboardMode")]
 pub enum Mode {
     Copy,
     Move,
@@ -35,7 +37,7 @@ impl Mode {
 }
 
 /// Files to put on the clipboard, as the UI sends them.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ClipboardRequest {
     pub mode: String,
@@ -43,7 +45,7 @@ pub struct ClipboardRequest {
 }
 
 /// Files found on the clipboard.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ClipboardFiles {
     pub mode: Mode,

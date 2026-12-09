@@ -31,7 +31,7 @@ use query::{Context, Sql};
 pub use bookmarks::{Bookmark, BookmarkGroup, NewBookmark};
 pub use default_apps::DefaultApp;
 pub use journal::{JournalEntry, JournalUpdate};
-pub use prefs::WindowSize;
+pub use prefs::{PrefKey, WindowSize};
 pub use recents::Recent;
 pub use tags::TagShift;
 

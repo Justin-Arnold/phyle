@@ -10,7 +10,7 @@ use crate::search::walk::Candidate;
 
 /// What a hit was matched by. The variants are declared from weakest to
 /// strongest, which is how hits are ordered first.
-#[derive(Debug, Clone, Copy, Serialize, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Debug, Clone, Copy, Serialize, Eq, PartialEq, Ord, PartialOrd, specta::Type)]
 pub enum MatchedBy {
     #[serde(rename = "content")]
     Content,
@@ -43,7 +43,7 @@ impl MatchedBy {
 
 /// One result. The line fields are present only for a content match, with
 /// the match given in characters of `line_text`.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Hit {
     pub name: String,
@@ -70,7 +70,7 @@ pub struct Hit {
 }
 
 /// What a search returns once it is done.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchResults {
     pub results: Vec<Hit>,

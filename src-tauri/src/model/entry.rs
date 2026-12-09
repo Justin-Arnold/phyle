@@ -1,7 +1,7 @@
 use serde::Serialize;
 
 /// One row of a folder listing.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
     pub name: String,
@@ -19,7 +19,7 @@ pub struct Entry {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum EntryKind {
     Directory,
@@ -42,7 +42,7 @@ impl EntryKind {
 }
 
 /// Everything known about one item, for the properties view.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct EntryDetails {
     pub path: String,
@@ -58,7 +58,7 @@ pub struct EntryDetails {
 }
 
 /// Unix permissions of an item, with its owner and group.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Perms {
     pub owner: Rwx,
@@ -74,7 +74,7 @@ pub struct Perms {
 }
 
 /// Read, write and execute bits for one class of user.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Rwx {
     pub read: bool,

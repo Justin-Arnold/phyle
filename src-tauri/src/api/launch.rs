@@ -8,6 +8,7 @@ use crate::launch::{open, terminal, tools, AppChoices, EditSync};
 use crate::remote::Remotes;
 
 #[tauri::command]
+#[specta::specta]
 pub async fn launch_default(
     app: AppHandle,
     path: String,
@@ -19,11 +20,13 @@ pub async fn launch_default(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn launch_choices(path: String, store: State<'_, Db>) -> Result<AppChoices> {
     open::choices(&store, path).await
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn launch_with(
     app: AppHandle,
     path: String,
@@ -37,6 +40,7 @@ pub async fn launch_with(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn launch_editor(
     app: AppHandle,
     path: String,
@@ -49,6 +53,7 @@ pub async fn launch_editor(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn launch_tool(
     app: AppHandle,
     command: String,
@@ -61,11 +66,13 @@ pub async fn launch_tool(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn launch_reveal(path: String) -> Result<()> {
     open::reveal(path).await
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn launch_terminal(dir: String, command: Option<String>) -> Result<()> {
     terminal::open(dir, command)
 }

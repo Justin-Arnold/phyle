@@ -24,7 +24,7 @@ const WRITING: &str = "Unable to update the operation journal";
 const RECONCILING: &str = "Unable to reconcile interrupted operation journal entries";
 
 /// A job as the journal holds it.
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct JournalEntry {
     pub id: String,
@@ -40,7 +40,7 @@ pub struct JournalEntry {
 }
 
 /// A job's latest state, as the UI sends it. Missing times are filled in.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct JournalUpdate {
     pub id: String,

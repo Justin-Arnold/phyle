@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 use crate::copier::Symlinks;
 use crate::desktop::worker::LazyWorker;
@@ -58,15 +58,23 @@ enum Command {
     AllChanged,
 }
 
-/// The payload of [`events::EDIT_SYNC_DONE`] and
-/// [`events::EDIT_SYNC_FAILED`].
-#[derive(Clone, Serialize)]
+/// What happened to one remote file's local copy: `message` is the error
+/// when saving it back failed.
+#[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-struct SyncReport {
+pub struct SyncReport {
     path: String,
     local_path: String,
     message: Option<String>,
 }
+
+/// The payload of [`events::EDIT_SYNC_DONE`].
+#[derive(Clone, Serialize, specta::Type)]
+pub struct EditSyncDone(SyncReport);
+
+/// The payload of [`events::EDIT_SYNC_FAILED`].
+#[derive(Clone, Serialize, specta::Type)]
+pub struct EditSyncFailed(SyncReport);
 
 impl EditSync {
     /// Starts watching `targets`. Watching is best-effort: if the worker
@@ -275,14 +283,14 @@ impl Tracked {
                 self.failed = None;
                 self.changed_at = None;
                 self.retry_at = None;
-                let _ = app.emit(events::EDIT_SYNC_DONE, report);
+                events::emit(app, EditSyncDone(report));
             }
             Err(error) => {
                 self.failed = Some(stamp);
                 self.changed_at = Some(now);
                 self.retry_at = Some(now + RETRY);
                 report.message = Some(error.message.clone());
-                let _ = app.emit(events::EDIT_SYNC_FAILED, report);
+                events::emit(app, EditSyncFailed(report));
                 eprintln!("Unable to sync remote edit: {}", error.message);
             }
         }

@@ -11,7 +11,7 @@ use crate::error::Result;
 /// How many recent folders are kept.
 pub(super) const KEPT: i64 = 50;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Recent {
     pub path: String,

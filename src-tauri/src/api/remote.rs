@@ -8,6 +8,7 @@ use crate::preview::MediaServer;
 use crate::remote::{manage, RemoteConfig, RemoteInfo, RemoteRelease, Remotes};
 
 #[tauri::command]
+#[specta::specta]
 pub async fn remote_save(
     config: RemoteConfig,
     remotes: State<'_, Remotes>,
@@ -17,6 +18,7 @@ pub async fn remote_save(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn remote_delete(
     id: String,
     remotes: State<'_, Remotes>,
@@ -27,6 +29,7 @@ pub async fn remote_delete(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn remote_test(
     id: String,
     remotes: State<'_, Remotes>,
@@ -36,6 +39,7 @@ pub async fn remote_test(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn remote_set_open(
     ids: Vec<String>,
     remotes: State<'_, Remotes>,

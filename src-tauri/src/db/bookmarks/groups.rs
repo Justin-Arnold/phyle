@@ -10,7 +10,7 @@ use crate::db::query::{with_tx, Context, Record, Sql};
 use crate::db::{now_secs, Db};
 use crate::error::{Error, ErrorKind, Result};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BookmarkGroup {
     pub id: String,

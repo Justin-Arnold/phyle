@@ -11,7 +11,7 @@ use super::xdg;
 /// MIME type for anything not recognised.
 const UNKNOWN_MIME: &str = "application/octet-stream";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FileType {
     /// What a remembered app is stored under: `ext:<extension>` or

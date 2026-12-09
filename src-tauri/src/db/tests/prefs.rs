@@ -1,10 +1,11 @@
-//! Settings and the window size: saving them whole, and tidying the size.
+//! Settings, the window size and the keyed preferences: saving them whole,
+//! tidying the size, and which keys the UI can reach.
 
 use serde_json::Value;
 
-use super::{fresh, write_meta, Scratch};
+use super::{fresh, read_meta, write_meta, Scratch};
 use crate::db::prefs::{SETTINGS, WINDOW};
-use crate::db::{now_secs, Db, WindowSize};
+use crate::db::{now_secs, Db, PrefKey, WindowSize};
 use crate::error::ErrorKind;
 
 fn size(width: f64, height: f64, saved_at: i64) -> WindowSize {
@@ -210,4 +211,98 @@ fn stored_settings_that_do_not_parse_are_an_error() {
     assert!(error
         .message
         .starts_with("Unable to parse saved app settings: "));
+}
+
+const PREF_KEYS: [(PrefKey, &str); 3] = [
+    (PrefKey::UiSettings, "ui:settings"),
+    (PrefKey::UiSession, "ui:session"),
+    (PrefKey::UiChoice, "ui:choice"),
+];
+
+#[test]
+fn each_pref_key_round_trips_and_is_replaced_whole() {
+    let scratch = Scratch::new("prefs-round-trip");
+
+    {
+        let store = fresh(&scratch);
+        for (key, _) in PREF_KEYS {
+            assert_eq!(store.pref(key).expect("read pref"), None);
+            store
+                .save_pref(key, serde_json::json!({ "first": true }))
+                .expect("save pref");
+            store
+                .save_pref(key, serde_json::json!({ "key": format!("{key:?}") }))
+                .expect("replace pref");
+        }
+    }
+
+    let reopened = fresh(&scratch);
+    for (key, _) in PREF_KEYS {
+        assert_eq!(
+            reopened.pref(key).expect("read pref"),
+            Some(serde_json::json!({ "key": format!("{key:?}") }))
+        );
+    }
+}
+
+#[test]
+fn prefs_are_stored_under_their_own_keys_apart_from_the_settings() {
+    let scratch = Scratch::new("prefs-apart");
+    let store = fresh(&scratch);
+    store
+        .save_settings(serde_json::json!({ "theme": "dark" }))
+        .expect("save settings");
+
+    store
+        .save_pref(PrefKey::UiChoice, Value::from("next"))
+        .expect("save choice");
+
+    assert_eq!(
+        store.settings().expect("read settings"),
+        Some(serde_json::json!({ "theme": "dark" }))
+    );
+    assert_eq!(store.pref(PrefKey::UiSettings).expect("read pref"), None);
+    assert_eq!(read_meta(&store, "ui:choice").as_deref(), Some("\"next\""));
+}
+
+#[test]
+fn pref_keys_cross_the_wire_as_their_names() {
+    for (key, name) in PREF_KEYS {
+        assert_eq!(serde_json::to_value(key).expect("serializes"), name);
+        assert_eq!(
+            serde_json::from_value::<PrefKey>(Value::from(name)).expect("deserializes"),
+            key
+        );
+    }
+}
+
+#[test]
+fn only_the_listed_pref_keys_are_accepted() {
+    for name in [
+        "app:settings",
+        "window:size",
+        "ui:other",
+        "ui:",
+        "",
+        "UiChoice",
+    ] {
+        assert!(
+            serde_json::from_value::<PrefKey>(Value::from(name)).is_err(),
+            "{name:?} should be refused"
+        );
+    }
+}
+
+#[test]
+fn a_stored_pref_that_does_not_parse_is_an_error() {
+    let scratch = Scratch::new("prefs-unparseable");
+    let store = fresh(&scratch);
+    write_meta(&store, "ui:session", "{broken");
+
+    let error = store
+        .pref(PrefKey::UiSession)
+        .expect_err("an unparseable pref should fail");
+
+    assert_eq!(error.kind, ErrorKind::Db);
+    assert!(error.message.contains("UI session"), "{}", error.message);
 }

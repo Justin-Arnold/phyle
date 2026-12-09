@@ -7,7 +7,7 @@ use flate2::Compression;
 use serde::{Deserialize, Serialize};
 
 /// An archive format. Each one can be browsed, unpacked and created.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum PackFormat {
     #[default]
@@ -19,7 +19,7 @@ pub enum PackFormat {
 }
 
 /// How hard a new archive is compressed.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum PackLevel {
     Fast,

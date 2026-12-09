@@ -2,7 +2,7 @@ use serde::Serialize;
 
 /// How far a job has got. Byte and entry counts are totals for the whole job;
 /// `current_*` describe the item being worked on.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
     pub processed_bytes: u64,

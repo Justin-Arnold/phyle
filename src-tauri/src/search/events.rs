@@ -4,9 +4,8 @@
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::Emitter;
 
-use crate::events::SEARCH_RESULTS;
+use crate::events;
 use crate::jobs::JobCtx;
 use crate::model::Progress;
 
@@ -26,13 +25,13 @@ pub(crate) struct Counts {
     pub current: Option<String>,
 }
 
-/// A batch of results, as the UI reads it.
-#[derive(Clone, Serialize)]
+/// The payload of [`events::SEARCH_RESULTS`]: the best results so far.
+#[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-struct ResultsEvent<'a> {
-    job_id: &'a str,
-    root: &'a str,
-    query: &'a str,
+pub struct SearchBatch {
+    job_id: String,
+    root: String,
+    query: String,
     scanned_entries: u64,
     matched_entries: u64,
     done: bool,
@@ -110,12 +109,12 @@ impl<'a> Reporter<'a> {
             return;
         };
 
-        let _ = app.emit(
-            SEARCH_RESULTS,
-            ResultsEvent {
-                job_id,
-                root: self.root,
-                query: self.query,
+        events::emit(
+            app,
+            SearchBatch {
+                job_id: job_id.to_string(),
+                root: self.root.to_string(),
+                query: self.query.to_string(),
                 scanned_entries: counts.scanned,
                 matched_entries: counts.matched,
                 done,

@@ -8,6 +8,7 @@ use crate::jobs::{JobCtx, Jobs};
 use crate::remote::Remotes;
 
 #[tauri::command]
+#[specta::specta]
 pub async fn archive_create(
     app: AppHandle,
     jobs: State<'_, Jobs>,
@@ -34,6 +35,7 @@ pub async fn archive_create(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn archive_extract(
     app: AppHandle,
     jobs: State<'_, Jobs>,

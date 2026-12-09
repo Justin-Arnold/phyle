@@ -3,7 +3,7 @@
 //! Shared by every area:
 //! - [`error`]: the [`error::Error`] every command returns, and its kinds.
 //! - [`model`]: entries, drives, batch reports and progress, as the UI sees them.
-//! - [`events`]: names of the events emitted to the UI.
+//! - [`events`]: the events emitted to the UI, their names and payloads.
 //! - [`paths`]: home and `~` expansion, destination checks, fresh child names.
 //! - [`location`]: whether a path is local, inside an archive or on a remote.
 //! - [`jobs`]: cancel and pause, progress events, blocking work.
@@ -22,6 +22,8 @@
 //!   the window.
 //! - [`remote`]: remotes and their files.
 //! - [`api`]: the commands the UI invokes, one file per area.
+//! - [`ipc`]: the commands and events together, as the app serves them and
+//!   as the new UI's TypeScript bindings describe them.
 
 // Several commands and archive helpers take many arguments; the provider
 // layer replaces them with request structs.
@@ -36,6 +38,7 @@ pub mod desktop;
 pub mod drives;
 pub mod error;
 pub mod events;
+pub mod ipc;
 pub mod jobs;
 pub mod launch;
 pub mod location;
@@ -57,6 +60,8 @@ use remote::Remotes;
 use search::NameIndex;
 
 pub fn run() {
+    let ipc = ipc::builder();
+
     tauri::Builder::default()
         .manage(Remotes::default())
         .manage(EditSync::default())
@@ -65,7 +70,9 @@ pub fn run() {
         .manage(MediaServer::default())
         .manage(FolderWatch::default())
         .plugin(tauri_plugin_opener::init())
-        .setup(|app| {
+        .invoke_handler(ipc.invoke_handler())
+        .setup(move |app| {
+            ipc.mount_events(app);
             let db = Db::open().map_err(|error| std::io::Error::other(error.message))?;
             let remotes = app.state::<Remotes>();
 
@@ -79,77 +86,9 @@ pub fn run() {
             }
 
             app.manage(db);
-            desktop::window::restore(app);
+            desktop::window::open(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            api::files::folder_list,
-            api::files::folder_home,
-            api::files::folder_create,
-            api::files::file_create,
-            api::files::entry_details,
-            api::files::entry_rename,
-            api::files::entry_chmod,
-            api::files::paths_same_device,
-            api::files::items_copy,
-            api::files::items_move,
-            api::files::items_delete,
-            api::files::items_restore,
-            api::jobs::job_cancel,
-            api::jobs::job_pause,
-            api::jobs::job_resume,
-            api::archive::archive_create,
-            api::archive::archive_extract,
-            api::search::search_run,
-            api::preview::preview_text,
-            api::preview::preview_bytes,
-            api::preview::preview_stream_url,
-            api::preview::checksum_file,
-            api::preview::checksum_compare,
-            api::library::favorites_list,
-            api::library::favorite_add,
-            api::library::favorite_remove,
-            api::library::favorite_move,
-            api::library::groups_list,
-            api::library::group_add,
-            api::library::group_remove,
-            api::library::tags_list,
-            api::library::tags_set,
-            api::library::tags_move,
-            api::library::recents_list,
-            api::library::recents_push,
-            api::library::recents_remove,
-            api::library::recents_clear,
-            api::library::journal_list,
-            api::library::journal_put,
-            api::library::journal_prune,
-            api::library::settings_load,
-            api::library::settings_save,
-            api::library::window_size_load,
-            api::library::window_size_save,
-            api::drives::drives_list,
-            api::drives::drive_mount,
-            api::drives::drive_unlock,
-            api::drives::drive_eject,
-            api::launch::launch_default,
-            api::launch::launch_choices,
-            api::launch::launch_with,
-            api::launch::launch_editor,
-            api::launch::launch_tool,
-            api::launch::launch_reveal,
-            api::launch::launch_terminal,
-            api::desktop::folders_compare,
-            api::desktop::git_info,
-            api::desktop::watch_folders,
-            api::desktop::clipboard_put_files,
-            api::desktop::clipboard_get_files,
-            api::desktop::items_measure,
-            api::desktop::app_quit,
-            api::remote::remote_save,
-            api::remote::remote_delete,
-            api::remote::remote_test,
-            api::remote::remote_set_open,
-        ])
         .run(tauri::generate_context!())
         .expect("failed to run Phyle desktop application");
 }

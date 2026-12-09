@@ -16,6 +16,7 @@ mod walk;
 mod fixtures;
 
 pub use category::{Category, Kind};
+pub use events::SearchBatch;
 pub use index::NameIndex;
 pub use unified::{run, Hit, MatchedBy, Scope, SearchOptions, SearchResults};
 

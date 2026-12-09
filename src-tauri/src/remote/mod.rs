@@ -49,7 +49,7 @@ pub struct Remotes {
     cache: Mutex<RemoteMetadataCache>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteConfig {
     pub id: String,
@@ -61,7 +61,7 @@ pub struct RemoteConfig {
     pub options: HashMap<String, String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteInfo {
     pub id: String,
@@ -73,7 +73,7 @@ pub struct RemoteInfo {
     pub health: RemoteHealth,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteRelease {
     pub id: String,

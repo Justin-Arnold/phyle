@@ -5,8 +5,12 @@ use serde::{Deserialize, Serialize};
 use crate::search::category::Category;
 
 /// What a query is matched against.
-#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, Eq, Hash, PartialEq)]
+#[derive(
+    Debug, Clone, Copy, Default, Deserialize, Serialize, Eq, Hash, PartialEq, specta::Type,
+)]
 #[serde(rename_all = "lowercase")]
+// The bindings call it `SearchScope`; JSON never carries a type's own name.
+#[serde(rename = "SearchScope")]
 pub enum Scope {
     Name,
     Content,
@@ -26,7 +30,7 @@ impl Scope {
 }
 
 /// How to search, as the UI sends it. Every field is optional on the wire.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchOptions {
     #[serde(default = "default_limit")]

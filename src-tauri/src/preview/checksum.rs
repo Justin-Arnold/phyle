@@ -17,7 +17,7 @@ use crate::remote::{RemotePath, Remotes};
 const ALGORITHM: &str = "SHA-256";
 
 /// Two files' checksums, and whether they match.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ChecksumPair {
     pub algorithm: String,
@@ -31,7 +31,7 @@ pub struct ChecksumPair {
 }
 
 /// One file's checksum.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Checksum {
     pub algorithm: String,

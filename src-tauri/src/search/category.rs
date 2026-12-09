@@ -10,8 +10,10 @@ use crate::model::EntryKind;
 
 /// The kind of entry a hit is. The variants are declared in the order of
 /// their wire names, which is how hits of equal score are ordered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
+// The bindings call it `HitKind`; JSON never carries a type's own name.
+#[serde(rename = "HitKind")]
 pub enum Kind {
     Directory,
     File,
@@ -50,7 +52,7 @@ impl From<EntryKind> for Kind {
 }
 
 /// The group the UI files a hit under, and filters by.
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, Eq, Hash, PartialEq)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, Eq, Hash, PartialEq, specta::Type)]
 pub enum Category {
     #[serde(rename = "directory", alias = "folder")]
     Directory,

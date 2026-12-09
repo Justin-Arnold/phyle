@@ -13,4 +13,4 @@ pub mod tools;
 mod xdg;
 
 pub use apps::AppChoices;
-pub use edit_sync::EditSync;
+pub use edit_sync::{EditSync, EditSyncDone, EditSyncFailed, SyncReport};

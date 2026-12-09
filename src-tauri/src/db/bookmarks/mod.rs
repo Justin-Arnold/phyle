@@ -25,7 +25,7 @@ pub(super) use seed::{seed_bookmarks, seed_group};
 const DEFAULT_GROUP: &str = "favorites";
 const DEFAULT_ICON: &str = "folder";
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Bookmark {
     pub id: String,
@@ -41,7 +41,7 @@ pub struct Bookmark {
 }
 
 /// A bookmark to add. Blank or missing values get defaults.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct NewBookmark {
     pub group_id: Option<String>,
