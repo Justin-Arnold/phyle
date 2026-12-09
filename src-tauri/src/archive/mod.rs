@@ -19,6 +19,7 @@ mod uri;
 mod tests;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
 use crate::error::{Error, ErrorKind, Result};
 use crate::model::{Entry, EntryDetails};
@@ -54,7 +55,12 @@ impl ArchiveRef {
 
     /// The entry's children, when it is a folder.
     pub fn list(&self) -> Result<Vec<Entry>> {
-        browse::list(self)
+        browse::list(self, &AtomicBool::new(false))
+    }
+
+    /// [`ArchiveRef::list`], given up with `Cancelled` once `stop` is set.
+    pub fn list_until(&self, stop: &AtomicBool) -> Result<Vec<Entry>> {
+        browse::list(self, stop)
     }
 
     pub fn details(&self) -> Result<EntryDetails> {

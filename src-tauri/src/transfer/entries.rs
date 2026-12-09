@@ -11,23 +11,10 @@ use crate::copier::Symlinks;
 use crate::error::{Error, ErrorKind, Result};
 use crate::jobs;
 use crate::location::Location;
-use crate::model::{Entry, EntryDetails};
+use crate::model::EntryDetails;
 use crate::paths;
 use crate::provider::{self, Role};
 use crate::remote::{RemoteRef, Remotes};
-
-/// The entries of a local folder, a folder inside an archive, or a remote
-/// folder.
-pub async fn list(
-    remotes: &Remotes,
-    path: String,
-    sudo_password: Option<String>,
-) -> Result<Vec<Entry>> {
-    provider::open(remotes, &path, sudo_password, Role::Browse)
-        .await?
-        .list()
-        .await
-}
 
 /// Whether every path in `paths` is on the same device or remote as
 /// `target_directory`. Archive entries never are.

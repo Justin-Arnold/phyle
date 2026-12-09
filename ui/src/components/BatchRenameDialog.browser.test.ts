@@ -11,6 +11,7 @@ import { useJobs } from '@/stores/jobs';
 import { useNotices } from '@/stores/notices';
 import '@/theme/app.css';
 import BatchRenameDialog from './BatchRenameDialog.vue';
+import { answerListing } from '@/testing/listing';
 
 const FOLDER = '/home/test/photos';
 
@@ -50,7 +51,7 @@ class FakeFolder {
       case 'entry_rename':
         return this.gate ? this.gate.then(() => this.rename(args)) : this.rename(args);
       case 'folder_list':
-        return [...this.names].map((name) => entryOf(name));
+        return answerListing(args, [...this.names].map((name) => entryOf(name)));
       case 'tags_list':
         return {};
       case 'journal_put':

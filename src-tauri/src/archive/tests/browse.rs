@@ -357,3 +357,24 @@ fn zip_entries_written_here_carry_the_dos_epoch_timestamp() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_stopped_listing_gives_up_reading_the_archive() {
+    let root = test_root("stopped-listing");
+    let _ = fs::remove_dir_all(&root);
+    let archive_path = write_two_file_zip(&root);
+    let archive_root = ArchiveRef::parse(&root_uri(&archive_path)).expect("parse archive root uri");
+
+    let error = archive_root
+        .list_until(&std::sync::atomic::AtomicBool::new(true))
+        .expect_err("a stopped listing fails");
+    assert_eq!(error.kind, ErrorKind::Cancelled);
+    assert_eq!(error.message, "The listing was stopped.");
+
+    let listed = archive_root
+        .list_until(&std::sync::atomic::AtomicBool::new(false))
+        .expect("an unstopped listing reads the archive");
+    assert_eq!(listed.len(), 2);
+
+    let _ = fs::remove_dir_all(&root);
+}

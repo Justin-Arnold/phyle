@@ -18,6 +18,7 @@ import {
 import type { Entry } from '@/model/entry';
 import { findJob } from '@/model/jobs';
 import { nameOf, parseLocation } from '@/model/paths';
+import { folderSource } from '@/sources';
 import { useJobs } from './jobs';
 import { useNotices } from './notices';
 import { canChange, useOperations } from './operations';
@@ -77,7 +78,7 @@ export const useBatchRename = defineStore('batchRename', () => {
   /** Lists the folder again; if that fails, the pane's names are all there is. */
   async function relist(folder: string): Promise<void> {
     try {
-      const listing = await call(commands.folderList(folder, null));
+      const listing = await folderSource().list(folder);
       if (request.value?.folder === folder) {
         listed.value = listing.map((entry) => entry.name);
       }

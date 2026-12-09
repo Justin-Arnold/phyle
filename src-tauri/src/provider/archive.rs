@@ -5,6 +5,9 @@
 //! archives are read-only. Copying out keeps its own code
 //! ([`ArchiveRef::extract_to`]).
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use futures::stream::{self, StreamExt};
 
@@ -15,6 +18,15 @@ use crate::jobs;
 use crate::model::EntryDetails;
 
 pub struct Archive;
+
+/// Sets its flag when dropped.
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
 
 impl Archive {
     fn entry(inner: &str) -> Result<ArchiveRef> {
@@ -36,7 +48,11 @@ impl Provider for Archive {
 
     async fn list(&self, inner: &str) -> Result<Listing<'_>> {
         let entry = Self::entry(inner)?;
-        let entries = jobs::blocking(move || entry.list()).await?;
+        // The children are known only once the whole archive is read, so
+        // they come as one batch. A listing dropped before then stops the read.
+        let stop = Arc::new(AtomicBool::new(false));
+        let _stop_on_drop = StopOnDrop(stop.clone());
+        let entries = jobs::blocking(move || entry.list_until(&stop)).await?;
         Ok(stream::once(async { Ok(entries) }).boxed())
     }
 

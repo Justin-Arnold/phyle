@@ -15,6 +15,16 @@ use crate::error::Result;
 use crate::model::{Entry, EntryDetails};
 use crate::paths;
 
+/// The entries of the local folder `path`, unsorted, handed to `send` `batch`
+/// at a time as they're read. It stops early once `send` returns false.
+pub(crate) fn list_each(
+    path: &str,
+    batch: usize,
+    send: impl FnMut(Vec<Entry>) -> bool,
+) -> Result<()> {
+    read::each(&paths::expand(path)?, batch, send)
+}
+
 /// Local items as the current user. Every path is trimmed and `~` expanded
 /// first.
 #[derive(Debug, Default, Clone, Copy)]

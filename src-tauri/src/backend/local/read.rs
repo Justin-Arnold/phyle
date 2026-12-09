@@ -80,6 +80,24 @@ pub(super) fn entry_at(path: &Path) -> Result<Entry> {
 /// mount, a permission error) still lists, carrying its error, so it doesn't
 /// blank the whole folder.
 pub(super) fn list(folder: &Path) -> Result<Vec<Entry>> {
+    let mut entries = Vec::new();
+    each(folder, usize::MAX, |batch| {
+        entries.extend(batch);
+        true
+    })?;
+
+    sort_listing(&mut entries);
+    Ok(entries)
+}
+
+/// The entries of `folder` in the order the disk gives them, handed to `send`
+/// `batch` at a time, as [`list`] reads them. It stops early once `send`
+/// returns false.
+pub(super) fn each(
+    folder: &Path,
+    batch: usize,
+    mut send: impl FnMut(Vec<Entry>) -> bool,
+) -> Result<()> {
     let metadata = fs::metadata(folder)
         .map_err(|error| Error::io("Unable to read directory metadata", folder, error))?;
 
@@ -92,13 +110,18 @@ pub(super) fn list(folder: &Path) -> Result<Vec<Entry>> {
 
     let children = fs::read_dir(folder)
         .map_err(|error| Error::io("Unable to list directory", folder, error))?;
-    let mut entries = children
-        .flatten()
-        .map(|child| entry_at(&child.path()).unwrap_or_else(|error| unreadable(&child, error)))
-        .collect::<Vec<_>>();
+    let mut held = Vec::new();
+    for child in children.flatten() {
+        held.push(entry_at(&child.path()).unwrap_or_else(|error| unreadable(&child, error)));
+        if held.len() >= batch && !send(std::mem::take(&mut held)) {
+            return Ok(());
+        }
+    }
 
-    sort_listing(&mut entries);
-    Ok(entries)
+    if !held.is_empty() {
+        send(held);
+    }
+    Ok(())
 }
 
 /// Everything known about `path`, a symlink described by its target when

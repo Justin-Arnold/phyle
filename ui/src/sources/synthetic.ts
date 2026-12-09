@@ -1,5 +1,5 @@
 import type { Entry } from '@/model/entry';
-import { SYNTHETIC_ROOT, type FolderSource } from './folderSource';
+import { SYNTHETIC_ROOT, gather, oneBatch, type FolderSource } from './folderSource';
 
 /** The generated folders, by name under `SYNTHETIC_ROOT`, and their sizes. */
 export const SYNTHETIC_FOLDERS: Readonly<Record<string, number>> = {
@@ -63,22 +63,25 @@ function rootListing(): Entry[] {
 export function syntheticSource(): FolderSource {
   const cache = new Map<string, Entry[]>();
 
+  async function listed(path: string): Promise<Entry[]> {
+    const cached = cache.get(path);
+    if (cached) {
+      return cached;
+    }
+    const name = path.slice(SYNTHETIC_ROOT.length + 1);
+    const count = SYNTHETIC_FOLDERS[name];
+    const listing = path === SYNTHETIC_ROOT ? rootListing() : count === undefined ? [] : syntheticListing(path, count);
+    cache.set(path, listing);
+    return listing;
+  }
+
   return {
     async home() {
       return SYNTHETIC_ROOT;
     },
-    async list(path) {
-      const cached = cache.get(path);
-      if (cached) {
-        return cached;
-      }
-      const name = path.slice(SYNTHETIC_ROOT.length + 1);
-      const count = SYNTHETIC_FOLDERS[name];
-      const listing =
-        path === SYNTHETIC_ROOT ? rootListing() : count === undefined ? [] : syntheticListing(path, count);
-      cache.set(path, listing);
-      return listing;
-    },
+    stream: (path, _sudoPassword, onBatch) => oneBatch(path, () => listed(path), onBatch),
+    list: (path, _sudoPassword, options = {}) =>
+      gather((onBatch) => oneBatch(path, () => listed(path), onBatch), options.signal),
     async watch() {},
     onChanged() {
       return () => {};

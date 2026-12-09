@@ -19,6 +19,7 @@ pub mod archive;
 pub mod at;
 pub mod dal;
 pub mod disk;
+pub mod listing;
 pub mod object;
 pub mod recent;
 pub mod registry;

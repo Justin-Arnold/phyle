@@ -58,6 +58,7 @@ use desktop::FolderWatch;
 use jobs::Jobs;
 use launch::EditSync;
 use preview::MediaServer;
+use provider::listing::Listings;
 use remote::Remotes;
 use search::NameIndex;
 
@@ -66,6 +67,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(Remotes::default())
+        .manage(Listings::default())
         .manage(EditSync::default())
         .manage(NameIndex::default())
         .manage(Jobs::default())

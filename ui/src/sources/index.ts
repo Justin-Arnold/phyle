@@ -3,7 +3,7 @@ import type { FolderSource } from './folderSource';
 import { backendSource } from './backend';
 import { syntheticSource } from './synthetic';
 
-export { SYNTHETIC_ROOT, type FolderSource } from './folderSource';
+export { SYNTHETIC_ROOT, type BatchListener, type FolderSource, type Listing, type ListOptions } from './folderSource';
 
 let source: FolderSource | null = null;
 

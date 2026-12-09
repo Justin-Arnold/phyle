@@ -232,3 +232,32 @@ fn a_listing_puts_folders_first_then_sorts_names_ignoring_case() {
 
     assert_eq!(names, vec!["apple", "Zoo", "a", "B", "b", "0-dangling"]);
 }
+
+#[test]
+fn a_folder_is_read_a_batch_at_a_time_until_told_to_stop() {
+    let root = Scratch::new("read-in-batches");
+    for number in 0..600 {
+        fs::write(root.join(format!("{number}.txt")), "").expect("write a file");
+    }
+    let path = root.to_string_lossy().into_owned();
+
+    let mut sizes = Vec::new();
+    crate::backend::local::list_each(&path, 256, |batch| {
+        sizes.push(batch.len());
+        true
+    })
+    .expect("read the folder");
+    assert_eq!(sizes, [256, 256, 88]);
+
+    let mut calls = 0;
+    crate::backend::local::list_each(&path, 256, |_| {
+        calls += 1;
+        false
+    })
+    .expect("a stopped read isn't an error");
+    assert_eq!(calls, 1, "reading stopped after the first batch");
+
+    let file = root.join("0.txt").to_string_lossy().into_owned();
+    let error = crate::backend::local::list_each(&file, 256, |_| true).expect_err("not a folder");
+    assert_eq!(error.kind, ErrorKind::NotAFolder);
+}

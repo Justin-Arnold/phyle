@@ -18,10 +18,11 @@ const editRequest = ref(0);
 
 const isActive = computed(() => workspace.activePane === props.paneId);
 
+const itemCount = (count: number) => (count === 1 ? '1 item' : `${count.toLocaleString()} items`);
+
 /** The item count and the files' total size, and with a selection, how many and how big. */
 const status = computed(() => {
-  const count = pane.visible.length;
-  const items = count === 1 ? '1 item' : `${count.toLocaleString()} items`;
+  const items = itemCount(pane.visible.length);
   const picked = pane.selection.picked;
   let total = 0;
   let selected = 0;
@@ -40,6 +41,9 @@ const status = computed(() => {
   const size = selected > 0 ? `, ${formatSize(selected)} of ${formatSize(total)}` : '';
   return `${picked.size.toLocaleString()} of ${items} selected${size}`;
 });
+
+/** While a folder is still arriving, how much of it has come. */
+const loadingText = computed(() => (pane.streaming ? `Loading… ${itemCount(pane.visible.length)}` : 'Loading…'));
 
 function openTyped(path: string): void {
   void pane.open(path);
@@ -89,7 +93,7 @@ function onEditing(on: boolean): void {
       @edit-path="editRequest += 1"
     />
     <footer class="flex h-7 shrink-0 items-center px-3 text-xs text-fg-faint">
-      {{ pane.loading ? 'Loading…' : status }}
+      {{ pane.loading ? loadingText : status }}
     </footer>
   </section>
 </template>

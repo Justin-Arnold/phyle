@@ -35,7 +35,7 @@ import {
   reconcileSelection,
   type Selection,
 } from '@/model/selection';
-import { sortEntries, type SortDirection, type SortKey } from '@/model/sorting';
+import { mergeSorted, sortEntries, type SortDirection, type SortKey } from '@/model/sorting';
 import {
   activateTab,
   addTab,
@@ -49,7 +49,7 @@ import {
   type TabOrder,
 } from '@/model/tabs';
 import { emptyTypeAhead, typeAhead, type TypeAheadState } from '@/model/typeAhead';
-import { folderSource, SYNTHETIC_ROOT } from '@/sources';
+import { folderSource, SYNTHETIC_ROOT, type Listing } from '@/sources';
 import { useDrives } from './drives';
 import { useNotices } from './notices';
 import { useSettings } from './settings';
@@ -89,6 +89,10 @@ interface TabState {
   location: string;
   entries: readonly Entry[];
   loading: boolean;
+  /** The tab shows the folder being listed while more of it is still coming. */
+  streaming: boolean;
+  /** Counts the listings of the tab's folder that finished, for views that list along with it. */
+  listed: number;
   error: string | null;
   /** The folder refused access, and sudo may be offered for it. */
   denied: boolean;
@@ -116,6 +120,10 @@ interface Tab {
   latestRequest: number;
   /** The latest listing asked for each open folder, so an older answer is dropped. */
   folderRequests: Map<string, number>;
+  /** The listing of the tab's folder under way, stopped when the tab moves on. */
+  listing: Listing | null;
+  /** The listings of open folders under way, stopped when the folder closes. */
+  folderListings: Map<string, AbortController>;
   typed: TypeAheadState;
   lastShownAt: number;
   scrollTop: number;
@@ -126,6 +134,19 @@ interface Tab {
 }
 
 let tabCounter = 0;
+
+/** Whether `listing` is `before` with more entries after it. */
+function extendsListing(listing: readonly Entry[], before: readonly Entry[]): boolean {
+  if (listing.length <= before.length || before.length === 0) {
+    return false;
+  }
+  for (let index = 0; index < before.length; index += 1) {
+    if (listing[index] !== before[index]) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /**
  * `path` as a pane keeps it, with a leading `~` expanded. The backend lists
@@ -178,13 +199,29 @@ function definePane(id: PaneId) {
         history: seed.history ?? null,
         view: seed.view ?? settings.settings.defaultView,
         expanded: noFolders,
+        streaming: false,
+        listed: 0,
       });
       // Each tab sorts and filters its own listing; the scope is stopped when it closes.
       const scope = effectScope(true);
       const derived = scope.run(() => {
         // Sorting is the costly step, so filtering works on the sorted list and
         // a keystroke in the filter never sorts again.
-        const sorted = computed(() => sortEntries(state.entries, state.sortKey, state.sortDirection));
+        // A folder arriving in batches only grows, so each batch is merged into the
+        // order already worked out rather than the whole listing sorted again.
+        let lastSort: { input: readonly Entry[]; key: SortKey; direction: SortDirection; output: Entry[] } | null = null;
+        const sorted = computed(() => {
+          const input = state.entries;
+          const key = state.sortKey;
+          const direction = state.sortDirection;
+          const last = lastSort;
+          const output =
+            last !== null && last.key === key && last.direction === direction && extendsListing(input, last.input)
+              ? mergeSorted(last.output, input.slice(last.input.length), key, direction)
+              : sortEntries(input, key, direction);
+          lastSort = { input, key, direction, output };
+          return output;
+        });
         // Each open folder's items sort the same way, once per listing and order.
         const sortedFolders = new WeakMap<readonly Entry[], { key: string; entries: readonly Entry[] }>();
         const sortedIn = (folder: string): readonly Entry[] | null | undefined => {
@@ -224,6 +261,8 @@ function definePane(id: PaneId) {
         ...derived,
         latestRequest: 0,
         folderRequests: new Map(),
+        listing: null,
+        folderListings: new Map(),
         typed: emptyTypeAhead,
         lastShownAt: Date.now(),
         scrollTop: 0,
@@ -256,7 +295,12 @@ function definePane(id: PaneId) {
       tab.state.selection = reconcileSelection(tab.state.selection, before, tab.paths.value);
     }
 
-    /** Lists `path` into `tab`; with `sudoPassword`, through sudo, and a refused password is thrown. */
+    /**
+     * Lists `path` into `tab`; with `sudoPassword`, through sudo, and a refused
+     * password is thrown. A new folder shows from its first batch and fills in
+     * as the rest arrives; a reload of the folder shown is swapped in whole.
+     * Resolves once the whole folder has arrived.
+     */
     async function openIn(
       tab: Tab,
       asked: string,
@@ -265,6 +309,8 @@ function definePane(id: PaneId) {
       mountTried = false,
     ): Promise<boolean> {
       const request = ++tab.latestRequest;
+      tab.listing?.stop();
+      tab.listing = null;
       const s = tab.state;
       s.loading = true;
       if (sudoPassword === null) {
@@ -272,35 +318,44 @@ function definePane(id: PaneId) {
         s.denied = false;
       }
       const path = await fullPath(asked);
-      try {
-        const listing = await folderSource().list(path, sudoPassword);
-        if (request !== tab.latestRequest) {
-          return false;
-        }
-        const arrived = performance.now();
+      if (request !== tab.latestRequest) {
+        return false;
+      }
+      const reload = path === s.location && s.entries.length > 0;
+      const gathered: Entry[] = [];
+      let switched = false;
+      let arrived = performance.now();
+      // The item the cursor goes to once it arrives, and the items picked again, for a let-go tab.
+      let want = options.focus;
+      let repick: readonly string[] = [];
+      // The selection set while placing the cursor is still ours: you haven't moved it since.
+      let placed: Selection | null = null;
+
+      const place = () => {
+        const paths = tab.paths.value;
+        const selection = createSelection(paths, want);
+        const existing = new Set(paths);
+        const picked = repick.filter((each) => existing.has(each));
+        placed = picked.length > 0 ? { ...selection, picked: new Set(picked) } : selection;
+        s.selection = placed;
+      };
+
+      // The tab moves to the folder: the first batch is here, or the folder is empty.
+      const switchTo = (first: readonly Entry[]) => {
         const restore = tab.dropped;
         tab.dropped = null;
-        if (path === s.location && s.entries.length > 0) {
-          changeList(tab, () => {
-            s.entries = listing;
-          });
-          // A reload of the folder reloads the folders open inside it too.
-          for (const folder of s.expanded.keys()) {
-            void loadFolder(tab, folder, { quiet: true });
-          }
-        } else if (path === s.location && restore) {
+        if (path === s.location && restore) {
           // A tab whose listing was let go gets its selection back.
-          s.entries = listing;
-          const existing = new Set(tab.paths.value);
-          const picked = restore.picked.filter((each) => existing.has(each));
-          s.selection = { ...createSelection(tab.paths.value, restore.focus ?? undefined), picked: new Set(picked) };
+          s.entries = first;
+          want = restore.focus ?? undefined;
+          repick = restore.picked;
         } else {
           const isNewFolder = path !== s.location || s.entries.length === 0;
           s.location = path;
           s.query = '';
+          stopFolderListings(tab);
           s.expanded = noFolders;
-          s.entries = listing;
-          s.selection = createSelection(tab.paths.value, options.focus);
+          s.entries = first;
           tab.typed = emptyTypeAhead;
           tab.scrollTop = 0;
           if (options.record !== false) {
@@ -309,10 +364,63 @@ function definePane(id: PaneId) {
           if (isNewFolder && inDesktopApp() && isRecordable(path)) {
             void call(commands.recentsPush(path, nameOf(path) || path)).catch(() => {});
           }
-          // The approved limit is for a 50,000-item folder; smaller ones are recorded apart.
-          void measureSpan(listing.length >= BIG_FOLDER ? 'open-folder' : 'open-small-folder', arrived);
           tab.elevated = false;
         }
+        if (sudoPassword !== null) {
+          s.error = null;
+          s.denied = false;
+        }
+        place();
+        switched = true;
+        s.streaming = true;
+      };
+
+      const onBatch = (batch: readonly Entry[]) => {
+        if (request !== tab.latestRequest) {
+          return;
+        }
+        arrived = performance.now();
+        if (reload) {
+          for (const entry of batch) {
+            gathered.push(entry);
+          }
+        } else if (!switched) {
+          switchTo(batch);
+        } else if (placed !== null && s.selection === placed) {
+          s.entries = s.entries.concat(batch);
+          place();
+        } else {
+          // You moved the cursor, so it stays on its item as rows arrive around it.
+          placed = null;
+          changeList(tab, () => {
+            s.entries = s.entries.concat(batch);
+          });
+        }
+      };
+
+      const listing = folderSource().stream(path, sudoPassword, onBatch);
+      tab.listing = listing;
+      try {
+        await listing.done;
+        if (request !== tab.latestRequest) {
+          return false;
+        }
+        if (reload) {
+          changeList(tab, () => {
+            s.entries = gathered;
+          });
+          // A reload of the folder reloads the folders open inside it too.
+          for (const folder of s.expanded.keys()) {
+            void loadFolder(tab, folder, { quiet: true });
+          }
+        } else {
+          if (!switched) {
+            switchTo([]);
+          }
+          // The approved limit is for a 50,000-item folder; smaller ones are recorded apart.
+          void measureSpan(s.entries.length >= BIG_FOLDER ? 'open-folder' : 'open-small-folder', arrived);
+        }
+        s.listed += 1;
         if (sudoPassword !== null) {
           tab.elevated = true;
           s.error = null;
@@ -324,8 +432,11 @@ function definePane(id: PaneId) {
         if (sudoPassword !== null && (code === 'sudo_rejected' || code === 'sudo_needs_password')) {
           throw failure;
         }
+        if (request !== tab.latestRequest || code === 'cancelled') {
+          return false;
+        }
         // A folder on a drive that isn't mounted: mount the drive and try once more.
-        if (code === 'missing' && !mountTried && request === tab.latestRequest && mountPointOf(path) !== null) {
+        if (code === 'missing' && !switched && !mountTried && mountPointOf(path) !== null) {
           if (await useDrives().mountFor(path)) {
             return openIn(tab, path, options, null, true);
           }
@@ -335,12 +446,14 @@ function definePane(id: PaneId) {
             // A folder opened with sudo can't reload without the password, so it keeps its listing.
             return false;
           }
+          // A listing that failed partway keeps the rows that came, under its error.
           s.error = failure instanceof Error ? failure.message : String(failure);
           s.denied = code === 'denied' && sudoAllowed([path]);
           if (path !== s.location) {
             // A folder that wouldn't open still becomes the tab's place, so the error shows where it belongs.
             s.location = path;
             s.entries = [];
+            stopFolderListings(tab);
             s.expanded = noFolders;
             s.selection = createSelection([]);
           }
@@ -349,8 +462,18 @@ function definePane(id: PaneId) {
       } finally {
         if (request === tab.latestRequest) {
           s.loading = false;
+          s.streaming = false;
+          tab.listing = null;
         }
       }
+    }
+
+    /** Stops the listings of every folder open in place in `tab`. */
+    function stopFolderListings(tab: Tab): void {
+      for (const controller of tab.folderListings.values()) {
+        controller.abort();
+      }
+      tab.folderListings.clear();
     }
 
     const open = (path: string, options: OpenOptions = {}) => openIn(active.value, path, options);
@@ -382,20 +505,28 @@ function definePane(id: PaneId) {
       const location = tab.state.location;
       const current = () =>
         tab.folderRequests.get(folder) === request && tab.state.location === location && tab.state.expanded.has(folder);
+      // A newer listing of the folder replaces this one; closing the folder or leaving its parent stops it.
+      tab.folderListings.get(folder)?.abort();
+      const controller = new AbortController();
+      tab.folderListings.set(folder, controller);
       try {
-        const listing = await folderSource().list(folder);
+        const listing = await folderSource().list(folder, null, { signal: controller.signal });
         if (current()) {
           changeList(tab, () => {
             tab.state.expanded = new Map(tab.state.expanded).set(folder, listing);
           });
         }
       } catch (failure) {
-        if (current()) {
+        if (current() && !(failure instanceof PhyleError && failure.code === 'cancelled')) {
           closeFolder(tab, folder);
           if (!options.quiet) {
             const reason = failure instanceof Error ? failure.message : String(failure);
             useNotices().show(`Couldn’t open “${nameOf(folder) || folder}”: ${reason}`, 'error');
           }
+        }
+      } finally {
+        if (tab.folderListings.get(folder) === controller) {
+          tab.folderListings.delete(folder);
         }
       }
     }
@@ -411,6 +542,12 @@ function definePane(id: PaneId) {
       for (const open of tab.folderRequests.keys()) {
         if (!s.expanded.has(open)) {
           tab.folderRequests.delete(open);
+        }
+      }
+      for (const [open, controller] of tab.folderListings) {
+        if (!s.expanded.has(open)) {
+          controller.abort();
+          tab.folderListings.delete(open);
         }
       }
       // The cursor was on something now hidden, so it goes to the folder that held it.
@@ -658,6 +795,10 @@ function definePane(id: PaneId) {
     function disposeTab(tabId: string): void {
       const tab = tabs.get(tabId);
       if (tab) {
+        tab.latestRequest += 1;
+        tab.listing?.stop();
+        tab.listing = null;
+        stopFolderListings(tab);
         tab.scope.stop();
         tabs.delete(tabId);
       }
@@ -747,6 +888,10 @@ function definePane(id: PaneId) {
       location: computed(() => state.value.location),
       entries: computed(() => state.value.entries),
       loading: computed(() => state.value.loading),
+      /** The folder shown is still arriving. */
+      streaming: computed(() => state.value.streaming),
+      /** Counts the finished listings of the folder shown. */
+      listed: computed(() => state.value.listed),
       error: computed(() => state.value.error),
       denied: computed(() => state.value.denied),
       sortKey: computed(() => state.value.sortKey),

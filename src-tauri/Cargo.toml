@@ -72,6 +72,10 @@ notify = "6"
 sevenz-rust2 = { version = "0.20.2", features = ["deflate", "lz4", "zstd", "brotli"] }
 trash = "5.2.6"
 
+
+[dev-dependencies]
+# Paused time for the listing tests.
+tokio = { version = "1", features = ["macros", "rt", "test-util"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 gdk = "0.18.2"
 gtk = "0.18.2"

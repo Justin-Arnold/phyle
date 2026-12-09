@@ -65,6 +65,47 @@ export function sortEntries<T extends SortableEntry>(
   return rows.map((row) => row.entry);
 }
 
+/**
+ * `sorted`, a list `sortEntries` gave, with `added` sorted in: the same order
+ * `sortEntries` gives the two together, `added` after `sorted` where the key
+ * can't tell them apart. Only `added` is sorted, so a folder arriving in
+ * batches isn't sorted again whole for each one.
+ */
+export function mergeSorted<T extends SortableEntry>(
+  sorted: readonly T[],
+  added: readonly T[],
+  key: SortKey,
+  direction: SortDirection,
+): T[] {
+  const sign = directionSign(direction);
+  const incoming = sortEntries(added, key, direction);
+  const merged: T[] = [];
+  let at = 0;
+  let next = 0;
+  let current = sorted[0] === undefined ? null : toRow(sorted[0], key);
+  let arriving = incoming[0] === undefined ? null : toRow(incoming[0], key);
+  while (current !== null && arriving !== null) {
+    if (compareRows(current, arriving, key, sign) <= 0) {
+      merged.push(current.entry);
+      at += 1;
+      const following = sorted[at];
+      current = following === undefined ? null : toRow(following, key);
+    } else {
+      merged.push(arriving.entry);
+      next += 1;
+      const following = incoming[next];
+      arriving = following === undefined ? null : toRow(following, key);
+    }
+  }
+  for (; at < sorted.length; at += 1) {
+    merged.push(sorted[at] as T);
+  }
+  for (; next < incoming.length; next += 1) {
+    merged.push(incoming[next] as T);
+  }
+  return merged;
+}
+
 /** An entry with what its comparisons read worked out once. */
 interface SortRow<T extends SortableEntry> {
   readonly entry: T;

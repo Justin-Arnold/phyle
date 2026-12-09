@@ -28,6 +28,8 @@ pub enum ErrorKind {
     Denied,
     /// Any other filesystem or I/O failure.
     Io,
+    /// Nothing came back for too long, so the operation was given up.
+    TimedOut,
     /// The item, program or folder looked for does not exist.
     Missing,
     /// Something already exists where the new item would go.
@@ -125,6 +127,7 @@ impl ErrorKind {
             Self::Partial => "partial",
             Self::Denied => "denied",
             Self::Io => "io",
+            Self::TimedOut => "timed_out",
             Self::Missing => "missing",
             Self::Exists => "exists",
             Self::TypeConflict => "type_conflict",
@@ -280,11 +283,12 @@ mod tests {
 
     /// Every kind, in declaration order. The test below checks this list
     /// against the enum itself, so a new kind can't be left out.
-    const ALL_KINDS: [ErrorKind; 46] = [
+    const ALL_KINDS: [ErrorKind; 47] = [
         ErrorKind::Cancelled,
         ErrorKind::Partial,
         ErrorKind::Denied,
         ErrorKind::Io,
+        ErrorKind::TimedOut,
         ErrorKind::Missing,
         ErrorKind::Exists,
         ErrorKind::TypeConflict,

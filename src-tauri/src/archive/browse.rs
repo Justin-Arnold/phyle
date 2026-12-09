@@ -5,6 +5,7 @@
 use std::collections::btree_map::{BTreeMap, Entry as Slot};
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::entry::{self, Info};
 use super::error;
@@ -29,7 +30,9 @@ pub(super) fn browsable(file: &Path) -> Result<PackFormat> {
     PackFormat::from_path(file).ok_or_else(|| error::not_browsable(file))
 }
 
-pub(super) fn list(at: &ArchiveRef) -> Result<Vec<Entry>> {
+/// The children of `at`, found by reading the whole archive. Setting `stop`
+/// gives the read up at the next item.
+pub(super) fn list(at: &ArchiveRef, stop: &AtomicBool) -> Result<Vec<Entry>> {
     let format = browsable(at.file())?;
     let mut children = Children {
         parent: at.inner(),
@@ -38,6 +41,9 @@ pub(super) fn list(at: &ArchiveRef) -> Result<Vec<Entry>> {
     };
 
     read::open(at.file(), format, Scope::Entry)?.scan(&mut visit(|item, _| {
+        if stop.load(Ordering::Relaxed) {
+            return Err(Error::new(ErrorKind::Cancelled, "The listing was stopped.").at(at.uri()));
+        }
         if let Some(info) = item.listed()? {
             children.place(info);
         }

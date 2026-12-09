@@ -10,6 +10,7 @@ import { usePermissions } from '@/stores/permissions';
 import '@/theme/app.css';
 import DialogHost from './DialogHost.vue';
 import PermissionsDialog from './PermissionsDialog.vue';
+import { answerListing } from '@/testing/listing';
 
 interface Call {
   readonly cmd: string;
@@ -134,7 +135,7 @@ beforeEach(() => {
       case 'drives_list':
         return drives;
       case 'folder_list':
-        return [];
+        return answerListing(args, []);
       default:
         return null;
     }

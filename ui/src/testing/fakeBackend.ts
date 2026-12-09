@@ -7,6 +7,7 @@ import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
 import type { BatchItem_Deserialize, ErrorKind, ItemReport_Serialize } from '@/api/bindings';
 import { nameOf, parentOf } from '@/model/paths';
+import type { ListingChannel } from './listing';
 
 export interface FakeItem {
   kind: 'directory' | 'file';
@@ -69,6 +70,25 @@ export class FakeBackend {
   remotes: FakeRemote[] = [];
   /** The URL the media server gives for a file, by its path; any other gets a one-pixel picture. */
   readonly mediaUrls = new Map<string, string>();
+  /** How many entries a listing sends at a time; 0 sends a folder in one batch. */
+  listingBatch = 0;
+  /** How long a listing waits before each batch, in milliseconds. */
+  listingDelay = 0;
+  /** Folders whose listing sends its entries and then waits, until it's stopped or `release` lets it finish. */
+  readonly hangingFolders = new Set<string>();
+  /** Folders whose listing fails after sending its entries, with the error it fails with. */
+  readonly failingFolders = new Map<string, { code: ErrorKind; message: string }>();
+  /** The listings stopped, by id. */
+  readonly stoppedListings = new Set<string>();
+  private readonly hung = new Map<string, () => void>();
+
+  /** Lets every waiting listing finish, and the folders' later listings too. */
+  release(): void {
+    this.hangingFolders.clear();
+    for (const resume of this.hung.values()) {
+      resume();
+    }
+  }
   private clock = 1_700_000_000;
   private ids = 0;
 
@@ -224,6 +244,43 @@ export class FakeBackend {
     }
   }
 
+  /** A folder's listing, sent through the call's channel as `listingBatch` and `listingDelay` say. */
+  private async list(args: Record<string, unknown>): Promise<null> {
+    const path = args.path as string;
+    const id = args.listing as string;
+    const channel = args.batches as ListingChannel;
+    const wait = () =>
+      this.listingDelay > 0 ? new Promise((resolve) => setTimeout(resolve, this.listingDelay)) : Promise.resolve();
+    await wait();
+    if (!this.items.has(path)) {
+      return fail('missing', `No such folder: ${path}`, path);
+    }
+    const entries = this.childrenOf(path).map((child) => this.entry(child));
+    const size = this.listingBatch > 0 ? this.listingBatch : Math.max(entries.length, 1);
+    for (let start = 0; start < entries.length; start += size) {
+      if (start > 0) {
+        await wait();
+      }
+      if (this.stoppedListings.has(id)) {
+        return fail('cancelled', 'The listing was stopped.', path);
+      }
+      channel.onmessage({ entries: entries.slice(start, start + size), done: false });
+    }
+    if (this.hangingFolders.has(path)) {
+      await new Promise<void>((resolve) => this.hung.set(id, resolve));
+      this.hung.delete(id);
+    }
+    if (this.stoppedListings.has(id)) {
+      return fail('cancelled', 'The listing was stopped.', path);
+    }
+    const failure = this.failingFolders.get(path);
+    if (failure) {
+      return fail(failure.code, failure.message, path);
+    }
+    channel.onmessage({ entries: [], done: true });
+    return null;
+  }
+
   private batch(cmd: 'items_copy' | 'items_move', args: Record<string, unknown>): unknown {
     const items = args.items as BatchItem_Deserialize[];
     const jobId = args.jobId as string | null;
@@ -288,12 +345,13 @@ export class FakeBackend {
     switch (cmd) {
       case 'folder_home':
         return this.home;
-      case 'folder_list': {
-        const path = args.path as string;
-        if (!this.items.has(path)) {
-          return fail('missing', `No such folder: ${path}`, path);
-        }
-        return this.childrenOf(path).map((child) => this.entry(child));
+      case 'folder_list':
+        return this.list(args);
+      case 'folder_list_stop': {
+        const id = args.listing as string;
+        this.stoppedListings.add(id);
+        this.hung.get(id)?.();
+        return null;
       }
       case 'entry_details':
         return { ...this.entry(args.path as string), createdAt: null, accessedAt: null, permissions: null };

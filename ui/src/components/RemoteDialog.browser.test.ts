@@ -8,6 +8,7 @@ import { usePane } from '@/stores/pane';
 import { useRemoteDialog } from '@/stores/remoteDialog';
 import '@/theme/app.css';
 import RemoteDialog from './RemoteDialog.vue';
+import { answerListing } from '@/testing/listing';
 
 interface Call {
   readonly cmd: string;
@@ -82,8 +83,9 @@ beforeEach(() => {
       case 'remote_save':
         return save(args.config as RemoteConfig_Deserialize);
       case 'drives_list':
-      case 'folder_list':
         return [];
+      case 'folder_list':
+        return answerListing(args, []);
       case 'watch_folders':
         return args.paths ?? [];
       default:

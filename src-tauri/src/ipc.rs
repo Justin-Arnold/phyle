@@ -17,6 +17,7 @@ pub fn builder() -> Builder<Wry> {
     Builder::<Wry>::new()
         .commands(collect_commands![
             api::files::folder_list,
+            api::files::folder_list_stop,
             api::files::folder_home,
             api::files::folder_create,
             api::files::file_create,

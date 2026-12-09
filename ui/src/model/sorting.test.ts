@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Entry, EntryKind } from './entry';
-import { compareEntries, compareNames, sortEntries, type SortDirection, type SortKey } from './sorting';
+import { compareEntries, compareNames, mergeSorted, sortEntries, type SortDirection, type SortKey } from './sorting';
 
 function entry(
   name: string,
@@ -195,6 +195,41 @@ describe('sortEntries', () => {
         expect(sortEntries(listing, key, direction), `${key} ${direction}`).toEqual(expected);
       }
     }
+  });
+});
+
+describe('mergeSorted', () => {
+  const kinds: EntryKind[] = ['directory', 'file', 'symlink', 'other'];
+  const listing: Entry[] = [];
+  for (let index = 0; index < 300; index += 1) {
+    listing.push(
+      entry(`${['b', 'A', 'c', 'file', 'File'][index % 5]}${index % 17}${['', '.txt', '.JPG'][index % 3]}`, kinds[index % 4], {
+        size: index % 7 === 0 ? null : index % 13,
+        modifiedAt: index % 5 === 0 ? null : index % 9,
+      }),
+    );
+  }
+
+  it('gives the order sortEntries gives the whole, batch after batch, for every key and direction', () => {
+    for (const key of KEYS) {
+      for (const direction of DIRECTIONS) {
+        let sorted: Entry[] = [];
+        for (let start = 0; start < listing.length; start += 37) {
+          sorted = mergeSorted(sorted, listing.slice(start, start + 37), key, direction);
+          expect(sorted, `${key} ${direction} after ${start}`).toEqual(
+            sortEntries(listing.slice(0, start + 37), key, direction),
+          );
+        }
+      }
+    }
+  });
+
+  it('handles empty sides and leaves its inputs as they were', () => {
+    const sorted = sortEntries(listing.slice(0, 10), 'name', 'asc');
+    const before = [...sorted];
+    expect(mergeSorted(sorted, [], 'name', 'asc')).toEqual(sorted);
+    expect(mergeSorted([], listing.slice(0, 10), 'name', 'asc')).toEqual(sorted);
+    expect(sorted).toEqual(before);
   });
 });
 

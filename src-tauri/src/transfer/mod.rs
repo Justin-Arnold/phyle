@@ -26,7 +26,7 @@ use crate::location::Location;
 
 pub use copy_move::{copy, relocate};
 pub use delete::{delete, restore};
-pub use entries::{chmod, create_file, create_folder, details, list, rename, same_device};
+pub use entries::{chmod, create_file, create_folder, details, rename, same_device};
 
 /// One item of a copy or move batch, as the UI sends it.
 #[derive(Debug, Clone, Deserialize, specta::Type)]

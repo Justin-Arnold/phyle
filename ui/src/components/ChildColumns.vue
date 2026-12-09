@@ -1,5 +1,5 @@
 <script setup vapor lang="ts">
-import { computed, shallowRef, watch } from 'vue';
+import { computed, onBeforeUnmount, shallowRef, watch } from 'vue';
 import { activeDrag } from '@/interaction/drag';
 import type { Entry } from '@/model/entry';
 import { visibleEntries } from '@/model/filter';
@@ -33,11 +33,22 @@ const columns = shallowRef<readonly Column[]>([]);
 /** The most items a column shows; a bigger folder is better opened in the pane. */
 const COLUMN_LIMIT = 2_000;
 let request = 0;
+/** Stops the column listings under way. */
+let listings: AbortController | null = null;
+
+/** Stops the listings under way and gives the signal for the next ones. */
+function nextListings(): AbortSignal {
+  listings?.abort();
+  listings = new AbortController();
+  return listings.signal;
+}
+
+onBeforeUnmount(() => listings?.abort());
 
 /** A folder's items as the pane shows its own: in its order, hidden ones as the setting says. */
-async function listed(folder: string): Promise<{ entries: readonly Entry[]; error: string | null }> {
+async function listed(folder: string, signal: AbortSignal): Promise<{ entries: readonly Entry[]; error: string | null }> {
   try {
-    const listing = await folderSource().list(folder);
+    const listing = await folderSource().list(folder, null, { signal });
     const sorted = sortEntries(listing, pane.sortKey, pane.sortDirection);
     return { entries: visibleEntries(sorted, { showHidden: settings.settings.showHidden, query: '' }), error: null };
   } catch (failure) {
@@ -48,7 +59,7 @@ async function listed(folder: string): Promise<{ entries: readonly Entry[]; erro
 /** Opens `folder` as column `index`, closing the columns after it. */
 async function openColumn(index: number, folder: string): Promise<void> {
   const mine = ++request;
-  const { entries, error } = await listed(folder);
+  const { entries, error } = await listed(folder, nextListings());
   if (mine !== request) {
     return;
   }
@@ -61,6 +72,7 @@ watch(
   () => (pane.focused?.kind === 'directory' ? pane.focused.path : null),
   (folder) => {
     request += 1;
+    listings?.abort();
     columns.value = [];
     if (folder !== null) {
       void openColumn(0, folder);
@@ -69,16 +81,19 @@ watch(
   { immediate: true },
 );
 
-// When the pane's folder reloads, so do the columns, each keeping its selection.
+// When the pane's folder has listed again, so do the columns, each keeping its
+// selection. A folder still arriving changes the pane's entries on every batch,
+// so the columns follow finished listings only.
 watch(
-  () => [pane.entries, pane.sortKey, pane.sortDirection, settings.settings.showHidden],
+  () => [pane.listed, pane.sortKey, pane.sortDirection, settings.settings.showHidden],
   async () => {
     const before = columns.value;
     if (before.length === 0) {
       return;
     }
     const mine = ++request;
-    const fresh = await Promise.all(before.map((column) => listed(column.folder)));
+    const signal = nextListings();
+    const fresh = await Promise.all(before.map((column) => listed(column.folder, signal)));
     if (mine !== request) {
       return;
     }
@@ -107,6 +122,7 @@ function onClick(event: MouseEvent, columnIndex: number, rowIndex: number): void
     void openColumn(columnIndex + 1, entry.path);
   } else {
     request += 1;
+    listings?.abort();
   }
 }
 

@@ -1,5 +1,5 @@
 <script setup vapor lang="ts">
-import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { commands, type EntryDetails_Serialize, type GitStatus_Serialize, type Sizes } from '@/api/bindings';
 import { call, PhyleError } from '@/api/call';
 import { inDesktopApp } from '@/api/window';
@@ -64,12 +64,17 @@ const checksumState = ref<'idle' | 'working' | 'failed'>('idle');
 const verifyText = ref('');
 const comparison = ref<string>('');
 let asked = 0;
+/** Stops the listing that counts a folder's items, when the subject moves on. */
+let counting: AbortController | null = null;
+onBeforeUnmount(() => counting?.abort());
 
 const settings_ = computed(() => settings.settings.dateFormat);
 const isLocal = (path: string) => parseLocation(path)?.kind === 'local';
 
 watch(subject, async (entry) => {
   const mine = ++asked;
+  counting?.abort();
+  counting = null;
   details.value = null;
   git.value = null;
   measured.value = {};
@@ -83,12 +88,13 @@ watch(subject, async (entry) => {
     return;
   }
   const path = entry.path;
+  const signal = entry.kind === 'directory' ? (counting = new AbortController()).signal : undefined;
   const [found, repository, items] = await Promise.all([
     call(commands.entryDetails(path, null)).catch(() => null),
     isLocal(path) ? call(commands.gitInfo(path)).catch(() => null) : Promise.resolve(null),
     entry.kind === 'directory'
       ? folderSource()
-          .list(path)
+          .list(path, null, { signal })
           .then((listing) => listing.length)
           .catch(() => null)
       : Promise.resolve(null),

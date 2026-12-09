@@ -232,3 +232,22 @@ fn a_memory_remote_without_rename_refuses_to_replace_but_writes_new_files() {
     assert_eq!(error.kind, ErrorKind::Unsupported);
     assert_eq!(run(memory.stat("new.txt")).unwrap().size, 4);
 }
+
+#[test]
+fn the_disk_hands_over_a_big_folder_in_batches() {
+    let root = Scratch::new("contract-disk-batches");
+    for number in 0..600 {
+        fs::write(root.join(format!("{number}.txt")), "").expect("write a file");
+    }
+    let disk = Disk::new(None);
+    let sizes: Vec<usize> = run(async {
+        disk.list(&root.to_string_lossy())
+            .await
+            .expect("list the folder")
+            .map_ok(|batch| batch.len())
+            .try_collect()
+            .await
+    })
+    .expect("read the listing");
+    assert_eq!(sizes, [256, 256, 88]);
+}

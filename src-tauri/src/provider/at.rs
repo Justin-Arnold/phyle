@@ -7,11 +7,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use futures::TryStreamExt;
+use futures::stream::{self, StreamExt};
+use futures::{future, TryStreamExt};
 
 use super::archive::Archive;
 use super::disk::Disk;
-use super::{object, transfer, Provider};
+use super::{listing, object, transfer, Provider};
 use crate::backend::sort_listing;
 use crate::error::{Error, ErrorKind, Result};
 use crate::location::Location;
@@ -127,23 +128,46 @@ impl<'a> At<'a> {
         }
     }
 
-    /// The folder's entries. A remote's come sorted as the UI shows them
-    /// and are kept for a moment.
+    /// The folder's entries, sorted as the UI shows them. A remote's are
+    /// kept for a moment.
     pub async fn list(&self) -> Result<Vec<Entry>> {
+        let mut entries = Vec::new();
+        self.list_to(|batch| {
+            entries.extend(batch);
+            Ok(())
+        })
+        .await?;
+        sort_listing(&mut entries);
+        Ok(entries)
+    }
+
+    /// The folder's entries in no particular order, handed to `send` in
+    /// batches as they arrive, at the pace [`listing::pace`] sets. A remote's
+    /// listing is kept for a moment once it's complete, and one still kept
+    /// comes at once.
+    pub async fn list_to(&self, mut send: impl FnMut(Vec<Entry>) -> Result<()>) -> Result<()> {
+        let uri = self.uri();
         let Some(remote) = &self.remote else {
-            return self.provider.list(&self.inner).await?.try_concat().await;
+            return listing::pace(self.provider.list(&self.inner), &uri, send).await;
         };
 
         let recent = self.remotes.recent();
         if let Some(entries) = recent.listing(remote) {
-            return Ok(entries);
+            // Kept entries go out in batches too, so a big folder isn't one message.
+            let kept = stream::once(future::ready(Ok(entries))).boxed();
+            return listing::pace(future::ready(Ok(kept)), &uri, send).await;
         }
 
         let changes = recent.changes(&remote.remote);
-        let mut entries: Vec<Entry> = self.provider.list(&self.inner).await?.try_concat().await?;
+        let mut entries = Vec::new();
+        listing::pace(self.provider.list(&self.inner), &uri, |batch| {
+            entries.extend(batch.iter().cloned());
+            send(batch)
+        })
+        .await?;
         sort_listing(&mut entries);
-        recent.keep_listing(remote, entries.clone(), changes);
-        Ok(entries)
+        recent.keep_listing(remote, entries, changes);
+        Ok(())
     }
 
     /// The item's details; a remote's are kept for a moment.

@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use futures::{future, StreamExt, TryStreamExt};
+use futures::{future, stream, StreamExt, TryStreamExt};
 use opendal::{EntryMode, ErrorKind as DalErrorKind, Metadata, Operator};
 
 use super::{object, occupied, Caps, Listing, Provider, ReadFile, Stat, Walked, WriteFile};
@@ -21,8 +21,31 @@ use crate::model::{Entry, EntryDetails, EntryKind};
 use crate::remote::{remote_root_uri, uri_for, RemoteConfig};
 use ssh::{Extra, Ssh};
 
-/// How many entries a listing hands over at a time.
+/// The most entries a listing hands over at a time. It hands over fewer when
+/// no more are ready yet.
 const LIST_BATCH: usize = 256;
+
+/// Entries that were ready together, as batches: each run of entries is one
+/// batch, and an error stays where it came, after the entries before it.
+fn batches(ready: Vec<Result<Entry>>) -> Vec<Result<Vec<Entry>>> {
+    let mut batches = Vec::new();
+    let mut held = Vec::new();
+    for item in ready {
+        match item {
+            Ok(entry) => held.push(entry),
+            Err(error) => {
+                if !held.is_empty() {
+                    batches.push(Ok(std::mem::take(&mut held)));
+                }
+                batches.push(Err(error));
+            }
+        }
+    }
+    if !held.is_empty() {
+        batches.push(Ok(held));
+    }
+    batches
+}
 
 pub struct Dal {
     remote: String,
@@ -132,8 +155,8 @@ impl Provider for Dal {
             .map_err(move |error| Error::new(ErrorKind::RemoteFailed, error.to_string()).at(&uri))
             .try_filter(move |entry| future::ready(!object::same(entry.path(), &folder)))
             .map_ok(|entry| entry_of(&self.remote, &entry))
-            .try_chunks(LIST_BATCH)
-            .map_err(|error| error.1)
+            .ready_chunks(LIST_BATCH)
+            .flat_map(|ready| stream::iter(batches(ready)))
             .boxed())
     }
 
@@ -460,4 +483,46 @@ fn under(root: &Path, inner: &str) -> Option<PathBuf> {
     }
 
     Some(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(name: &str) -> Entry {
+        Entry {
+            name: name.to_string(),
+            path: name.to_string(),
+            kind: EntryKind::File,
+            size: None,
+            modified_at: None,
+            is_hidden: false,
+            is_symlink: false,
+            is_readonly: false,
+            tag_color: None,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn entries_ready_together_keep_their_place_around_an_error() {
+        let ready = vec![
+            Ok(entry("a")),
+            Ok(entry("b")),
+            Err(Error::new(ErrorKind::RemoteFailed, "lost")),
+            Ok(entry("c")),
+        ];
+        let batches = batches(ready);
+        assert_eq!(batches.len(), 3);
+        let names = |batch: &Result<Vec<Entry>>| -> Vec<String> {
+            batch
+                .as_ref()
+                .map(|batch| batch.iter().map(|entry| entry.name.clone()).collect())
+                .unwrap_or_default()
+        };
+        assert_eq!(names(&batches[0]), ["a", "b"]);
+        assert!(batches[1].is_err());
+        assert_eq!(names(&batches[2]), ["c"]);
+        assert!(super::batches(Vec::new()).is_empty());
+    }
 }
