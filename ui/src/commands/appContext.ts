@@ -1,7 +1,3 @@
-import { commands } from '@/api/bindings';
-import { call } from '@/api/call';
-import { inDesktopApp } from '@/api/window';
-import { useNotices } from '@/stores/notices';
 import { useFolderCompare } from '@/stores/folderCompare';
 import { useHelp } from '@/stores/help';
 import { usePane } from '@/stores/pane';
@@ -26,7 +22,6 @@ export function appCommandContext(): AppCommandContext {
     openPalette: () => palette.show(),
     undo: () => void operations.undo(),
     redo: () => void operations.redo(),
-    chooseInterface: (ui) => void chooseInterface(ui),
     toggleSidebar: () => useLayout().toggleSidebar(),
     search: (match) => useSearch().show(match),
     showShortcuts: () => useHelp().showShortcuts(),
@@ -45,18 +40,4 @@ export function appCommandContext(): AppCommandContext {
     openSettings: () => useSettingsWindow().open(),
     compareFolders: () => useFolderCompare().open(usePane('left').location, usePane('right').location),
   };
-}
-
-/** Saves the interface to start in; Rust reads it at the next launch, and `PHYLE_UI` still wins. */
-async function chooseInterface(ui: 'next' | 'old'): Promise<void> {
-  const notices = useNotices();
-  if (!inDesktopApp()) {
-    return;
-  }
-  try {
-    await call(commands.prefsSave('ui:choice', ui));
-    notices.show(`Phyle opens in the ${ui === 'next' ? 'new' : 'old'} interface from its next launch.`);
-  } catch (failure) {
-    notices.failed('Couldn’t save the choice', failure);
-  }
 }

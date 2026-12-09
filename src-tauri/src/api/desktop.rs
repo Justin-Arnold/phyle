@@ -8,7 +8,7 @@ use crate::desktop::clipboard::{self, ClipboardFiles, ClipboardRequest};
 use crate::desktop::compare::{self, Comparison, Options};
 use crate::desktop::git::{self, GitStatus};
 use crate::desktop::size::{self, Sizes};
-use crate::desktop::{buttons, window, FolderWatch};
+use crate::desktop::{buttons, FolderWatch};
 use crate::error::Result;
 use crate::jobs::{JobCtx, Jobs};
 use crate::remote::Remotes;
@@ -71,11 +71,4 @@ pub async fn items_measure(
 #[specta::specta]
 pub fn button_layout() -> Option<String> {
     buttons::current()
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn app_quit(app: AppHandle) {
-    window::save(&app);
-    app.exit(0);
 }

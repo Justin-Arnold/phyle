@@ -52,10 +52,6 @@ export const commands = {
 	journalList: (options?: InvokeOptions) => typedError<JournalEntry_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("journal_list", undefined, options)),
 	journalPut: (entry: JournalUpdate_Deserialize, options?: InvokeOptions) => typedError<JournalEntry_Serialize, CommandError_Serialize>(__TAURI_INVOKE("journal_put", { entry }, options)),
 	journalPrune: (options?: InvokeOptions) => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("journal_prune", undefined, options)),
-	settingsLoad: (options?: InvokeOptions) => typedError<Value | null, CommandError_Serialize>(__TAURI_INVOKE("settings_load", undefined, options)),
-	settingsSave: (settings: Value, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("settings_save", { settings }, options)),
-	windowSizeLoad: (options?: InvokeOptions) => typedError<WindowSize | null, CommandError_Serialize>(__TAURI_INVOKE("window_size_load", undefined, options)),
-	windowSizeSave: (width: number | null, height: number | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("window_size_save", { width, height }, options)),
 	/**  The JSON saved under `key`, or `null` if nothing was saved there. */
 	prefsLoad: (key: PrefKey, options?: InvokeOptions) => typedError<Value | null, CommandError_Serialize>(__TAURI_INVOKE("prefs_load", { key }, options)),
 	/**  Replaces what is saved under `key` with `value`. */
@@ -79,7 +75,6 @@ export const commands = {
 	itemsMeasure: (paths: string[], jobId: string | null, options?: InvokeOptions) => typedError<Sizes, CommandError_Serialize>(__TAURI_INVOKE("items_measure", { paths, jobId }, options)),
 	/**  The desktop's window-button layout, such as `appmenu:close`. */
 	buttonLayout: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("button_layout", undefined, options),
-	appQuit: (options?: InvokeOptions) => __TAURI_INVOKE<void>("app_quit", undefined, options),
 	remoteSave: (config: RemoteConfig_Deserialize, options?: InvokeOptions) => typedError<RemoteInfo_Serialize, CommandError_Serialize>(__TAURI_INVOKE("remote_save", { config }, options)),
 	remoteDelete: (id: string, options?: InvokeOptions) => typedError<boolean, CommandError_Serialize>(__TAURI_INVOKE("remote_delete", { id }, options)),
 	remoteTest: (id: string, options?: InvokeOptions) => typedError<RemoteInfo_Serialize, CommandError_Serialize>(__TAURI_INVOKE("remote_test", { id }, options)),
@@ -968,12 +963,10 @@ export type Perms_Serialize = {
  *  own command.
  */
 export type PrefKey = 
-/**  The new UI's settings. */
+/**  The UI's settings. */
 "ui:settings" | 
-/**  The new UI's session: its tabs, layout and workspaces. */
-"ui:session" | 
-/**  Which UI the window opens: `"old"` or `"next"`. */
-"ui:choice";
+/**  The UI's session: its tabs, layout and workspaces. */
+"ui:session";
 
 /**  The start of a text file. */
 export type PreviewText = {
@@ -1276,12 +1269,6 @@ export type TagShift = {
 };
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
-
-export type WindowSize = {
-	width: number | null,
-	height: number | null,
-	savedAt: number,
-};
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

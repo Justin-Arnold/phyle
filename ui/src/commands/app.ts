@@ -9,7 +9,6 @@ export interface AppCommandContext {
   undo(): void;
   redo(): void;
   /** Saves which interface Phyle opens in from its next launch. */
-  chooseInterface(ui: 'next' | 'old'): void;
   toggleSidebar(): void;
   /** Opens search, matching names or contents. */
   search(match: 'names' | 'contents'): void;
@@ -179,20 +178,6 @@ export const appCommands: readonly AppCommand[] = [
     keys: [],
     feature: 'workspaces',
     run: (c) => c.saveWorkspace(),
-  },
-  {
-    id: 'interface.next',
-    title: 'Start Phyle in the new interface',
-    section: 'Window',
-    keys: [],
-    run: (c) => c.chooseInterface('next'),
-  },
-  {
-    id: 'interface.old',
-    title: 'Start Phyle in the old interface',
-    section: 'Window',
-    keys: [],
-    run: (c) => c.chooseInterface('old'),
   },
 ];
 

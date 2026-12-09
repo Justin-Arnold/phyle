@@ -3,7 +3,7 @@ import { ref, shallowRef } from 'vue';
 import { commands, type Value } from '@/api/bindings';
 import { call } from '@/api/call';
 import { inDesktopApp } from '@/api/window';
-import { defaultSettings, readSettings, settingsFromCurrentUi, type Settings } from '@/model/settings';
+import { defaultSettings, readSettings, type Settings } from '@/model/settings';
 
 const KEY = 'ui:settings';
 const SAVE_AFTER_MS = 300;
@@ -20,20 +20,13 @@ export const useSettings = defineStore('settings', () => {
     }
   }
 
-  /**
-   * Loads the settings. The first time there are none, the current
-   * interface's settings are carried over once and saved as the new ones.
-   */
+  /** Loads the saved settings. With none saved, the defaults stay. */
   async function load(): Promise<void> {
     if (inDesktopApp()) {
       try {
         const saved = await call(commands.prefsLoad(KEY));
         if (saved !== null) {
           settings.value = readSettings(saved);
-        } else {
-          const current = await call(commands.settingsLoad()).catch(() => null);
-          settings.value = settingsFromCurrentUi(current);
-          await save();
         }
       } catch {
         // Unreadable settings leave the defaults in place.

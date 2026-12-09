@@ -10,9 +10,8 @@ use std::sync::Arc;
 use rusqlite::Connection;
 
 use super::{count_rows, fresh, job, open, raw, user_version, MemoryKeyring, Scratch};
-use crate::db::prefs::SETTINGS;
 use crate::db::schema::UPGRADES;
-use crate::db::Db;
+use crate::db::{Db, PrefKey};
 use crate::error::ErrorKind;
 use crate::remote::RemoteConfig;
 
@@ -58,7 +57,7 @@ fn opening_a_store_keeps_the_data_already_in_it() {
         .execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2)",
             [
-                SETTINGS.key,
+                "ui:settings",
                 &serde_json::to_string(&settings).expect("serialize earlier settings"),
             ],
         )
@@ -67,7 +66,9 @@ fn opening_a_store_keeps_the_data_already_in_it() {
 
     let store = open(&scratch, keyring.clone());
     assert_eq!(
-        store.settings().expect("earlier settings should load"),
+        store
+            .pref(PrefKey::UiSettings)
+            .expect("earlier settings should load"),
         Some(settings.clone())
     );
     store
@@ -90,7 +91,9 @@ fn opening_a_store_keeps_the_data_already_in_it() {
 
     let reopened = open(&scratch, keyring);
     assert_eq!(
-        reopened.settings().expect("settings should reload"),
+        reopened
+            .pref(PrefKey::UiSettings)
+            .expect("settings should reload"),
         Some(settings)
     );
     let recent = reopened.recents().expect("recent locations should reload");
@@ -191,7 +194,7 @@ fn a_negative_version_counts_as_no_upgrades_applied() {
     {
         let store = fresh(&scratch);
         store
-            .save_settings(serde_json::json!({ "kept": true }))
+            .save_pref(PrefKey::UiSettings, serde_json::json!({ "kept": true }))
             .expect("save settings");
         raw(&store)
             .pragma_update(None, "user_version", -1_i64)
@@ -201,7 +204,7 @@ fn a_negative_version_counts_as_no_upgrades_applied() {
     let reopened = fresh(&scratch);
     assert_eq!(user_version(&reopened), 1);
     assert_eq!(
-        reopened.settings().expect("read settings"),
+        reopened.pref(PrefKey::UiSettings).expect("read settings"),
         Some(serde_json::json!({ "kept": true }))
     );
 }

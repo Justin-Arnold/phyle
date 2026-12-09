@@ -5,13 +5,8 @@ import tailwindcss from '@tailwindcss/vite';
 
 const host = process.env.TAURI_DEV_HOST;
 
-// Two pages share one build while the new interface is written: the current
-// one at `index.html`, and the new one at `ui/index.html`. Only the new one's
-// stylesheet uses Tailwind, so the plugin leaves the current one alone.
-const pages = {
-  main: fileURLToPath(new URL('./index.html', import.meta.url)),
-  ui: fileURLToPath(new URL('./ui/index.html', import.meta.url)),
-};
+// The interface's page, which the window loads as `ui/index.html`.
+const page = fileURLToPath(new URL('./ui/index.html', import.meta.url));
 
 export default defineConfig({
   plugins: [vue(), tailwindcss()],
@@ -23,11 +18,11 @@ export default defineConfig({
   clearScreen: false,
   build: {
     rolldownOptions: {
-      input: pages,
+      input: page,
     },
   },
   optimizeDeps: {
-    entries: ['index.html', 'ui/index.html'],
+    entries: ['ui/index.html'],
   },
   server: {
     port: 1422,

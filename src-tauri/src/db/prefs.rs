@@ -1,5 +1,5 @@
-//! The app's settings, the main window's size and the UI's keyed
-//! preferences, each a JSON value in the `meta` table.
+//! The main window's size and the UI's keyed preferences, each a JSON value
+//! in the `meta` table.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -7,11 +7,6 @@ use serde_json::Value;
 use super::query::{get_json, put_json, Slot};
 use super::{now_secs, Db};
 use crate::error::Result;
-
-pub(super) const SETTINGS: Slot = Slot {
-    key: "app:settings",
-    noun: "app settings",
-};
 
 pub(super) const WINDOW: Slot = Slot {
     key: "window:size",
@@ -23,15 +18,12 @@ pub(super) const WINDOW: Slot = Slot {
 /// own command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
 pub enum PrefKey {
-    /// The new UI's settings.
+    /// The UI's settings.
     #[serde(rename = "ui:settings")]
     UiSettings,
-    /// The new UI's session: its tabs, layout and workspaces.
+    /// The UI's session: its tabs, layout and workspaces.
     #[serde(rename = "ui:session")]
     UiSession,
-    /// Which UI the window opens: `"old"` or `"next"`.
-    #[serde(rename = "ui:choice")]
-    UiChoice,
 }
 
 impl PrefKey {
@@ -44,10 +36,6 @@ impl PrefKey {
             Self::UiSession => Slot {
                 key: "ui:session",
                 noun: "UI session",
-            },
-            Self::UiChoice => Slot {
-                key: "ui:choice",
-                noun: "UI choice",
             },
         }
     }
@@ -95,16 +83,6 @@ impl WindowSize {
 }
 
 impl Db {
-    /// The saved settings, whatever JSON the UI last saved.
-    pub fn settings(&self) -> Result<Option<Value>> {
-        self.run(|conn| get_json(conn, &SETTINGS))
-    }
-
-    /// Replaces the saved settings whole.
-    pub fn save_settings(&self, settings: Value) -> Result<()> {
-        self.run(|conn| put_json(conn, &SETTINGS, &settings))
-    }
-
     /// The JSON saved under `key`, whatever the UI last saved there.
     pub fn pref(&self, key: PrefKey) -> Result<Option<Value>> {
         self.run(|conn| get_json(conn, &key.slot()))

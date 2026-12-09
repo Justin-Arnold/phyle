@@ -24,7 +24,7 @@ rest of Linux is best effort.
   and transfer the same way, and one unreadable entry never blanks a folder.
 - Native SFTP and SMB clients with streaming listings, real pause and resume,
   and a transfer queue owned by the backend; rclone for cloud drives.
-- A new interface in Solid and TypeScript: a design system on the
+- A new interface in Vue and TypeScript: a design system on the
   [Gneiss](https://github.com/gneiss-theme/gneiss) palette that can follow the
   desktop theme, and a keymap you can edit.
 - A sync window for comparing and syncing folders across connections.
@@ -51,7 +51,8 @@ development packages.
 ## Checks
 
 ```sh
-npm test
+npm run ui:check
+npm run ui:test:browser
 npm run build
 cd src-tauri && cargo fmt --check && cargo clippy -- -D warnings && cargo test --lib
 nix flake check

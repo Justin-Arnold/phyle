@@ -9,7 +9,7 @@ use tauri::State;
 
 use crate::db::{
     Bookmark, BookmarkGroup, Db, JournalEntry, JournalUpdate, NewBookmark, PrefKey, Recent,
-    TagShift, WindowSize,
+    TagShift,
 };
 use crate::error::Result;
 
@@ -125,30 +125,6 @@ pub fn journal_put(entry: JournalUpdate, store: State<'_, Db>) -> Result<Journal
 #[specta::specta]
 pub fn journal_prune(store: State<'_, Db>) -> Result<u64> {
     store.prune_journal()
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn settings_load(store: State<'_, Db>) -> Result<Option<Value>> {
-    store.settings()
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn settings_save(settings: Value, store: State<'_, Db>) -> Result<()> {
-    store.save_settings(settings)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn window_size_load(store: State<'_, Db>) -> Result<Option<WindowSize>> {
-    store.window_size()
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn window_size_save(width: f64, height: f64, store: State<'_, Db>) -> Result<()> {
-    store.save_window_size(WindowSize::now(width, height))
 }
 
 /// The JSON saved under `key`, or `null` if nothing was saved there.

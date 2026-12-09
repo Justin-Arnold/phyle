@@ -25,15 +25,12 @@ rustPlatform.buildRustPackage (finalAttrs: {
   src = lib.fileset.toSource {
     inherit root;
     fileset = lib.fileset.unions [
-      ../index.html
       ../package.json
       ../package-lock.json
       ../vite.config.js
       ../scripts
-      ../src
       ../src-tauri
-      ../test
-      # The new UI: the build makes its page, and a Rust test compares its
+      # The interface: the build makes its page, and a Rust test compares its
       # checked-in bindings with the backend.
       ../ui
     ];

@@ -165,30 +165,3 @@ export function readSettings(saved: unknown): Settings {
     },
   };
 }
-
-/**
- * Settings carried over from the current interface's `app:settings`, which
- * names its fields differently. Used once, when the new interface has none.
- */
-export function settingsFromCurrentUi(old: unknown): Settings {
-  const fields = isFields(old) ? old : {};
-  const widths = isFields(fields.listColumnWidths) ? fields.listColumnWidths : {};
-  return readSettings({
-    appearance: fields.appearanceMode,
-    palette: fields.colorScheme,
-    accent: fields.accentColor,
-    defaultView: fields.defaultViewMode,
-    dateFormat: fields.dateFormat,
-    showHidden: fields.showHiddenFiles,
-    alternateRows: fields.alternateRowColors,
-    restoreSession: fields.restoreSession,
-    confirmDelete: fields.confirmDelete,
-    deleteMode: fields.deleteMode,
-    windowControls: fields.windowControlsPosition,
-    parallelTransfers: fields.transferParallelism,
-    editorCommand: fields.editorCommand,
-    terminalCommand: fields.terminalCommand,
-    customTools: fields.customTools,
-    columnWidths: { name: widths.name, size: widths.size, modified: widths.modifiedAt },
-  });
-}

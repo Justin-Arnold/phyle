@@ -31,16 +31,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run frontend tests
-        run: npm test
-
-      - name: Install WebKit for the new interface's component tests
+      - name: Install WebKit for the interface's component tests
         run: npx playwright install --with-deps webkit
 
-      - name: Check the new interface (types, lint, tests)
+      - name: Check the interface (types, lint, tests)
         run: npm run ui:check
 
-      - name: Run the new interface's component tests in WebKit
+      - name: Run the interface's component tests in WebKit
         run: npm run ui:test:browser
 
       - name: Build frontend

@@ -1,10 +1,10 @@
-//! Settings, the window size and the keyed preferences: saving them whole,
-//! tidying the size, and which keys the UI can reach.
+//! The window size and the keyed preferences: saving them whole, tidying the
+//! size, and which keys the UI can reach.
 
 use serde_json::Value;
 
 use super::{fresh, read_meta, write_meta, Scratch};
-use crate::db::prefs::{SETTINGS, WINDOW};
+use crate::db::prefs::WINDOW;
 use crate::db::{now_secs, Db, PrefKey, WindowSize};
 use crate::error::ErrorKind;
 
@@ -164,59 +164,23 @@ fn a_window_size_measured_now_is_stamped_with_the_current_time() {
 }
 
 #[test]
-fn settings_round_trip_and_are_replaced_whole() {
-    let scratch = Scratch::new("settings-round-trip");
-
-    {
-        let store = fresh(&scratch);
-        assert_eq!(store.settings().expect("read settings"), None);
-        store
-            .save_settings(serde_json::json!({ "theme": "dark", "showHidden": true }))
-            .expect("save settings");
-        store
-            .save_settings(serde_json::json!({ "fontSize": 13 }))
-            .expect("replace settings");
-    }
-
-    let reopened = fresh(&scratch);
-    assert_eq!(
-        reopened.settings().expect("read settings"),
-        Some(serde_json::json!({ "fontSize": 13 }))
-    );
-}
-
-#[test]
-fn null_settings_read_back_as_some_null() {
-    let scratch = Scratch::new("settings-null");
+fn a_null_pref_reads_back_as_some_null() {
+    let scratch = Scratch::new("prefs-null");
     let store = fresh(&scratch);
 
     store
-        .save_settings(Value::Null)
-        .expect("save null settings");
+        .save_pref(PrefKey::UiSettings, Value::Null)
+        .expect("save a null pref");
 
-    assert_eq!(store.settings().expect("read settings"), Some(Value::Null));
+    assert_eq!(
+        store.pref(PrefKey::UiSettings).expect("read pref"),
+        Some(Value::Null)
+    );
 }
 
-#[test]
-fn stored_settings_that_do_not_parse_are_an_error() {
-    let scratch = Scratch::new("settings-unparseable");
-    let store = fresh(&scratch);
-    write_meta(&store, SETTINGS.key, "{broken");
-
-    let error = store
-        .settings()
-        .expect_err("unparseable settings should fail");
-
-    assert_eq!(error.kind, ErrorKind::Db);
-    assert!(error
-        .message
-        .starts_with("Unable to parse saved app settings: "));
-}
-
-const PREF_KEYS: [(PrefKey, &str); 3] = [
+const PREF_KEYS: [(PrefKey, &str); 2] = [
     (PrefKey::UiSettings, "ui:settings"),
     (PrefKey::UiSession, "ui:session"),
-    (PrefKey::UiChoice, "ui:choice"),
 ];
 
 #[test]
@@ -246,23 +210,19 @@ fn each_pref_key_round_trips_and_is_replaced_whole() {
 }
 
 #[test]
-fn prefs_are_stored_under_their_own_keys_apart_from_the_settings() {
+fn each_pref_is_stored_under_its_own_key() {
     let scratch = Scratch::new("prefs-apart");
     let store = fresh(&scratch);
-    store
-        .save_settings(serde_json::json!({ "theme": "dark" }))
-        .expect("save settings");
 
     store
-        .save_pref(PrefKey::UiChoice, Value::from("next"))
-        .expect("save choice");
+        .save_pref(PrefKey::UiSettings, Value::from("dark"))
+        .expect("save pref");
 
+    assert_eq!(store.pref(PrefKey::UiSession).expect("read pref"), None);
     assert_eq!(
-        store.settings().expect("read settings"),
-        Some(serde_json::json!({ "theme": "dark" }))
+        read_meta(&store, "ui:settings").as_deref(),
+        Some("\"dark\"")
     );
-    assert_eq!(store.pref(PrefKey::UiSettings).expect("read pref"), None);
-    assert_eq!(read_meta(&store, "ui:choice").as_deref(), Some("\"next\""));
 }
 
 #[test]
@@ -282,9 +242,10 @@ fn only_the_listed_pref_keys_are_accepted() {
         "app:settings",
         "window:size",
         "ui:other",
+        "ui:choice",
         "ui:",
         "",
-        "UiChoice",
+        "UiSettings",
     ] {
         assert!(
             serde_json::from_value::<PrefKey>(Value::from(name)).is_err(),

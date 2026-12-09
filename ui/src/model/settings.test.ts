@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COLUMN_LIMITS, defaultSettings, parseExtensions, readSettings, settingsFromCurrentUi } from './settings';
+import { COLUMN_LIMITS, defaultSettings, parseExtensions, readSettings } from './settings';
 
 describe('readSettings', () => {
   it('gives the defaults for nothing saved', () => {
@@ -56,54 +56,6 @@ describe('readSettings', () => {
       { id: 'resize', name: 'Resize', command: 'magick {paths}', enabled: true, appliesTo: 'both', extensions: ['jpg', 'png'] },
       { id: 'resize-2', name: 'Again', command: 'x', enabled: false, appliesTo: 'folders', extensions: [] },
     ]);
-  });
-});
-
-describe('settingsFromCurrentUi', () => {
-  it('maps the current interface’s field names', () => {
-    const settings = settingsFromCurrentUi({
-      appearanceMode: 'dark',
-      colorScheme: 'nord',
-      accentColor: '#88C0D0',
-      defaultViewMode: 'columns',
-      dateFormat: 'long',
-      showHiddenFiles: true,
-      alternateRowColors: false,
-      restoreSession: false,
-      confirmDelete: false,
-      deleteMode: 'permanent',
-      windowControlsPosition: 'right',
-      transferParallelism: 'off',
-      editorCommand: 'zeditor %path%',
-      terminalCommand: 'kitty --directory {dir}',
-      customTools: [{ id: 't', name: 'T', command: 'c', extensions: 'md' }],
-      listColumnWidths: { name: 300, size: 100, modifiedAt: 200 },
-    });
-    expect(settings).toEqual({
-      appearance: 'dark',
-      palette: 'nord',
-      accent: '#88c0d0',
-      defaultView: 'columns',
-      dateFormat: 'long',
-      showHidden: true,
-      alternateRows: false,
-      restoreSession: false,
-      confirmDelete: false,
-      deleteMode: 'permanent',
-      windowButtons: 'desktop',
-      windowControls: 'right',
-      parallelTransfers: 'off',
-      editorCommand: 'zeditor %path%',
-      terminalCommand: 'kitty --directory {dir}',
-      customTools: [{ id: 't', name: 'T', command: 'c', enabled: true, appliesTo: 'both', extensions: ['md'] }],
-      // The old interface had no workspaces switch, so they start off.
-      features: { workspaces: false },
-      columnWidths: { name: 300, size: 100, modified: 200 },
-    });
-  });
-
-  it('gives the defaults when the current interface saved nothing', () => {
-    expect(settingsFromCurrentUi(undefined)).toEqual(defaultSettings);
   });
 });
 

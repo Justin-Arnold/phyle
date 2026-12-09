@@ -126,36 +126,6 @@ export function readSession(saved: unknown, home: string): Session {
   };
 }
 
-/**
- * The session the current interface saved in the webview's `phyle.settings`,
- * carried over once when the new interface has none. `raw` is that key's
- * parsed object or its JSON text; anything unreadable gives the defaults. A
- * pane without saved tabs opens at its saved `leftPath` or `rightPath`, then
- * at `home`. The current interface doesn't save which pane was active, so the
- * left one is.
- */
-export function sessionFromCurrentUi(raw: unknown, home: string): Session {
-  const fields = asFields(typeof raw === 'string' ? parseJson(raw) : raw);
-  const workspaces = readWorkspaces(listOf(fields.workspaces).map(workspaceFromCurrentUi), home);
-  return {
-    version: 1,
-    panes: [paneFromCurrentUi(fields, 'left', home), paneFromCurrentUi(fields, 'right', home)],
-    activePane: 0,
-    layout: readLayout(
-      {
-        sidebarVisible: fields.sidebarVisible,
-        sidebarWidth: fields.sidebarWidth,
-        previewVisible: fields.previewPanelVisible,
-        previewWidth: fields.previewPanelWidth,
-        split: fields.paneSplitPercent,
-      },
-      2,
-    ),
-    workspaces,
-    activeWorkspace: readActiveWorkspace(fields.activeWorkspaceId, workspaces),
-  };
-}
-
 type Fields = Record<string, unknown>;
 
 /** `value` if it is a plain object, or an empty one. */
@@ -187,14 +157,6 @@ function within(value: unknown, limits: { min: number; max: number; initial: num
 
 function integerOr(value: unknown, fallback: number): number {
   return Number.isInteger(value) ? (value as number) : fallback;
-}
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -373,49 +335,4 @@ function readWorkspaces(value: unknown, home: string): Workspace[] {
 /** `value` when it is the id of one of `workspaces`, or null. */
 function readActiveWorkspace(value: unknown, workspaces: readonly Workspace[]): string | null {
   return typeof value === 'string' && workspaces.some((workspace) => workspace.id === value) ? value : null;
-}
-
-// The current interface's format, rewritten in the new one's shape so the
-// readers above can clean it.
-
-/** A current-interface tab, `{ path, viewMode, sortKey, sortDirection, history, historyIndex }`. */
-function tabFromCurrentUi(value: unknown): unknown {
-  const fields = asFields(value);
-  return {
-    // Saved tabs name the path `path`; the store's live tabs call it `currentPath`.
-    path: isPath(fields.path) ? fields.path : fields.currentPath,
-    view: fields.viewMode,
-    // The current interface calls the modified-time sort `modifiedAt`.
-    sortKey: fields.sortKey === 'modifiedAt' ? 'modified' : fields.sortKey,
-    sortDirection: fields.sortDirection,
-    history: { entries: fields.history, index: fields.historyIndex },
-  };
-}
-
-/** A current-interface pane, `{ activeIndex, tabs }`. */
-function paneFromSaved(value: unknown): unknown {
-  const fields = asFields(value);
-  return { tabs: listOf(fields.tabs).map(tabFromCurrentUi), active: fields.activeIndex };
-}
-
-/** A pane from the top-level `<pane>Tabs`, `<pane>ActiveTabIndex` and `<pane>Path` fields. */
-function paneFromCurrentUi(fields: Fields, pane: 'left' | 'right', home: string): PaneSession {
-  const path = fields[`${pane}Path`];
-  return readPane(
-    paneFromSaved({ tabs: fields[`${pane}Tabs`], activeIndex: fields[`${pane}ActiveTabIndex`] }),
-    isPath(path) ? path : home,
-  );
-}
-
-/** A current-interface workspace, `{ id, name, createdAt, updatedAt, activePaneId, left, right }`. */
-function workspaceFromCurrentUi(value: unknown): unknown {
-  const fields = asFields(value);
-  return {
-    id: fields.id,
-    name: fields.name,
-    panes: [paneFromSaved(fields.left), paneFromSaved(fields.right)],
-    activePane: fields.activePaneId === 'right' ? 1 : 0,
-    createdAt: fields.createdAt,
-    updatedAt: fields.updatedAt,
-  };
 }

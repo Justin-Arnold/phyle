@@ -1,6 +1,5 @@
 //! The events the backend emits to the UI: each one's name, and the payload
-//! type that goes with it. `src/constants.js` (`EVENTS`) holds the names the
-//! old UI listens for.
+//! type that goes with it.
 //!
 //! Each payload type implements [`Event`] with its name set here, so the
 //! bindings and [`emit`] both use these names rather than ones derived from

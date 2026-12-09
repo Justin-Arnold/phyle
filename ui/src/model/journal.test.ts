@@ -53,7 +53,7 @@ function stored(put: JournalPut): JournalEntry_Serialize {
 }
 
 describe('journalQueueUpdate', () => {
-  it("writes a job in the current UI's shape", () => {
+  it('writes a job in the journal’s shape', () => {
     expect(journalQueueUpdate(runningJob(), 5_000)).toEqual({
       id: 'copy-1733550000000-1',
       operation: 'copy',
@@ -118,7 +118,7 @@ describe('journalQueueUpdate', () => {
 });
 
 describe('journalLogUpdate', () => {
-  it("writes a finished operation in the current UI's shape", () => {
+  it('writes a finished operation in the journal’s shape', () => {
     const line = {
       id: 'rename-7',
       operation: 'rename',
@@ -328,8 +328,8 @@ describe('text', () => {
 });
 
 describe('jobsFromJournal', () => {
-  // Entries as the current UI writes them, as `journal_list` returns them.
-  const currentUiEntries: JournalEntry_Serialize[] = [
+  // Entries as earlier versions of Phyle wrote them, as `journal_list` returns them.
+  const earlierEntries: JournalEntry_Serialize[] = [
     {
       id: 'copy-1733550000000-a1',
       operation: 'copy',
@@ -440,8 +440,8 @@ describe('jobsFromJournal', () => {
     },
   ];
 
-  it("parses the current UI's entries", () => {
-    const jobs = jobsFromJournal(currentUiEntries);
+  it('parses the entries earlier versions wrote', () => {
+    const jobs = jobsFromJournal(earlierEntries);
     expect(jobs.map((job) => [job.id, job.status])).toEqual([
       ['rename-1733549000000', 'completed'],
       ['delete-1733549500000', 'failed'],

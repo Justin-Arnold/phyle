@@ -1,6 +1,6 @@
 // Jobs to and from the backend's journal: what `journal_put` is sent and
-// what `journal_list` returns. The current UI reads and writes the same
-// journal, so entries keep its shape:
+// what `journal_list` returns. Entries keep the shape earlier versions of
+// Phyle wrote, so their entries still read:
 //
 // - A job's entry has the payload `{ kind: 'queue', path? }`, where `path`
 //   is the item being worked on, and its counts in `progress`.

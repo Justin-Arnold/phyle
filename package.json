@@ -13,7 +13,6 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
-    "test": "node --test \"test/**/*.test.js\"",
     "preview": "vite preview",
     "tauri": "node scripts/tauri.mjs",
     "ui:types": "vue-tsc -p ui/tsconfig.json",

@@ -551,7 +551,6 @@ export class FakeBackend {
         return true;
       case 'clipboard_get_files':
       case 'prefs_load':
-      case 'settings_load':
         return null;
       default:
         // recents_push, tags_move, launch_*, prefs_save and the like succeed quietly.

@@ -7,7 +7,6 @@ import {
   defaultSession,
   readSession,
   SESSION_LIMITS,
-  sessionFromCurrentUi,
   type PaneSession,
   type Session,
   type TabSession,
@@ -22,17 +21,6 @@ import { useWorkspace } from './workspace';
 
 const KEY = 'ui:session';
 const SAVE_AFTER_MS = 500;
-/** Where the current interface keeps its tabs and workspaces, in the webview's storage. */
-const CURRENT_UI_STORAGE = 'phyle.settings';
-
-function currentUiStorage(): string | null {
-  try {
-    return window.localStorage.getItem(CURRENT_UI_STORAGE);
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Every pane's tabs and the active pane, saved under ui:session and restored
  * at start. A session lists its panes in order; this interface shows the
@@ -240,8 +228,7 @@ export const useSession = defineStore('session', () => {
 
   /**
    * Loads the session and opens its tabs, or opens `home` in both panes when
-   * restoring is off. The first time there's no session, the current
-   * interface's tabs and workspaces are carried over once.
+   * restoring is off or nothing was saved.
    */
   async function restore(home: string): Promise<void> {
     let session = defaultSession(home);
@@ -250,9 +237,6 @@ export const useSession = defineStore('session', () => {
         const stored = await call(commands.prefsLoad(KEY));
         if (stored !== null) {
           session = readSession(stored, home);
-        } else {
-          session = sessionFromCurrentUi(currentUiStorage(), home);
-          await save(session);
         }
       } catch {
         // An unreadable session starts fresh.
