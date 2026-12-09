@@ -1,0 +1,131 @@
+<script setup vapor lang="ts">
+import { computed } from 'vue';
+import {
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuPortal,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+} from 'reka-ui/vapor';
+import { DEFAULT_GROUP_ID, useLibrary } from '@/stores/library';
+import { useDrives } from '@/stores/drives';
+import type { MenuTarget } from './kinds';
+
+const props = defineProps<{ target: MenuTarget | null }>();
+const emit = defineEmits<{ run: [action: string]; closeAutoFocus: [event: Event] }>();
+
+const library = useLibrary();
+const drives = useDrives();
+
+interface Item {
+  readonly action: string;
+  readonly label: string;
+}
+
+/** The menu's items for its target, in groups split by separators. */
+const groups = computed<Item[][]>(() => {
+  const target = props.target;
+  if (!target) {
+    return [];
+  }
+  const open: Item[] = [
+    { action: 'open', label: 'Open' },
+    { action: 'new-tab', label: 'Open in new tab' },
+  ];
+  const copy: Item = { action: 'copy-path', label: 'Copy path' };
+  switch (target.kind) {
+    case 'location':
+      return [open, [copy]];
+    case 'device': {
+      const drive = drives.devices.find((each) => (each.devicePath ?? each.path) === target.id);
+      const more: Item[] = drive?.isMounted ? [copy] : [];
+      if (drive?.isRemovable && drive.isMounted) {
+        more.push({ action: 'eject', label: 'Eject' });
+      }
+      return [open, more].filter((group) => group.length > 0);
+    }
+    case 'favorite':
+      return [open, [copy], [{ action: 'remove-favorite', label: 'Remove from favourites' }]];
+    case 'group':
+      return [
+        [{ action: 'new-group', label: 'New group…' }],
+        ...(target.id === DEFAULT_GROUP_ID ? [] : [[{ action: 'remove-group', label: 'Remove group…' }]]),
+      ];
+    case 'recent':
+      return [open, [copy], [{ action: 'remove-recent', label: 'Remove from recent' }]];
+    case 'remote':
+      return [open, [{ action: 'check', label: 'Check connection' }], [{ action: 'disconnect', label: 'Remove remote…' }]];
+  }
+  return [];
+});
+
+/** For a favourite: the groups it can move to. */
+const otherGroups = computed(() => {
+  const target = props.target;
+  if (target?.kind !== 'favorite') {
+    return [];
+  }
+  const own = library.favorites.find((favorite) => favorite.id === target.id)?.groupId;
+  return library.grouped.map((each) => each.group).filter((group) => group.id !== own);
+});
+
+const item = 'flex h-7 items-center rounded-sm px-2 outline-none data-highlighted:bg-selection';
+const content =
+  'z-(--layer-popover) min-w-48 rounded-md border border-line bg-overlay p-1 text-sm text-fg shadow-overlay outline-none';
+</script>
+
+<template>
+  <ContextMenuPortal>
+    <ContextMenuContent
+      :class="content"
+      @close-auto-focus="(event: Event) => emit('closeAutoFocus', event)"
+    >
+      <template
+        v-for="(group, index) in groups"
+        :key="index"
+      >
+        <ContextMenuSeparator
+          v-if="index > 0"
+          class="my-1 h-px bg-line"
+        />
+        <ContextMenuItem
+          v-for="each in group"
+          :key="each.action"
+          :class="item"
+          @select="emit('run', each.action)"
+        >
+          {{ each.label }}
+        </ContextMenuItem>
+        <ContextMenuSub v-if="index === 1 && target?.kind === 'favorite'">
+          <ContextMenuSubTrigger :class="[item, 'justify-between gap-6']">
+            Move to group <span aria-hidden="true">›</span>
+          </ContextMenuSubTrigger>
+          <ContextMenuPortal>
+            <ContextMenuSubContent :class="content">
+              <ContextMenuItem
+                v-for="other in otherGroups"
+                :key="other.id"
+                :class="item"
+                @select="emit('run', `move-to:${other.id}`)"
+              >
+                {{ other.name }}
+              </ContextMenuItem>
+              <ContextMenuSeparator
+                v-if="otherGroups.length > 0"
+                class="my-1 h-px bg-line"
+              />
+              <ContextMenuItem
+                :class="item"
+                @select="emit('run', 'move-to-new')"
+              >
+                New group…
+              </ContextMenuItem>
+            </ContextMenuSubContent>
+          </ContextMenuPortal>
+        </ContextMenuSub>
+      </template>
+    </ContextMenuContent>
+  </ContextMenuPortal>
+</template>

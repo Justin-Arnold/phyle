@@ -1,0 +1,329 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { userEvent } from 'vitest/browser';
+import { createPinia, setActivePinia } from 'pinia';
+import { createVaporApp, nextTick } from 'vue';
+import { useOperations } from '@/stores/operations';
+import { usePane } from '@/stores/pane';
+import { useWorkspace } from '@/stores/workspace';
+import { FakeBackend } from '@/testing/fakeBackend';
+import '@/theme/app.css';
+import DialogHost from './DialogHost.vue';
+import JobStrip from './JobStrip.vue';
+import PaneView from './PaneView.vue';
+
+const HOME = '/home/test';
+const DOCS = `${HOME}/docs`;
+
+let backend: FakeBackend;
+let unmount: () => void;
+
+const dialog = () => document.querySelector<HTMLElement>('[role=dialog]');
+const dialogField = () => dialog()?.querySelector<HTMLInputElement>('input') ?? null;
+const list = (pane: 'left' | 'right') => document.querySelector<HTMLElement>(`[role=listbox][data-pane=${pane}]`);
+const strip = () => document.querySelector<HTMLElement>('footer[aria-label=Jobs]');
+const buttonNamed = (name: string, within: ParentNode = document) =>
+  [...within.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === name) ?? null;
+
+function mount(component: Parameters<typeof createVaporApp>[0], props: Record<string, unknown>, parent: HTMLElement) {
+  const host = document.createElement('div');
+  host.style.display = 'flex';
+  host.style.flex = '1';
+  parent.append(host);
+  const app = createVaporApp(component, props);
+  app.use(pinia);
+  app.mount(host);
+  return () => {
+    app.unmount();
+    host.remove();
+  };
+}
+
+let pinia: ReturnType<typeof createPinia>;
+
+/** Focuses `path` in the left pane's list. */
+async function focusLeft(path: string): Promise<void> {
+  usePane('left').focusPath(path);
+  await nextTick();
+  list('left')?.focus();
+}
+
+beforeEach(async () => {
+  backend = new FakeBackend({
+    [`${HOME}/b.txt`]: { size: 100 },
+    [`${HOME}/notes.txt`]: { size: 100 },
+    [DOCS]: { kind: 'directory' },
+    [`${DOCS}/b.txt`]: { size: 5 },
+    '/root': { kind: 'directory' },
+  });
+  backend.deniedFolders.add('/root');
+  backend.install();
+
+  pinia = createPinia();
+  setActivePinia(pinia);
+  const root = document.createElement('div');
+  root.style.cssText = 'display:flex;flex-direction:column;height:700px;width:1000px';
+  const panes = document.createElement('div');
+  panes.style.cssText = 'display:flex;flex:1;min-height:0';
+  root.append(panes);
+  document.body.append(root);
+  const unmounts = [
+    mount(PaneView, { paneId: 'left' }, panes),
+    mount(PaneView, { paneId: 'right' }, panes),
+    mount(JobStrip, {}, root),
+    mount(DialogHost, {}, document.body),
+  ];
+  unmount = () => {
+    unmounts.forEach((each) => each());
+    root.remove();
+  };
+  await usePane('left').open(HOME);
+  await usePane('right').open(DOCS);
+  await nextTick();
+  useWorkspace().focusPane('left');
+});
+
+afterEach(() => {
+  unmount();
+  backend.uninstall();
+});
+
+describe('new folders and files', () => {
+  it('makes a folder with F7 and focuses it', async () => {
+    await userEvent.keyboard('{F7}');
+    await expect.poll(dialogField).not.toBeNull();
+    expect(dialogField()?.value).toBe('New Folder');
+    await userEvent.keyboard('{Enter}');
+    await expect.poll(() => backend.has(`${HOME}/New Folder`)).toBe(true);
+    await expect.poll(() => usePane('left').focused?.name).toBe('New Folder');
+    expect(document.activeElement).toBe(list('left'));
+  });
+
+  it('asks for the password where access is denied, once more after a wrong one', async () => {
+    await usePane('left').open('/root');
+    list('left')?.focus();
+    await userEvent.keyboard('{F7}');
+    await expect.poll(dialogField).not.toBeNull();
+    await userEvent.keyboard('{Enter}');
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('Administrator password');
+    expect(dialogField()?.type).toBe('password');
+    await userEvent.keyboard('wrong{Enter}');
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('didn’t accept');
+    expect(dialogField()?.value).toBe('');
+    await userEvent.keyboard('secret{Enter}');
+    await expect.poll(() => backend.has('/root/New Folder')).toBe(true);
+    expect(backend.callsOf('folder_create').map((args) => args.sudoPassword)).toEqual([null, 'wrong', 'secret']);
+  });
+});
+
+describe('rename', () => {
+  it('selects the name without its extension, and undo puts it back', async () => {
+    await focusLeft(`${HOME}/notes.txt`);
+    await userEvent.keyboard('{F2}');
+    await expect.poll(dialogField).not.toBeNull();
+    const field = dialogField();
+    expect([field?.selectionStart, field?.selectionEnd]).toEqual([0, 5]);
+    await userEvent.keyboard('plans{Enter}');
+    await expect.poll(() => backend.names(HOME)).toEqual(['b.txt', 'docs', 'plans.txt']);
+    await expect.poll(() => usePane('left').focused?.name).toBe('plans.txt');
+
+    await useOperations().undo();
+    expect(backend.names(HOME)).toEqual(['b.txt', 'docs', 'notes.txt']);
+  });
+
+  it('asks about a taken name, and Keep Both renames to a free one', async () => {
+    await focusLeft(`${HOME}/notes.txt`);
+    await userEvent.keyboard('{F2}');
+    await expect.poll(dialogField).not.toBeNull();
+    await userEvent.keyboard('{Control>}a{/Control}b.txt{Enter}');
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('“b.txt” already exists');
+    expect(document.activeElement?.textContent?.trim()).toBe('Keep Both');
+    await userEvent.keyboard('{Enter}');
+    await expect.poll(() => backend.names(HOME)).toEqual(['b.txt', 'b.txt-1', 'docs']);
+  });
+});
+
+describe('inside a folder open in place', () => {
+  beforeEach(async () => {
+    await usePane('left').setExpanded(DOCS, true);
+    await expect.poll(() => usePane('left').paths.includes(`${DOCS}/b.txt`)).toBe(true);
+  });
+
+  it('renames against the names in the item’s own folder', async () => {
+    await focusLeft(`${DOCS}/b.txt`);
+    await userEvent.keyboard('{F2}');
+    await expect.poll(dialogField).not.toBeNull();
+    // notes.txt is taken in the pane's folder, not in docs.
+    await userEvent.keyboard('{Control>}a{/Control}notes.txt{Enter}');
+    await expect.poll(() => backend.names(DOCS)).toEqual(['notes.txt']);
+    await expect.poll(() => usePane('left').paths.includes(`${DOCS}/notes.txt`)).toBe(true);
+  });
+
+  it('deletes, and the open folder shows it gone', async () => {
+    await focusLeft(`${DOCS}/b.txt`);
+    await userEvent.keyboard('{Delete}');
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('goes to the Trash');
+    buttonNamed('Move to Trash', dialog() ?? document)?.click();
+    await expect.poll(() => backend.has(`${DOCS}/b.txt`)).toBe(false);
+    await expect.poll(() => usePane('left').paths.includes(`${DOCS}/b.txt`)).toBe(false);
+    expect(usePane('left').paths).toContain(DOCS);
+  });
+});
+
+describe('delete', () => {
+  it('asks, moves to the Trash as a job, and undo restores', async () => {
+    await focusLeft(`${HOME}/notes.txt`);
+    await userEvent.keyboard('{Delete}');
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('“notes.txt” goes to the Trash.');
+    // Cancel has focus, so Enter alone never deletes.
+    expect(document.activeElement?.textContent?.trim()).toBe('Cancel');
+    buttonNamed('Move to Trash', dialog() ?? document)?.click();
+    await expect.poll(() => backend.has(`${HOME}/notes.txt`)).toBe(false);
+    expect(backend.trash.has(`${HOME}/notes.txt`)).toBe(true);
+    await expect.poll(() => strip()?.textContent ?? '').toContain('Done');
+
+    await useOperations().undo();
+    expect(backend.has(`${HOME}/notes.txt`)).toBe(true);
+  });
+
+  it('gives focus back to the list when the question is cancelled', async () => {
+    await focusLeft(`${HOME}/notes.txt`);
+    await userEvent.keyboard('{Delete}');
+    await expect.poll(dialog).not.toBeNull();
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(dialog).toBeNull();
+    await expect.poll(() => document.activeElement).toBe(list('left'));
+    expect(backend.has(`${HOME}/notes.txt`)).toBe(true);
+  });
+});
+
+describe('copy and move', () => {
+  it('copies to the other pane with F5, asking about a clash first', async () => {
+    // Pick b.txt and notes.txt, which follow the docs folder.
+    await focusLeft(`${HOME}/b.txt`);
+    await userEvent.keyboard('{Insert}{Insert}');
+    expect(usePane('left').selectedPaths).toEqual([`${HOME}/b.txt`, `${HOME}/notes.txt`]);
+    await userEvent.keyboard('{F5}');
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('“b.txt” already exists');
+    expect(dialog()?.textContent).toContain('Keep Both saves the incoming one as “b.txt-1”');
+    buttonNamed('Skip', dialog() ?? document)?.click();
+    await expect.poll(() => backend.names(DOCS)).toEqual(['b.txt', 'notes.txt']);
+    expect(backend.items.get(`${DOCS}/b.txt`)?.size).toBe(5);
+    await expect.poll(() => strip()?.textContent ?? '').toContain('Skipped 1 item: “b.txt”');
+    expect(backend.callsOf('items_copy')[0]?.jobId).toEqual(expect.any(String));
+
+    // A copy is undone by sending the new copy to the Trash.
+    await useOperations().undo();
+    expect(backend.names(DOCS)).toEqual(['b.txt']);
+  });
+
+  it('drops onto a column of column view, and onto a folder in one, without selecting the page’s text', async () => {
+    backend.add(`${DOCS}/inner`, { kind: 'directory' });
+    const right = usePane('right');
+    await right.open(HOME);
+    right.setView('columns');
+    right.focusPath(DOCS);
+    const column = () => document.querySelector<HTMLElement>(`[data-column-pane=right][data-column-folder="${DOCS}"]`);
+    const inner = () => column()?.querySelector<HTMLElement>(`[data-path="${DOCS}/inner"]`) ?? document.body;
+    await expect.poll(() => inner()).not.toBe(document.body);
+    const row = (path: string) => list('left')?.querySelector<HTMLElement>(`[data-path="${path}"]`) ?? document.body;
+
+    // A folder's row in a column is that folder.
+    await userEvent.dragAndDrop(row(`${HOME}/b.txt`), inner());
+    await expect.poll(() => backend.has(`${DOCS}/inner/b.txt`)).toBe(true);
+    // A drag selects none of the text it crosses, which would swallow the next drag's release.
+    expect(window.getSelection()?.toString()).toBe('');
+
+    // A column's empty space is its folder.
+    await userEvent.dragAndDrop(row(`${HOME}/notes.txt`), column() ?? document.body, { targetPosition: { x: 60, y: 200 } });
+    await expect.poll(() => backend.has(`${DOCS}/notes.txt`)).toBe(true);
+    expect(backend.callsOf('items_move')).toHaveLength(2);
+  });
+
+  it('keeps a folder opened as ~ by its full path, so a move out of it shows', async () => {
+    // The default favourites are saved as ~ and ~/Desktop and the like.
+    await usePane('left').open('~');
+    expect(usePane('left').location).toBe(HOME);
+    await focusLeft(`${HOME}/notes.txt`);
+    await userEvent.keyboard('{F6}');
+    await expect.poll(() => backend.has(`${DOCS}/notes.txt`)).toBe(true);
+    await expect.poll(() => list('left')?.querySelector(`[data-path="${HOME}/notes.txt"]`) ?? null).toBeNull();
+  });
+
+  it('Ctrl-drags only the row pressed, and a Ctrl click still adds to the selection', async () => {
+    const row = (path: string) => list('left')?.querySelector<HTMLElement>(`[data-path="${path}"]`) ?? document.body;
+    await focusLeft(`${HOME}/b.txt`);
+    expect(usePane('left').selectedPaths).toEqual([`${HOME}/b.txt`]);
+
+    // Ctrl held: a copy of notes.txt alone, though b.txt shows as selected.
+    await userEvent.keyboard('{Control>}');
+    await userEvent.dragAndDrop(row(`${HOME}/notes.txt`), list('right') ?? document.body);
+    await userEvent.keyboard('{/Control}');
+    await expect.poll(() => backend.has(`${DOCS}/notes.txt`)).toBe(true);
+    expect(backend.callsOf('items_copy').map((call) => (call.items as { from: string }[]).map((item) => item.from))).toEqual([[`${HOME}/notes.txt`]]);
+    expect(backend.has(`${HOME}/notes.txt`)).toBe(true);
+    expect(usePane('left').selectedPaths).toEqual([`${HOME}/notes.txt`]);
+
+    await focusLeft(`${HOME}/b.txt`);
+    await userEvent.click(row(`${HOME}/notes.txt`), { modifiers: ['Control'] });
+    expect(usePane('left').selectedPaths).toEqual([`${HOME}/b.txt`, `${HOME}/notes.txt`]);
+  });
+
+  it('refuses to copy a folder into itself', async () => {
+    await usePane('right').open(HOME);
+    await focusLeft(DOCS);
+    await userEvent.keyboard('{F5}');
+    await expect.poll(() => strip()?.textContent ?? '').toContain('is already in that folder');
+    expect(backend.callsOf('items_copy')).toEqual([]);
+  });
+
+  it('shows the items a failed move left behind, and why', async () => {
+    await usePane('right').open('/root');
+    await focusLeft(`${HOME}/notes.txt`);
+    await userEvent.keyboard('{F6}');
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('Administrator password');
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(() => strip()?.textContent ?? '').toContain('Permission denied');
+    expect(backend.has(`${HOME}/notes.txt`)).toBe(true);
+    buttonNamed('Details', strip() ?? document)?.click();
+    await expect.poll(() => document.querySelector('[aria-label^="Items that failed"]')?.textContent ?? '').toContain(
+      'notes.txt',
+    );
+  });
+});
+
+describe('the file menu', () => {
+  it('filters its items, and the picked command’s dialog keeps focus', async () => {
+    await focusLeft(`${HOME}/notes.txt`);
+    const row = document.querySelector<HTMLElement>('[role=option][aria-selected=true]');
+    const box = row?.getBoundingClientRect();
+    row?.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: (box?.left ?? 0) + 20, clientY: (box?.top ?? 0) + 5 }),
+    );
+    const menu = () => document.querySelector<HTMLElement>('[role=menu]');
+    await expect.poll(menu).not.toBeNull();
+    const filter = menu()?.querySelector<HTMLInputElement>('input[type=search]');
+    expect(filter).toBeTruthy();
+    filter?.focus();
+    await userEvent.keyboard('ren');
+    await expect.poll(() => [...(menu()?.querySelectorAll('[role=menuitem]') ?? [])].map((item) => item.textContent?.trim())).toEqual([
+      'Rename…F2',
+      'Batch rename…Shift+F2',
+    ]);
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    await expect.poll(() => dialogField()?.value).toBe('notes.txt');
+    await expect.poll(() => document.activeElement).toBe(dialogField());
+  });
+});
+
+describe('open with', () => {
+  it('lists the apps with the default picked, and opens with the one chosen', async () => {
+    await focusLeft(`${HOME}/notes.txt`);
+    useWorkspace().activeCommands()?.openWith();
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('Open “notes.txt” with');
+    await expect.poll(() => document.activeElement?.textContent ?? '').toContain('Text Editor');
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    await expect.poll(() => backend.callsOf('launch_with')).toEqual([
+      { path: `${HOME}/notes.txt`, appId: 'code.desktop', remember: false },
+    ]);
+  });
+});

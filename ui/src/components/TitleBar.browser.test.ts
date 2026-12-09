@@ -1,0 +1,218 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
+import { createPinia, setActivePinia } from 'pinia';
+import { createVaporApp } from 'vue';
+import { emit } from '@tauri-apps/api/event';
+import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks';
+import { useLayout } from '@/stores/layout';
+import { useSettings } from '@/stores/settings';
+import { useSettingsWindow } from '@/stores/settingsWindow';
+import { useWindowButtons } from '@/stores/windowButtons';
+import '@/theme/app.css';
+import TitleBar from './TitleBar.vue';
+
+let calls: string[];
+let unmount: () => void;
+
+const header = () => document.querySelector('header') as HTMLElement;
+const group = () => header().querySelector<HTMLElement>('[role=group][aria-label=Window]');
+const labels = () => [...(group()?.querySelectorAll('button') ?? [])].map((button) => button.getAttribute('aria-label'));
+/** The bar's left part: the left window buttons and the sidebar's controls. */
+const start = () => header().querySelector<HTMLElement>('[data-bar-start]') as HTMLElement;
+/** Which side of the title bar the buttons are on: first in its left part, or the bar's last child. */
+const side = () => (start().firstElementChild === group() ? 'left' : header().lastElementChild === group() ? 'right' : null);
+const isDivider = (element: Element | null | undefined) => element?.hasAttribute('data-bar-divider') ?? false;
+
+/** Mounts the bar on a desktop whose button layout is `desktopLayout`. */
+function mount(desktopLayout: string | null): void {
+  calls = [];
+  mockWindows('main');
+  // The desktop's layout is asked for, the window isn't maximized and the lists Places shows are empty;
+  // every other call succeeds quietly.
+  mockIPC(
+    (cmd) => {
+      calls.push(cmd);
+      if (cmd === 'button_layout') {
+        return desktopLayout;
+      }
+      if (cmd.endsWith('_list')) {
+        return [];
+      }
+      return cmd === 'plugin:window|is_maximized' ? false : null;
+    },
+    { shouldMockEvents: true },
+  );
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createVaporApp(TitleBar);
+  app.use(pinia);
+  app.mount(host);
+  useWindowButtons().start();
+  unmount = () => {
+    app.unmount();
+    host.remove();
+    clearMocks();
+  };
+}
+
+beforeEach(() => mount('appmenu:close'));
+afterEach(() => unmount());
+
+describe('TitleBar’s window buttons', () => {
+  it('follow the desktop: on Hyprland’s layout, close alone on the right', async () => {
+    await expect.poll(labels).toEqual(['Close']);
+    expect(side()).toBe('right');
+  });
+
+  it('take the desktop’s side and order, and follow its changes', async () => {
+    unmount();
+    mount('close,minimize,maximize:');
+    await expect.poll(labels).toEqual(['Close', 'Minimize', 'Maximize']);
+    expect(side()).toBe('left');
+
+    await emit('button-layout:changed', { layout: 'appmenu:minimize,close' });
+    await expect.poll(labels).toEqual(['Minimize', 'Close']);
+    expect(side()).toBe('right');
+  });
+
+  it('are the ones chosen in the settings, on the side chosen, or none', async () => {
+    useSettings().update({ windowButtons: 'all', windowControls: 'right' });
+    await expect.poll(labels).toEqual(['Minimize', 'Maximize', 'Close']);
+    expect(side()).toBe('right');
+
+    useSettings().update({ windowControls: 'left' });
+    await expect.poll(labels).toEqual(['Close', 'Minimize', 'Maximize']);
+    expect(side()).toBe('left');
+
+    useSettings().update({ windowButtons: 'none' });
+    await expect.poll(group).toBeNull();
+  });
+
+  it('minimize, maximize and close the window', async () => {
+    useSettings().update({ windowButtons: 'all' });
+    await page.getByRole('button', { name: 'Minimize' }).click();
+    await page.getByRole('button', { name: 'Maximize' }).click();
+    await page.getByRole('button', { name: 'Close' }).click();
+    await expect
+      .poll(() => calls.filter((cmd) => cmd.startsWith('plugin:window|')))
+      .toEqual(expect.arrayContaining(['plugin:window|minimize', 'plugin:window|toggle_maximize', 'plugin:window|close']));
+  });
+});
+
+describe('TitleBar’s own space', () => {
+  /** The empty stretch between the pane's two sides in the toolbar. */
+  const title = () => {
+    const space = header().querySelector('[data-bar-space]');
+    if (!space) {
+      throw new Error('missing the bar’s space');
+    }
+    return page.elementLocator(space);
+  };
+  const windowCalls = (name: string) => calls.filter((cmd) => cmd === `plugin:window|${name}`).length;
+
+  it('moves the window once a press travels, not on a click', async () => {
+    await userEvent.click(title());
+    expect(windowCalls('start_dragging')).toBe(0);
+
+    await userEvent.dragAndDrop(title(), page.getByRole('button', { name: 'Open settings' }));
+    await expect.poll(() => windowCalls('start_dragging')).toBe(1);
+  });
+
+  it('maximizes the window on a double click', async () => {
+    await userEvent.dblClick(title());
+    await expect.poll(() => windowCalls('toggle_maximize')).toBe(1);
+    expect(windowCalls('start_dragging')).toBe(0);
+  });
+
+  it('leaves presses on the bar’s buttons to them', async () => {
+    await userEvent.dragAndDrop(page.getByRole('button', { name: 'Open settings' }), title());
+    await userEvent.dblClick(page.getByRole('button', { name: 'Close' }));
+    expect(windowCalls('start_dragging')).toBe(0);
+    expect(windowCalls('toggle_maximize')).toBe(0);
+  });
+});
+
+describe('TitleBar’s sections', () => {
+  it('have a divider between each two, and none at the ends or for buttons that aren’t there', async () => {
+    await expect.poll(labels).toEqual(['Close']);
+    expect(isDivider(start().firstElementChild)).toBe(false);
+    expect(isDivider(group()?.previousElementSibling)).toBe(true);
+    expect(isDivider(start().lastElementChild)).toBe(true);
+
+    unmount();
+    mount('close,minimize,maximize:');
+    await expect.poll(side).toBe('left');
+    expect(isDivider(group()?.nextElementSibling)).toBe(true);
+    expect(isDivider(header().lastElementChild)).toBe(false);
+    expect(isDivider(header().lastElementChild?.previousElementSibling)).toBe(true);
+
+    // No two dividers ever sit side by side.
+    const dividers = [...header().querySelectorAll('[data-bar-divider]')];
+    expect(dividers.some((divider) => isDivider(divider.nextElementSibling))).toBe(false);
+  });
+
+  it('start the pane’s controls at the sidebar’s edge while it’s open', async () => {
+    const layout = useLayout();
+    const edge = () => {
+      const divider = start().lastElementChild as HTMLElement;
+      return Math.round(divider.getBoundingClientRect().right - header().getBoundingClientRect().left);
+    };
+    await expect.poll(edge).toBe(layout.sidebarWidth);
+    layout.setSidebarWidth(360);
+    await expect.poll(edge).toBe(360);
+
+    layout.toggleSidebar();
+    await expect.poll(edge).toBeLessThan(120);
+  });
+});
+
+describe('TitleBar’s icon buttons', () => {
+  it('show and hide the sidebar and the preview panel, saying which they’ll do', async () => {
+    const sidebar = page.getByRole('button', { name: 'Hide the sidebar' });
+    await expect.element(sidebar).toHaveAttribute('aria-pressed', 'true');
+    await sidebar.click();
+    expect(useLayout().sidebarVisible).toBe(false);
+    await expect.element(page.getByRole('button', { name: 'Show the sidebar' })).toHaveAttribute('aria-pressed', 'false');
+
+    await page.getByRole('button', { name: 'Hide the preview panel' }).click();
+    expect(useLayout().previewVisible).toBe(false);
+    await page.getByRole('button', { name: 'Show the preview panel' }).click();
+    expect(useLayout().previewVisible).toBe(true);
+  });
+
+  it('show the workspaces picker beside Places, with the sidebar hidden, only while workspaces are on', async () => {
+    await page.getByRole('button', { name: 'Hide the sidebar' }).click();
+    await expect.element(page.getByRole('button', { name: 'Places' })).toBeInTheDocument();
+    await expect.element(page.getByRole('button', { name: 'Workspaces' })).not.toBeInTheDocument();
+    await page.getByRole('button', { name: 'Places' }).click();
+    await expect.element(page.getByRole('dialog')).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    useSettings().update({ features: { workspaces: true } });
+    await expect.element(page.getByRole('button', { name: 'Workspaces' })).toBeInTheDocument();
+  });
+
+  it('open the settings, and aren’t a toggle when they show nothing', async () => {
+    const settings = page.getByRole('button', { name: 'Open settings' });
+    await expect.element(settings).not.toHaveAttribute('aria-pressed');
+    await settings.click();
+    expect(useSettingsWindow().shown).toBe(true);
+  });
+
+  it('include Places, an icon with a tip like the others', async () => {
+    useLayout().toggleSidebar();
+    const places = page.getByRole('button', { name: 'Places' });
+    await expect.element(places).toBeInTheDocument();
+    expect(places.element().textContent?.trim()).toBe('');
+    expect(places.element().querySelector('svg')).not.toBeNull();
+    await userEvent.hover(places);
+    await expect.poll(() => document.querySelector('[role=tooltip]')?.textContent?.trim()).toBe('Places');
+  });
+
+  it('say what they do and their keys a moment after the pointer rests on them', async () => {
+    await userEvent.hover(page.getByRole('button', { name: 'Open settings' }));
+    expect(document.querySelector('[role=tooltip]')).toBeNull();
+    await expect.poll(() => document.querySelector('[role=tooltip]')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Open settings Ctrl+,');
+  });
+});

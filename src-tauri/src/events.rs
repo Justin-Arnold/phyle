@@ -1,5 +1,6 @@
 //! The events the backend emits to the UI: each one's name, and the payload
-//! type that goes with it. `src/constants.js` (`EVENTS`) holds the same names.
+//! type that goes with it. `src/constants.js` (`EVENTS`) holds the names the
+//! old UI listens for.
 //!
 //! Each payload type implements [`Event`] with its name set here, so the
 //! bindings and [`emit`] both use these names rather than ones derived from
@@ -9,7 +10,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime};
 use tauri_specta::{collect_events, Event, Events};
 
-use crate::desktop::FolderChanged;
+use crate::desktop::{ButtonLayoutChanged, FolderChanged};
 use crate::jobs::JobProgress;
 use crate::launch::{EditSyncDone, EditSyncFailed};
 use crate::search::SearchBatch;
@@ -24,6 +25,8 @@ pub const EDIT_SYNC_DONE: &str = "edit-sync:done";
 pub const EDIT_SYNC_FAILED: &str = "edit-sync:failed";
 /// A batch of search results while a search runs: [`SearchBatch`].
 pub const SEARCH_RESULTS: &str = "search:results";
+/// The desktop's window-button layout changed: [`ButtonLayoutChanged`].
+pub const BUTTON_LAYOUT_CHANGED: &str = "button-layout:changed";
 
 impl Event for JobProgress {
     const NAME: &'static str = JOB_PROGRESS;
@@ -45,6 +48,10 @@ impl Event for SearchBatch {
     const NAME: &'static str = SEARCH_RESULTS;
 }
 
+impl Event for ButtonLayoutChanged {
+    const NAME: &'static str = BUTTON_LAYOUT_CHANGED;
+}
+
 /// Every event, for the bindings and for mounting at start.
 pub fn all() -> Events {
     collect_events![
@@ -53,6 +60,7 @@ pub fn all() -> Events {
         EditSyncDone,
         EditSyncFailed,
         SearchBatch,
+        ButtonLayoutChanged,
     ]
 }
 

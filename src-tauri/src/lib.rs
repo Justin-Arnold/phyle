@@ -70,6 +70,7 @@ pub fn run() {
         .manage(MediaServer::default())
         .manage(FolderWatch::default())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_drag::init())
         .invoke_handler(ipc.invoke_handler())
         .setup(move |app| {
             ipc.mount_events(app);
@@ -86,6 +87,7 @@ pub fn run() {
             }
 
             app.manage(db);
+            desktop::buttons::watch(app.handle().clone());
             desktop::window::open(app)?;
             Ok(())
         })

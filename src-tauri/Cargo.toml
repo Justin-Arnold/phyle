@@ -40,6 +40,8 @@ specta-typescript = "=0.0.15"
 tauri-specta = { version = "=2.0.0-rc.29", features = ["typescript"] }
 tauri = { version = "~2.12", features = [] }
 tauri-plugin-opener = "2"
+# Native drag of files out of the window, to other apps (GTK on Linux).
+tauri-plugin-drag = "2.1"
 libc = "0.2"
 futures = "0.3"
 base64 = "0.22"

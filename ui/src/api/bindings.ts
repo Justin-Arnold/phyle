@@ -77,6 +77,8 @@ export const commands = {
 	clipboardPutFiles: (payload: ClipboardRequest, options?: InvokeOptions) => typedError<boolean, CommandError_Serialize>(__TAURI_INVOKE("clipboard_put_files", { payload }, options)),
 	clipboardGetFiles: (options?: InvokeOptions) => typedError<ClipboardFiles | null, CommandError_Serialize>(__TAURI_INVOKE("clipboard_get_files", undefined, options)),
 	itemsMeasure: (paths: string[], jobId: string | null, options?: InvokeOptions) => typedError<Sizes, CommandError_Serialize>(__TAURI_INVOKE("items_measure", { paths, jobId }, options)),
+	/**  The desktop's window-button layout, such as `appmenu:close`. */
+	buttonLayout: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("button_layout", undefined, options),
 	appQuit: (options?: InvokeOptions) => __TAURI_INVOKE<void>("app_quit", undefined, options),
 	remoteSave: (config: RemoteConfig_Deserialize, options?: InvokeOptions) => typedError<RemoteInfo_Serialize, CommandError_Serialize>(__TAURI_INVOKE("remote_save", { config }, options)),
 	remoteDelete: (id: string, options?: InvokeOptions) => typedError<boolean, CommandError_Serialize>(__TAURI_INVOKE("remote_delete", { id }, options)),
@@ -86,6 +88,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	buttonLayoutChanged: makeEvent<ButtonLayoutChanged_Serialize, ButtonLayoutChanged_Deserialize>("button-layout:changed"),
 	editSyncDone: makeEvent<EditSyncDone_Serialize, EditSyncDone_Deserialize>("edit-sync:done"),
 	editSyncFailed: makeEvent<EditSyncFailed_Serialize, EditSyncFailed_Deserialize>("edit-sync:failed"),
 	jobProgress: makeEvent<JobProgress_Serialize, JobProgress_Deserialize>("job:progress"),
@@ -189,6 +192,28 @@ export type Bookmark_Serialize = {
 	sortOrder: number,
 	createdAt: number,
 	updatedAt: number,
+};
+
+/**
+ *  The payload of [`events::BUTTON_LAYOUT_CHANGED`]: the desktop's new
+ *  layout, if it has one.
+ */
+export type ButtonLayoutChanged = ButtonLayoutChanged_Serialize | ButtonLayoutChanged_Deserialize;
+
+/**
+ *  The payload of [`events::BUTTON_LAYOUT_CHANGED`]: the desktop's new
+ *  layout, if it has one.
+ */
+export type ButtonLayoutChanged_Deserialize = {
+	layout?: string | null,
+};
+
+/**
+ *  The payload of [`events::BUTTON_LAYOUT_CHANGED`]: the desktop's new
+ *  layout, if it has one.
+ */
+export type ButtonLayoutChanged_Serialize = {
+	layout: string | null,
 };
 
 /**  The group the UI files a hit under, and filters by. */

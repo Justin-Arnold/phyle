@@ -17,6 +17,10 @@ const MAIN_WINDOW: &str = "main";
 /// Picks the UI for one start, overriding the saved choice.
 const UI_VARIABLE: &str = "PHYLE_UI";
 
+/// A local port the new UI's measurement run reports to. When it's set, the
+/// page starts the run by itself and posts the results there.
+const PROBE_VARIABLE: &str = "PHYLE_PROBE";
+
 /// How long the page has to show the window itself before it is shown
 /// anyway, so a page that fails to load never leaves an invisible window.
 const SHOW_AFTER: Duration = Duration::from_secs(4);
@@ -93,7 +97,11 @@ pub fn open<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
         .ok_or(tauri::Error::WindowNotFound)?;
     let config = configured(config, ui, saved_size);
 
-    let window = WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+    let mut builder = WebviewWindowBuilder::from_config(app.handle(), &config)?;
+    if let Some(script) = probe_script(std::env::var(PROBE_VARIABLE).ok().as_deref()) {
+        builder = builder.initialization_script(&script);
+    }
+    let window = builder.build()?;
 
     let handle = app.handle().clone();
     window.on_window_event(move |event| {
@@ -111,6 +119,13 @@ pub fn open<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
     });
 
     Ok(())
+}
+
+/// The script that tells the page to run its measurements and where to
+/// report them, when `variable` (the value of `PHYLE_PROBE`) is a port.
+pub fn probe_script(variable: Option<&str>) -> Option<String> {
+    let port: u16 = variable?.trim().parse().ok()?;
+    Some(format!("window.__PHYLE_PROBE__ = {port};"))
 }
 
 /// `config` opening `ui`'s page, at `size` when one was saved.

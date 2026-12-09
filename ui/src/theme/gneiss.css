@@ -1,0 +1,45 @@
+/*
+ * Gneiss, Phyle's default palette: the role colours from Gneiss's
+ * palette.toml (github.com/gneiss-theme/gneiss). Every palette sets the same
+ * --palette-* roles, and app.css turns them into utilities.
+ */
+:root,
+:root[data-palette='gneiss'] {
+  color-scheme: dark;
+
+  --palette-bg: #1c1c1c;
+  --palette-bg-subtle: #2d2d2d;
+  --palette-surface: #2d2d2d;
+  --palette-overlay: #2d2d2d;
+  --palette-elevated: #383838;
+  --palette-selection: #383838;
+  --palette-line: #424242;
+  --palette-line-strong: #6e6e6e;
+
+  --palette-fg: #d8dee9;
+  --palette-fg-muted: #a2a2a2;
+  --palette-fg-faint: #6e6e6e;
+
+  --palette-accent: #88c0d0;
+  --palette-on-accent: #1c1c1c;
+
+  --palette-danger: #bf616a;
+  --palette-warning: #ebcb8b;
+  --palette-success: #a3be8c;
+  --palette-info: #81a1c1;
+
+  --palette-tag-red: #bf616a;
+  --palette-tag-orange: #d08770;
+  --palette-tag-yellow: #ebcb8b;
+  --palette-tag-green: #a3be8c;
+  --palette-tag-blue: #81a1c1;
+  --palette-tag-purple: #b48ead;
+  --palette-tag-gray: #6e6e6e;
+
+  --palette-window-close: #bf616a;
+  --palette-window-minimize: #ebcb8b;
+  --palette-window-maximize: #a3be8c;
+  --palette-window-symbol: rgb(0 0 0 / 0.55);
+
+  --palette-shadow: rgb(0 0 0 / 0.45);
+}

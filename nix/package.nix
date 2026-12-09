@@ -33,8 +33,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
       ../src
       ../src-tauri
       ../test
-      # The new UI. Its checked-in bindings are compared with the backend by
-      # a Rust test, so the build needs them too.
+      # The new UI: the build makes its page, and a Rust test compares its
+      # checked-in bindings with the backend.
       ../ui
     ];
   };
@@ -60,6 +60,12 @@ rustPlatform.buildRustPackage (finalAttrs: {
     glib-networking
     gst_all_1.gst-plugins-base
     gst_all_1.gst-plugins-good
+    # WebKitGTK plays audio and video through GStreamer. H.264 and AAC, the
+    # codecs most videos use, come from gst-libav; bad and ugly hold the rest
+    # of the common formats and containers.
+    gst_all_1.gst-plugins-bad
+    gst_all_1.gst-plugins-ugly
+    gst_all_1.gst-libav
     # nixpkgs' Rust hooks link these from the system instead of the copies
     # the crates bundle.
     sqlite

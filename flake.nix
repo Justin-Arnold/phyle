@@ -29,6 +29,11 @@
           ];
           # WebKitGTK's DMA-BUF renderer misbehaves on some GPUs in dev builds.
           WEBKIT_DISABLE_DMABUF_RENDERER = "1";
+          # The new UI's component tests run in Playwright's WebKit. Its own
+          # downloads don't run on NixOS, so they come from nixpkgs, which is
+          # why package.json pins playwright to nixpkgs' version.
+          PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}";
+          PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "1";
         };
       });
 

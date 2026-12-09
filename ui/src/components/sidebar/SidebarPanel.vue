@@ -1,0 +1,226 @@
+<script setup vapor lang="ts">
+import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue';
+import { ContextMenuRoot, ContextMenuTrigger, TooltipProvider } from 'reka-ui/vapor';
+import { useDrives } from '@/stores/drives';
+import { useLibrary } from '@/stores/library';
+import { useNotices } from '@/stores/notices';
+import { usePane } from '@/stores/pane';
+import { useSettings } from '@/stores/settings';
+import { useWorkspace } from '@/stores/workspace';
+import { TOOLTIP_DELAY_MS } from '../tooltips';
+import WorkspaceMenu from '../WorkspaceMenu.vue';
+import DevicesSection from './DevicesSection.vue';
+import FavoritesSection from './FavoritesSection.vue';
+import type { MenuTarget, SidebarItemKind } from './kinds';
+import RecentSection from './RecentSection.vue';
+import RemotesSection from './RemotesSection.vue';
+import SidebarMenu from './SidebarMenu.vue';
+import SidebarRow from './SidebarRow.vue';
+import SidebarSection from './SidebarSection.vue';
+
+withDefaults(
+  defineProps<{
+    /** Shows the workspaces menu in a footer, when the feature is on; the title bar's Places popover has its own beside it. */
+    workspaces?: boolean;
+  }>(),
+  { workspaces: true },
+);
+
+const settings = useSettings();
+const drives = useDrives();
+const library = useLibrary();
+const notices = useNotices();
+const workspace = useWorkspace();
+const left = usePane('left');
+const right = usePane('right');
+const here = computed(() => usePane(workspace.activePane).location);
+
+const target = shallowRef<MenuTarget | null>(null);
+/** The row the menu was opened on, which gets focus back when it closes. */
+let targetRow: HTMLElement | null = null;
+/** The action picked in the menu, run once it has closed so a dialog it opens keeps focus. */
+let afterMenu: string | null = null;
+
+// Recent folders are read again once browsing settles, as the panes record them.
+let recentsTimer: ReturnType<typeof setTimeout> | null = null;
+watch(
+  () => [left.location, right.location],
+  () => {
+    if (recentsTimer !== null) {
+      clearTimeout(recentsTimer);
+    }
+    recentsTimer = setTimeout(() => {
+      recentsTimer = null;
+      void library.loadRecents().catch(() => {});
+    }, 600);
+  },
+);
+
+// The app loads the library at start; a sidebar shown later catches up on recent folders.
+onMounted(() => {
+  void library.loadRecents().catch(() => {});
+});
+onBeforeUnmount(() => {
+  if (recentsTimer !== null) {
+    clearTimeout(recentsTimer);
+  }
+});
+
+function onContextMenu(event: MouseEvent): void {
+  const row = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-sidebar-item]') : null;
+  if (!row) {
+    // Empty space in the sidebar has no menu.
+    event.preventDefault();
+    event.stopPropagation();
+    target.value = null;
+    return;
+  }
+  targetRow = row;
+  target.value = { kind: row.dataset.sidebarItem as SidebarItemKind, id: row.dataset.itemId ?? '' };
+}
+
+// Shift+F10 or the menu key opens the focused row's menu.
+function onKeydown(event: KeyboardEvent): void {
+  if (!((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu')) {
+    return;
+  }
+  const row = document.activeElement?.closest<HTMLElement>('[data-sidebar-item]');
+  if (!row) {
+    return;
+  }
+  event.preventDefault();
+  const box = row.getBoundingClientRect();
+  row.dispatchEvent(
+    new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: box.left + 24, clientY: box.top + box.height / 2 }),
+  );
+}
+
+function onCloseAutoFocus(event: Event): void {
+  event.preventDefault();
+  const action = afterMenu;
+  const chosen = target.value;
+  const row = targetRow;
+  afterMenu = null;
+  requestAnimationFrame(() => {
+    row?.querySelector<HTMLElement>('button, [tabindex]')?.focus();
+    if (action && chosen) {
+      void run(action, chosen);
+    }
+  });
+}
+
+/** The path a row stands for, if it has one. */
+function pathOf(chosen: MenuTarget): string | null {
+  switch (chosen.kind) {
+    case 'location':
+    case 'recent':
+      return chosen.id;
+    case 'favorite':
+      return library.favorites.find((favorite) => favorite.id === chosen.id)?.path ?? null;
+    case 'remote':
+      return drives.remotes.find((remote) => remote.id === chosen.id)?.drive.path ?? null;
+    case 'device':
+      return drives.devices.find((drive) => (drive.devicePath ?? drive.path) === chosen.id)?.path || null;
+    case 'group':
+      return null;
+  }
+  return null;
+}
+
+async function run(action: string, chosen: MenuTarget): Promise<void> {
+  const device = drives.devices.find((drive) => (drive.devicePath ?? drive.path) === chosen.id);
+  const path = pathOf(chosen);
+  switch (action) {
+    case 'open':
+    case 'new-tab':
+      if (chosen.kind === 'device' && device) {
+        await drives.open(device, action === 'new-tab');
+      } else if (path) {
+        workspace.openHere(path, action === 'new-tab');
+      }
+      return;
+    case 'copy-path':
+      if (path) {
+        await navigator.clipboard?.writeText(path).catch(() => {});
+        notices.show('Copied the path');
+      }
+      return;
+    case 'eject':
+      if (device) {
+        await drives.eject(device);
+      }
+      return;
+    case 'remove-favorite':
+      return library.removeFavorite(chosen.id);
+    case 'new-group':
+      await library.addGroup();
+      return;
+    case 'remove-group':
+      return library.removeGroup(chosen.id);
+    case 'remove-recent':
+      return library.removeRecent(chosen.id);
+    case 'check':
+      return drives.check(chosen.id);
+    case 'disconnect': {
+      const remote = drives.remotes.find((each) => each.id === chosen.id);
+      return remote ? drives.disconnect(remote) : undefined;
+    }
+    case 'move-to-new': {
+      const groupId = await library.addGroup();
+      if (groupId) {
+        await library.moveFavorite(chosen.id, groupId, 0);
+      }
+      return;
+    }
+  }
+  if (action.startsWith('move-to:')) {
+    const groupId = action.slice('move-to:'.length);
+    const count = library.favorites.filter((favorite) => favorite.groupId === groupId).length;
+    await library.moveFavorite(chosen.id, groupId, count);
+  }
+}
+</script>
+
+<template>
+  <TooltipProvider :delay-duration="TOOLTIP_DELAY_MS">
+    <div class="flex min-h-0 flex-1 flex-col">
+      <ContextMenuRoot>
+        <ContextMenuTrigger
+          as="nav"
+          aria-label="Sidebar"
+          class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-2 py-3"
+          @contextmenu.capture="onContextMenu"
+          @keydown="onKeydown"
+        >
+          <SidebarSection title="Locations">
+            <SidebarRow
+              kind="location"
+              item-id="/"
+              label="File System"
+              icon="hard-drive"
+              :current="here === '/'"
+              hint="/"
+              drop-folder="/"
+              @activate="(inNewTab: boolean) => workspace.openHere('/', inNewTab)"
+            />
+          </SidebarSection>
+          <DevicesSection />
+          <FavoritesSection />
+          <RecentSection />
+          <RemotesSection />
+        </ContextMenuTrigger>
+        <SidebarMenu
+          :target="target"
+          @run="(action: string) => (afterMenu = action)"
+          @close-auto-focus="onCloseAutoFocus"
+        />
+      </ContextMenuRoot>
+      <footer
+        v-if="workspaces && settings.settings.features.workspaces"
+        class="flex shrink-0 flex-col border-t border-line p-2"
+      >
+        <WorkspaceMenu class="w-full" />
+      </footer>
+    </div>
+  </TooltipProvider>
+</template>

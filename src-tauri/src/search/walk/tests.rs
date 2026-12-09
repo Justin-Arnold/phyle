@@ -14,71 +14,66 @@ fn name_search(options: SearchOptions) -> SearchOptions {
     }
 }
 
-#[test]
-fn a_root_level_ignore_file_is_not_honoured_but_a_nested_one_is() {
-    let root = temp_root("ignore-files");
+/// A root with ignore files at its top and in a subfolder, in a git
+/// repository so its `.gitignore` counts.
+fn root_with_ignore_files(name: &str) -> std::path::PathBuf {
+    let root = temp_root(name);
+    fs::create_dir_all(root.join(".git")).expect("git folder");
     fs::write(root.join(".ignore"), "root-needle.txt\n").expect("root ignore file");
+    fs::write(root.join(".gitignore"), "build/\n").expect("root gitignore");
     fs::write(root.join("root-needle.txt"), "needle").expect("root file");
+    fs::create_dir_all(root.join("build")).expect("build folder");
+    fs::write(root.join("build").join("built-needle.txt"), "needle").expect("built file");
     fs::create_dir_all(root.join("sub")).expect("sub folder");
     fs::write(root.join("sub").join(".ignore"), "sub-needle.txt\n").expect("sub ignore");
     fs::write(root.join("sub").join("sub-needle.txt"), "needle").expect("sub file");
     fs::write(root.join("sub").join("kept-needle.txt"), "needle").expect("kept file");
+    root
+}
 
-    let mut names = search(&root, "needle", name_search(SearchOptions::default()))
+fn found_names(root: &Path, options: SearchOptions) -> Vec<String> {
+    let mut names = search(root, "needle", name_search(options))
         .expect("run name search")
         .results
         .into_iter()
         .map(|hit| hit.name)
         .collect::<Vec<_>>();
     names.sort();
-    assert_eq!(names, vec!["kept-needle.txt", "root-needle.txt"]);
+    names
+}
+
+#[test]
+fn ignore_files_at_the_root_and_below_are_honoured() {
+    let root = root_with_ignore_files("ignore-files");
+
+    assert_eq!(
+        found_names(&root, SearchOptions::default()),
+        vec!["kept-needle.txt"]
+    );
 
     let _ = fs::remove_dir_all(&root);
 }
 
-fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
-    payload
-        .downcast_ref::<String>()
-        .cloned()
-        .or_else(|| {
-            payload
-                .downcast_ref::<&str>()
-                .map(|value| value.to_string())
-        })
-        .unwrap_or_default()
-}
-
 #[test]
-fn walking_a_non_empty_root_with_ignore_files_turned_off_panics() {
-    let root = temp_root("respect-ignore-off");
-    fs::write(root.join("needle.txt"), "needle").expect("file");
+fn with_ignore_files_turned_off_everything_is_found() {
+    let root = root_with_ignore_files("respect-ignore-off");
+    let options = SearchOptions {
+        respect_ignore: false,
+        ..SearchOptions::default()
+    };
 
-    let panicked = std::panic::catch_unwind(|| {
-        search(
-            &root,
-            "needle",
-            name_search(SearchOptions {
-                respect_ignore: false,
-                ..SearchOptions::default()
-            }),
-        )
-    })
-    .expect_err("the search panics");
     assert_eq!(
-        panic_message(panicked),
-        "called `Option::unwrap()` on a `None` value"
+        found_names(&root, options.clone()),
+        vec![
+            "built-needle.txt",
+            "kept-needle.txt",
+            "root-needle.txt",
+            "sub-needle.txt"
+        ]
     );
 
     let empty = temp_root("respect-ignore-off-empty");
-    let results = search(
-        &empty,
-        "needle",
-        SearchOptions {
-            respect_ignore: false,
-            ..SearchOptions::default()
-        },
-    )
-    .expect("an empty root walks without panicking");
+    let results = search(&empty, "needle", options).expect("search an empty root");
     assert!(results.results.is_empty());
 
     let _ = fs::remove_dir_all(&root);

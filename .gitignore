@@ -6,3 +6,5 @@ src-tauri/gen
 result
 result-*
 .direnv
+# Screenshots Vitest saves when a browser test fails
+ui/.vitest

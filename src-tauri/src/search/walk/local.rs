@@ -88,15 +88,16 @@ pub(crate) fn search_local(
     Ok(sweep.finish())
 }
 
-/// The walk of `root`, its entries below the root only. With ignore files
-/// turned off, `parents(false)` and `min_depth(1)` make the `ignore` crate
-/// panic on any root that has entries.
+/// The walk of `root`, the root itself first, which `search_local` skips.
+/// The root stays in the walk because the `ignore` crate reads a folder's
+/// ignore files when it enters it: hiding the root with `min_depth(1)` left
+/// the root's own `.ignore` and `.gitignore` unread, and with ignore files
+/// turned off it made the crate panic on any root that has entries.
 fn walker(root: &Path, reach: Reach) -> WalkBuilder {
     let mut builder = WalkBuilder::new(root);
     builder
         .hidden(!reach.hidden)
-        .follow_links(reach.follow_links)
-        .min_depth(Some(1));
+        .follow_links(reach.follow_links);
 
     if let Some(max_depth) = reach.max_depth {
         builder.max_depth(Some(max_depth.max(1)));

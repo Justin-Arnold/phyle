@@ -79,6 +79,7 @@ pub fn builder() -> Builder<Wry> {
             api::desktop::clipboard_put_files,
             api::desktop::clipboard_get_files,
             api::desktop::items_measure,
+            api::desktop::button_layout,
             api::desktop::app_quit,
             api::remote::remote_save,
             api::remote::remote_delete,

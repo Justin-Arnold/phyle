@@ -1,0 +1,116 @@
+/*
+ * The new interface's stylesheet. Tailwind scans only this interface's
+ * sources, and only Phyle's tokens exist as utilities: Tailwind's own scale
+ * is cleared, so a size or colour off the scale can't be written by accident.
+ */
+@import 'tailwindcss' source(none);
+@source '../';
+@import './gneiss.css';
+
+@theme {
+  --*: initial;
+
+  /* Spacing: every step is a multiple of 4px (p-1 is 4px, p-3 is 12px). */
+  --spacing: 4px;
+
+  --font-sans: system-ui, sans-serif;
+  --font-mono: ui-monospace, monospace;
+
+  --text-xs: 11px;
+  --text-xs--line-height: 16px;
+  --text-sm: 12px;
+  --text-sm--line-height: 16px;
+  --text-base: 13px;
+  --text-base--line-height: 20px;
+  --text-md: 14px;
+  --text-md--line-height: 20px;
+  --text-lg: 16px;
+  --text-lg--line-height: 24px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-full: 9999px;
+
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --default-transition-duration: 120ms;
+  --default-transition-timing-function: var(--ease-out);
+}
+
+/* Colours come from the palette, so a palette switch restyles everything. */
+@theme inline {
+  --color-bg: var(--palette-bg);
+  --color-bg-subtle: var(--palette-bg-subtle);
+  --color-surface: var(--palette-surface);
+  --color-overlay: var(--palette-overlay);
+  --color-elevated: var(--palette-elevated);
+  --color-selection: var(--palette-selection);
+  /*
+   * The list's alternate rows: a faint step up from the background, well
+   * short of the bars' surface and the selection, so a stripe never reads as a
+   * selected row. Mixed from the palette, so every palette gets one.
+   */
+  --color-stripe: color-mix(in oklab, var(--palette-bg), var(--palette-fg) 4%);
+  --color-line: var(--palette-line);
+  --color-line-strong: var(--palette-line-strong);
+
+  --color-fg: var(--palette-fg);
+  --color-fg-muted: var(--palette-fg-muted);
+  --color-fg-faint: var(--palette-fg-faint);
+
+  --color-accent: var(--palette-accent);
+  --color-on-accent: var(--palette-on-accent);
+
+  --color-danger: var(--palette-danger);
+  --color-warning: var(--palette-warning);
+  --color-success: var(--palette-success);
+  --color-info: var(--palette-info);
+
+  --color-tag-red: var(--palette-tag-red);
+  --color-tag-orange: var(--palette-tag-orange);
+  --color-tag-yellow: var(--palette-tag-yellow);
+  --color-tag-green: var(--palette-tag-green);
+  --color-tag-blue: var(--palette-tag-blue);
+  --color-tag-purple: var(--palette-tag-purple);
+  --color-tag-gray: var(--palette-tag-gray);
+
+  /* The round window buttons, and the symbols they show under the pointer. */
+  --color-window-close: var(--palette-window-close);
+  --color-window-minimize: var(--palette-window-minimize);
+  --color-window-maximize: var(--palette-window-maximize);
+  --color-window-symbol: var(--palette-window-symbol);
+
+  --shadow-overlay: 0 8px 24px var(--palette-shadow);
+}
+
+/*
+ * Stacking layers, used as z-(--layer-menu) and so on, so overlays stack the
+ * same way everywhere.
+ */
+:root {
+  --layer-raised: 10;
+  --layer-popover: 40;
+  --layer-dialog: 50;
+  --layer-toast: 60;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--palette-bg);
+  color: var(--palette-fg);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--text-base--line-height);
+}

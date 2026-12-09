@@ -2,7 +2,7 @@ use serde_json::Value;
 use tauri::utils::config::WindowConfig;
 use tauri::WebviewUrl;
 
-use super::{configured, Ui};
+use super::{configured, probe_script, Ui};
 use crate::db::WindowSize;
 
 /// The main window's config as `tauri.conf.json` gives it.
@@ -96,4 +96,19 @@ fn a_saved_choice_that_names_no_ui_opens_the_old_ui() {
     ] {
         assert_eq!(Ui::choose(None, Some(&saved)), Ui::Old, "{saved}");
     }
+}
+
+#[test]
+fn a_probe_port_tells_the_page_where_to_report() {
+    assert_eq!(
+        probe_script(Some("8731")).as_deref(),
+        Some("window.__PHYLE_PROBE__ = 8731;")
+    );
+    assert_eq!(
+        probe_script(Some(" 8731 ")).as_deref(),
+        Some("window.__PHYLE_PROBE__ = 8731;")
+    );
+    assert_eq!(probe_script(Some("8731; alert(1)")), None);
+    assert_eq!(probe_script(Some("")), None);
+    assert_eq!(probe_script(None), None);
 }
