@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue';
 import { ContextMenuRoot, ContextMenuTrigger, TooltipProvider } from 'reka-ui/vapor';
 import { useDrives } from '@/stores/drives';
 import { useLibrary } from '@/stores/library';
+import { useNetwork } from '@/stores/network';
 import { useNotices } from '@/stores/notices';
 import { usePane } from '@/stores/pane';
 import { useSettings } from '@/stores/settings';
@@ -11,6 +12,7 @@ import { TOOLTIP_DELAY_MS } from '../tooltips';
 import WorkspaceMenu from '../WorkspaceMenu.vue';
 import DevicesSection from './DevicesSection.vue';
 import FavoritesSection from './FavoritesSection.vue';
+import NetworkSection from './NetworkSection.vue';
 import type { MenuTarget, SidebarItemKind } from './kinds';
 import RecentSection from './RecentSection.vue';
 import RemotesSection from './RemotesSection.vue';
@@ -29,6 +31,7 @@ withDefaults(
 const settings = useSettings();
 const drives = useDrives();
 const library = useLibrary();
+const network = useNetwork();
 const notices = useNotices();
 const workspace = useWorkspace();
 const left = usePane('left');
@@ -122,6 +125,7 @@ function pathOf(chosen: MenuTarget): string | null {
     case 'device':
       return drives.devices.find((drive) => (drive.devicePath ?? drive.path) === chosen.id)?.path || null;
     case 'group':
+    case 'network':
       return null;
   }
   return null;
@@ -135,6 +139,8 @@ async function run(action: string, chosen: MenuTarget): Promise<void> {
     case 'new-tab':
       if (chosen.kind === 'device' && device) {
         await drives.open(device, action === 'new-tab');
+      } else if (chosen.kind === 'network') {
+        await network.connect(chosen.id, null, action === 'new-tab');
       } else if (chosen.kind === 'remote') {
         const remote = drives.remotes.find((each) => each.id === chosen.id);
         if (remote) {
@@ -172,6 +178,11 @@ async function run(action: string, chosen: MenuTarget): Promise<void> {
       const remote = drives.remotes.find((each) => each.id === chosen.id);
       return remote ? drives.disconnect(remote) : undefined;
     }
+    case 'connect-smb':
+    case 'connect-sftp':
+      return network.connect(chosen.id, action === 'connect-smb' ? 'smb' : 'sftp');
+    case 'copy-address':
+      return network.copyAddress(chosen.id);
     case 'move-to-new': {
       const groupId = await library.addGroup();
       if (groupId) {
@@ -215,6 +226,7 @@ async function run(action: string, chosen: MenuTarget): Promise<void> {
           <FavoritesSection />
           <RecentSection />
           <RemotesSection />
+          <NetworkSection />
         </ContextMenuTrigger>
         <SidebarMenu
           :target="target"

@@ -6,7 +6,7 @@ pub mod server;
 
 use std::collections::HashMap;
 use std::fs;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use futures::{StreamExt, TryStreamExt};
@@ -371,6 +371,16 @@ fn logins_are_refused_plainly_and_a_locked_keyring_never_falls_back() {
     .expect("a wrong password");
     assert_eq!(wrong.kind, ErrorKind::RemoteLoginRefused);
     assert_eq!(wrong.path.as_deref(), Some("remote://nas/"));
+    // The refused login's connection closes in the background.
+    let start = Instant::now();
+    while server.connections() > 0 && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        server.connections(),
+        0,
+        "the refused login's connection closed"
+    );
 
     let locked = run(Smb::open(&config(
         &server,

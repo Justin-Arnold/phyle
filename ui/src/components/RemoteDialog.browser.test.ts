@@ -188,6 +188,26 @@ describe('Connect to Server', () => {
     await expect.poll(() => usePane('left').location).toBe('remote://10-0-0-20/');
   });
 
+  it('starts with the address and name it was opened with, as for a server found on the network', async () => {
+    useRemoteDialog().open('smb://10.0.0.20', 'truenas');
+    await expect.poll(() => field('remote-address-address')?.value).toBe('smb://10.0.0.20');
+    expect(field('remote-name')?.value).toBe('truenas');
+    await fill('remote-address-username', 'justin');
+    await fill('remote-address-password', 'hunter2');
+    await click(buttonNamed('Connect'));
+    await expect.poll(() => callsOf('remote_save').length).toBe(1);
+    expect(callsOf('remote_save')[0]?.config).toMatchObject({
+      name: 'truenas',
+      scheme: 'smb',
+      options: { endpoint: 'smb://10.0.0.20', username: 'justin', password: 'hunter2' },
+    });
+
+    // Opened again without them, it starts empty.
+    useRemoteDialog().open();
+    await expect.poll(() => field('remote-address-address')?.value).toBe('');
+    expect(field('remote-name')?.value).toBe('');
+  });
+
   it('reads a typed address into its provider', async () => {
     useRemoteDialog().open();
     await fill('remote-address-address', 'smb://justin@nas/media/photos');

@@ -14,6 +14,8 @@ export interface CustomTool {
 export interface Features {
   /** Named snapshots of both panes, picked from the sidebar's footer. */
   readonly workspaces: boolean;
+  /** The sidebar's Network section: servers on the local network, found by mDNS. */
+  readonly network: boolean;
 }
 
 export type FeatureId = keyof Features;
@@ -71,7 +73,7 @@ export const defaultSettings: Settings = {
   editorCommand: '',
   terminalCommand: '',
   customTools: [],
-  features: { workspaces: false },
+  features: { workspaces: false, network: false },
   columnWidths: {
     name: COLUMN_LIMITS.name.initial,
     size: COLUMN_LIMITS.size.initial,
@@ -157,7 +159,10 @@ export function readSettings(saved: unknown): Settings {
     editorCommand: text(fields.editorCommand, 600),
     terminalCommand: text(fields.terminalCommand, 600),
     customTools: customTools(fields.customTools),
-    features: { workspaces: flag(features.workspaces, defaultSettings.features.workspaces) },
+    features: {
+      workspaces: flag(features.workspaces, defaultSettings.features.workspaces),
+      network: flag(features.network, defaultSettings.features.network),
+    },
     columnWidths: {
       name: width(widths.name, COLUMN_LIMITS.name),
       size: width(widths.size, COLUMN_LIMITS.size),

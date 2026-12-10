@@ -189,7 +189,7 @@ describe('TitleBar’s icon buttons', () => {
     await page.getByRole('button', { name: 'Places' }).click();
     await expect.element(page.getByRole('dialog')).toBeInTheDocument();
     await userEvent.keyboard('{Escape}');
-    useSettings().update({ features: { workspaces: true } });
+    useSettings().update({ features: { ...useSettings().settings.features, workspaces: true } });
     await expect.element(page.getByRole('button', { name: 'Workspaces' })).toBeInTheDocument();
   });
 

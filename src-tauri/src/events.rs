@@ -12,6 +12,7 @@ use tauri_specta::{collect_events, Event, Events};
 use crate::desktop::{ButtonLayoutChanged, FolderChanged};
 use crate::jobs::JobProgress;
 use crate::launch::{EditSyncDone, EditSyncFailed};
+use crate::network::NetworkChanged;
 use crate::search::SearchBatch;
 
 /// A job's progress: [`JobProgress`].
@@ -26,6 +27,8 @@ pub const EDIT_SYNC_FAILED: &str = "edit-sync:failed";
 pub const SEARCH_RESULTS: &str = "search:results";
 /// The desktop's window-button layout changed: [`ButtonLayoutChanged`].
 pub const BUTTON_LAYOUT_CHANGED: &str = "button-layout:changed";
+/// The servers found on the network changed: [`NetworkChanged`].
+pub const NETWORK_CHANGED: &str = "network:changed";
 
 impl Event for JobProgress {
     const NAME: &'static str = JOB_PROGRESS;
@@ -51,6 +54,10 @@ impl Event for ButtonLayoutChanged {
     const NAME: &'static str = BUTTON_LAYOUT_CHANGED;
 }
 
+impl Event for NetworkChanged {
+    const NAME: &'static str = NETWORK_CHANGED;
+}
+
 /// Every event, for the bindings and for mounting at start.
 pub fn all() -> Events {
     collect_events![
@@ -60,6 +67,7 @@ pub fn all() -> Events {
         EditSyncFailed,
         SearchBatch,
         ButtonLayoutChanged,
+        NetworkChanged,
     ]
 }
 

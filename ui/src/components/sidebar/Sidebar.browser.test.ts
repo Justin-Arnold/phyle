@@ -2,10 +2,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { createPinia, setActivePinia } from 'pinia';
 import { createVaporApp, nextTick } from 'vue';
+import type { NetworkServer_Serialize } from '@/api/bindings';
 import { activeDrag, dropTargetAt, groupTargetAt } from '@/interaction/drag';
 import { useDrives } from '@/stores/drives';
 import { useLibrary } from '@/stores/library';
+import { LOOKING_MS, useNetwork } from '@/stores/network';
 import { usePane } from '@/stores/pane';
+import { useRemoteDialog } from '@/stores/remoteDialog';
 import { useSettings } from '@/stores/settings';
 import { useSession } from '@/stores/session';
 import { useWorkspace } from '@/stores/workspace';
@@ -296,14 +299,14 @@ describe('workspaces', () => {
   it('are off until turned on in the settings, then sit in the footer', async () => {
     await expect.poll(() => rowButton('Favorites', 'docs')).not.toBeNull();
     expect(sidebarFooter()).toBeNull();
-    useSettings().update({ features: { workspaces: true } });
+    useSettings().update({ features: { ...useSettings().settings.features, workspaces: true } });
     await expect.poll(trigger).not.toBeNull();
-    useSettings().update({ features: { workspaces: false } });
+    useSettings().update({ features: { ...useSettings().settings.features, workspaces: false } });
     await expect.poll(sidebarFooter).toBeNull();
   });
 
   it('saves the panes, notices when they change, updates, and opens one again', async () => {
-    useSettings().update({ features: { workspaces: true } });
+    useSettings().update({ features: { ...useSettings().settings.features, workspaces: true } });
     await expect.poll(trigger).not.toBeNull();
     // The menu sits in the footer, below the places, as wide as the sidebar allows.
     expect(trigger()).not.toBeNull();
@@ -466,5 +469,131 @@ describe('remotes', () => {
     await trustInDialog();
     await expect.poll(() => usePane('left').entries.map((entry) => entry.name)).toEqual(['notes.txt']);
     expect(trustButton()).toBeNull();
+  });
+});
+
+describe('network', () => {
+  const NAS: NetworkServer_Serialize = {
+    id: 'truenas.local',
+    name: 'truenas',
+    host: 'truenas.local',
+    addresses: ['10.0.0.20', 'fd07::20'],
+    services: [{ kind: 'smb', port: 445, address: 'smb://10.0.0.20', remote: null }],
+  };
+  const BOX: NetworkServer_Serialize = {
+    id: 'box.local',
+    name: 'box',
+    host: 'box.local',
+    addresses: ['10.0.0.30'],
+    services: [
+      { kind: 'smb', port: 445, address: 'smb://10.0.0.30', remote: null },
+      { kind: 'sftp', port: 2222, address: 'sftp://10.0.0.30:2222', remote: null },
+    ],
+  };
+  const section = () => sidebar()?.querySelector('[aria-label="Network"]') ?? null;
+  const turn = (network: boolean) => useSettings().update({ features: { ...useSettings().settings.features, network } });
+
+  beforeEach(() => {
+    useNetwork().start();
+  });
+
+  it('is off until turned on in the settings, and stops looking when turned off', async () => {
+    backend.networkServers = [NAS];
+    await expect.poll(() => rowButton('Favorites', 'docs')).not.toBeNull();
+    expect(section()).toBeNull();
+    expect(backend.callsOf('network_browse')).toEqual([]);
+
+    turn(true);
+    await expect.poll(() => rowButton('Network', 'truenas')?.textContent ?? '').toContain('SMB');
+    expect(backend.callsOf('network_browse')).toEqual([{ on: true }]);
+    expect(rowIcon('Network', 'truenas')?.getAttribute('data-icon')).toBe('server');
+    expect(rowButton('Network', 'truenas')?.title).toBe('truenas.local · 10.0.0.20 · fd07::20');
+
+    turn(false);
+    await expect.poll(section).toBeNull();
+    expect(backend.callsOf('network_browse')).toEqual([{ on: true }, { on: false }]);
+  });
+
+  it('says it’s looking, then that it found nothing, then what it finds', async () => {
+    turn(true);
+    await expect.poll(() => section()?.textContent ?? '').toContain('Looking…');
+    await expect.poll(() => section()?.textContent ?? '', { timeout: LOOKING_MS + 2_000 }).toContain('No servers found');
+
+    await backend.announceNetwork([NAS, BOX]);
+    await expect.poll(() => rowButton('Network', 'box')?.textContent ?? '').toContain('SMB, SFTP');
+    expect(rowButton('Network', 'truenas')).not.toBeNull();
+    expect(section()?.textContent).not.toContain('No servers found');
+
+    await backend.announceNetwork([BOX]);
+    await expect.poll(() => rowButton('Network', 'truenas')).toBeNull();
+  });
+
+  it('says why it can’t look', async () => {
+    backend.networkFailure = 'Phyle can’t look for servers on the network: no sockets';
+    turn(true);
+    await expect.poll(() => section()?.textContent ?? '').toContain('no sockets');
+  });
+
+  it('fills in Connect to Server for a server not added yet', async () => {
+    backend.networkServers = [NAS];
+    turn(true);
+    await expect.poll(() => rowButton('Network', 'truenas')).not.toBeNull();
+    await userEvent.click(rowButton('Network', 'truenas') as HTMLElement);
+    const remoteDialog = useRemoteDialog();
+    await expect.poll(() => remoteDialog.isOpen).toBe(true);
+    expect(remoteDialog.address).toBe('smb://10.0.0.20');
+    expect(remoteDialog.name).toBe('truenas');
+  });
+
+  it('opens a server that’s already added, and says so', async () => {
+    backend.remotes = [{ id: 'nas', name: 'NAS', status: 'connected' }];
+    backend.add('remote://nas/', { kind: 'directory' });
+    await useDrives().refresh();
+    backend.networkServers = [{ ...NAS, services: [{ ...NAS.services[0]!, remote: 'nas' }] }];
+    turn(true);
+    await expect.poll(() => rowButton('Network', 'truenas')?.textContent ?? '').toContain('Added');
+    await userEvent.click(rowButton('Network', 'truenas') as HTMLElement);
+    await expect.poll(() => usePane('left').location).toBe('remote://nas/');
+    expect(useRemoteDialog().isOpen).toBe(false);
+  });
+
+  it('reads the servers again when a remote is added', async () => {
+    backend.networkServers = [NAS];
+    turn(true);
+    await expect.poll(() => rowButton('Network', 'truenas')?.textContent ?? '').toContain('SMB');
+    backend.networkServers = [{ ...NAS, services: [{ ...NAS.services[0]!, remote: 'nas' }] }];
+    backend.remotes = [{ id: 'nas', name: 'NAS', status: 'connected' }];
+    await useDrives().refresh();
+    await expect.poll(() => rowButton('Network', 'truenas')?.textContent ?? '').toContain('Added');
+  });
+
+  it('offers each way in from its menu, and its address to copy', async () => {
+    backend.networkServers = [BOX];
+    turn(true);
+    await expect.poll(() => rowButton('Network', 'box')).not.toBeNull();
+    openMenu(rowButton('Network', 'box'));
+    await expect.poll(() => menuItem('Connect over SMB…')).not.toBeNull();
+    expect(menuItem('Connect over SFTP…')).not.toBeNull();
+    expect(menuItem('Open')).toBeNull();
+    expect(menuItem('Copy address')).not.toBeNull();
+    await userEvent.click(menuItem('Connect over SFTP…') as HTMLElement);
+    const remoteDialog = useRemoteDialog();
+    await expect.poll(() => remoteDialog.isOpen).toBe(true);
+    expect(remoteDialog.address).toBe('sftp://10.0.0.30:2222');
+    expect(remoteDialog.name).toBe('box');
+  });
+
+  it('offers to open an added server from its menu, and to add its other way in', async () => {
+    backend.remotes = [{ id: 'box', name: 'Box', status: 'connected' }];
+    backend.add('remote://box/', { kind: 'directory' });
+    await useDrives().refresh();
+    backend.networkServers = [{ ...BOX, services: [{ ...BOX.services[0]!, remote: 'box' }, BOX.services[1]!] }];
+    turn(true);
+    await expect.poll(() => rowButton('Network', 'box')?.textContent ?? '').toContain('Added');
+    openMenu(rowButton('Network', 'box'));
+    await expect.poll(() => menuItem('Open')).not.toBeNull();
+    expect(menuItem('Open in new tab')).not.toBeNull();
+    expect(menuItem('Connect over SMB…')).toBeNull();
+    expect(menuItem('Connect over SFTP…')).not.toBeNull();
   });
 });

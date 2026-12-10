@@ -5,7 +5,14 @@
 
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
-import type { BatchItem_Deserialize, ErrorKind, HostKey, Identities_Serialize, ItemReport_Serialize } from '@/api/bindings';
+import type {
+  BatchItem_Deserialize,
+  ErrorKind,
+  HostKey,
+  Identities_Serialize,
+  ItemReport_Serialize,
+  NetworkServer_Serialize,
+} from '@/api/bindings';
 import { nameOf, parentOf } from '@/model/paths';
 import type { ListingChannel } from './listing';
 
@@ -72,6 +79,10 @@ export class FakeBackend {
   readonly tags = new Map<string, string>();
   drives: FakeDrive[] = [];
   remotes: FakeRemote[] = [];
+  /** The servers found on the network, while it's being looked at. */
+  networkServers: NetworkServer_Serialize[] = [];
+  /** Why looking at the network fails, if it does. */
+  networkFailure: string | null = null;
   /** The SSH keys Connect to Server offers for SFTP. */
   sshKeys: Identities_Serialize = { agent: [], agentError: null, files: [] };
   /** The URL the media server gives for a file, by its path; any other gets a one-pixel picture. */
@@ -132,6 +143,12 @@ export class FakeBackend {
   /** The calls made of `cmd`, oldest first. */
   callsOf(cmd: string): Record<string, unknown>[] {
     return this.calls.filter((call) => call.cmd === cmd).map((call) => call.args);
+  }
+
+  /** Reports that the servers found on the network are now `servers`, as the backend does when they change. */
+  async announceNetwork(servers: NetworkServer_Serialize[]): Promise<void> {
+    this.networkServers = servers;
+    await emit('network:changed', { servers });
   }
 
   install(): void {
@@ -491,6 +508,13 @@ export class FakeBackend {
           }
         }
         return null;
+      case 'network_browse':
+        if (args.on && this.networkFailure !== null) {
+          return fail('io', this.networkFailure);
+        }
+        return args.on ? this.networkServers : [];
+      case 'network_servers':
+        return this.networkServers;
       case 'drives_list':
         return [...this.drives.map((drive) => this.driveInfo(drive)), ...this.remotes.map((remote) => this.remoteInfo(remote))];
       case 'drive_unlock': {

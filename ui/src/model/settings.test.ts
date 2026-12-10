@@ -32,6 +32,9 @@ describe('readSettings', () => {
     expect(readSettings({}).features.workspaces).toBe(false);
     expect(readSettings({ features: { workspaces: true } }).features.workspaces).toBe(true);
     expect(readSettings({ features: { workspaces: 'yes' } }).features.workspaces).toBe(false);
+    expect(readSettings({}).features.network).toBe(false);
+    expect(readSettings({ features: { network: true } }).features).toEqual({ workspaces: false, network: true });
+    expect(readSettings({ features: { network: 1 } }).features.network).toBe(false);
     expect(readSettings({ features: [] }).features.workspaces).toBe(false);
   });
 

@@ -41,11 +41,11 @@ const problems = ref<Problems>({});
 /** Whether Connect has been pressed; from then on, problems follow the fields as they change. */
 const checked = ref(false);
 
-/** Starts the form afresh, with the address the dialog was opened with. */
+/** Starts the form afresh, with the address and name the dialog was opened with. */
 function reset(): void {
   Object.assign(values, emptyValues(), { address: dialog.address });
   provider.value = 'address';
-  name.value = '';
+  name.value = dialog.name;
   problems.value = {};
   checked.value = false;
 }

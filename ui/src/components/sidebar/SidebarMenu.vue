@@ -11,6 +11,7 @@ import {
 } from 'reka-ui/vapor';
 import { DEFAULT_GROUP_ID, useLibrary } from '@/stores/library';
 import { useDrives } from '@/stores/drives';
+import { addedAs, useNetwork } from '@/stores/network';
 import type { MenuTarget } from './kinds';
 
 const props = defineProps<{ target: MenuTarget | null }>();
@@ -18,6 +19,7 @@ const emit = defineEmits<{ run: [action: string]; closeAutoFocus: [event: Event]
 
 const library = useLibrary();
 const drives = useDrives();
+const network = useNetwork();
 
 interface Item {
   readonly action: string;
@@ -62,6 +64,24 @@ const groups = computed<Item[][]>(() => {
         connection.unshift({ action: 'trust', label: 'Trust server key…' });
       }
       return [open, connection, [{ action: 'disconnect', label: 'Remove remote…' }]];
+    }
+    case 'network': {
+      const server = network.servers.find((each) => each.id === target.id);
+      if (!server) {
+        return [];
+      }
+      // Each way in that isn't saved yet; a saved one opens instead.
+      const connect: Item[] = server.services
+        .filter((service) => service.remote === null)
+        .map((service) =>
+          service.kind === 'smb'
+            ? { action: 'connect-smb', label: 'Connect over SMB…' }
+            : { action: 'connect-sftp', label: 'Connect over SFTP…' },
+        )
+        .filter((each, index, all) => all.findIndex((other) => other.action === each.action) === index);
+      return [addedAs(server) === null ? [] : open, connect, [{ action: 'copy-address', label: 'Copy address' }]].filter(
+        (group) => group.length > 0,
+      );
     }
   }
   return [];

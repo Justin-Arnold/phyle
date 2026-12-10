@@ -161,6 +161,13 @@ fn a_local_snapshot_changes_when_a_file_is_replaced_with_the_same_size() {
 fn a_local_snapshot_expands_the_home_folder() {
     let home = paths::home().expect("home folder");
 
-    assert_eq!(Snapshot::take(" ~ "), Snapshot::take(&Scratch::text(&home)));
+    // The same folder. Its time isn't compared: other tests can write in it
+    // between the two looks, where the home folder is the temp folder.
+    let expanded = Snapshot::take(" ~ ").expect("the home folder");
+    let direct = Snapshot::take(&Scratch::text(&home)).expect("the home folder");
+    assert_eq!(
+        (&expanded.shape, expanded.device, expanded.inode),
+        (&direct.shape, direct.device, direct.inode)
+    );
     assert!(Snapshot::take("~").is_some());
 }

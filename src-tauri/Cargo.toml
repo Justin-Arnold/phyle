@@ -51,6 +51,9 @@ russh = "0.66"
 russh-sftp = "4.0"
 # Native SMB. Pinned exactly: its releases change the API often.
 smb2 = "=0.44.0"
+# mDNS (Bonjour) browsing for the Network section, pinned exactly like the
+# other network clients.
+mdns-sd = "=0.22.1"
 # Hashed names in known_hosts.
 hmac = "0.12"
 sha1 = "0.10"

@@ -44,6 +44,7 @@ pub mod jobs;
 pub mod launch;
 pub mod location;
 pub mod model;
+pub mod network;
 pub mod paths;
 pub mod preview;
 pub mod provider;
@@ -57,6 +58,7 @@ use db::Db;
 use desktop::FolderWatch;
 use jobs::Jobs;
 use launch::EditSync;
+use network::Discovery;
 use preview::MediaServer;
 use provider::listing::Listings;
 use remote::Remotes;
@@ -73,6 +75,7 @@ pub fn run() {
         .manage(Jobs::default())
         .manage(MediaServer::default())
         .manage(FolderWatch::default())
+        .manage(Discovery::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_drag::init())
         .invoke_handler(ipc.invoke_handler())

@@ -63,6 +63,8 @@ pub fn builder() -> Builder<Wry> {
             api::drives::drive_mount,
             api::drives::drive_unlock,
             api::drives::drive_eject,
+            api::network::network_browse,
+            api::network::network_servers,
             api::launch::launch_default,
             api::launch::launch_choices,
             api::launch::launch_with,
@@ -145,6 +147,7 @@ mod tests {
             "edit-sync:done",
             "edit-sync:failed",
             "search:results",
+            "network:changed",
         ] {
             assert!(
                 bindings.contains(&format!("(\"{name}\")")),

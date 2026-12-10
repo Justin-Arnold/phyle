@@ -9,9 +9,9 @@ describe('app commands', () => {
       throw new Error('missing commands');
     }
     expect(save.feature).toBe('workspaces');
-    expect(commandAvailable(save, { workspaces: false })).toBe(false);
-    expect(commandAvailable(save, { workspaces: true })).toBe(true);
-    expect(commandAvailable(palette, { workspaces: false })).toBe(true);
+    expect(commandAvailable(save, { workspaces: false, network: false })).toBe(false);
+    expect(commandAvailable(save, { workspaces: true, network: false })).toBe(true);
+    expect(commandAvailable(palette, { workspaces: false, network: false })).toBe(true);
   });
 
   it('have unique ids', () => {

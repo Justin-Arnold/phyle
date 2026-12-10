@@ -68,6 +68,13 @@ export const commands = {
 	driveMount: (devicePath: string, options?: InvokeOptions) => typedError<Drive_Serialize, CommandError_Serialize>(__TAURI_INVOKE("drive_mount", { devicePath }, options)),
 	driveUnlock: (devicePath: string, password: string, options?: InvokeOptions) => typedError<Drive_Serialize, CommandError_Serialize>(__TAURI_INVOKE("drive_unlock", { devicePath, password }, options)),
 	driveEject: (devicePath: string, options?: InvokeOptions) => typedError<Ejected, CommandError_Serialize>(__TAURI_INVOKE("drive_eject", { devicePath }, options)),
+	/**
+	 *  Starts or stops looking for servers, giving what's found so far. While
+	 *  it looks, `network:changed` reports what's found as it changes.
+	 */
+	networkBrowse: (on: boolean, options?: InvokeOptions) => typedError<NetworkServer_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("network_browse", { on }, options)),
+	/**  What's found now, matched against the remotes as they are now. */
+	networkServers: (options?: InvokeOptions) => typedError<NetworkServer_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("network_servers", undefined, options)),
 	launchDefault: (path: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_default", { path }, options)),
 	launchChoices: (path: string, options?: InvokeOptions) => typedError<AppChoices_Serialize, CommandError_Serialize>(__TAURI_INVOKE("launch_choices", { path }, options)),
 	launchWith: (path: string, appId: string, remember: boolean, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_with", { path, appId, remember }, options)),
@@ -116,6 +123,7 @@ export const events = {
 	editSyncDone: makeEvent<EditSyncDone_Serialize, EditSyncDone_Deserialize>("edit-sync:done"),
 	editSyncFailed: makeEvent<EditSyncFailed_Serialize, EditSyncFailed_Deserialize>("edit-sync:failed"),
 	jobProgress: makeEvent<JobProgress_Serialize, JobProgress_Deserialize>("job:progress"),
+	networkChanged: makeEvent<NetworkChanged_Serialize, NetworkChanged_Deserialize>("network:changed"),
 	searchResults: makeEvent<SearchBatch_Serialize, SearchBatch_Deserialize>("search:results"),
 	watchChanged: makeEvent<FolderChanged, FolderChanged>("watch:changed"),
 };
@@ -996,6 +1004,79 @@ export type ListingBatch_Serialize = {
  */
 export type MatchedBy = "content" | "name" | "both";
 
+/**  What's found, sent whenever it changes while Phyle is looking. */
+export type NetworkChanged = NetworkChanged_Serialize | NetworkChanged_Deserialize;
+
+/**  What's found, sent whenever it changes while Phyle is looking. */
+export type NetworkChanged_Deserialize = {
+	servers: NetworkServer_Deserialize[],
+};
+
+/**  What's found, sent whenever it changes while Phyle is looking. */
+export type NetworkChanged_Serialize = {
+	servers: NetworkServer_Serialize[],
+};
+
+/**  A server found on the network. */
+export type NetworkServer = NetworkServer_Serialize | NetworkServer_Deserialize;
+
+/**  A server found on the network. */
+export type NetworkServer_Deserialize = {
+	/**  Its host name, which stays the same while it's seen. */
+	id: string,
+	/**  The name it advertises, such as `truenas`. */
+	name: string,
+	/**  Its host name, such as `truenas.local`. */
+	host: string,
+	/**  Its addresses, the most usable first. */
+	addresses: string[],
+	/**  What it offers, SMB first. */
+	services: NetworkService_Deserialize[],
+};
+
+/**  A server found on the network. */
+export type NetworkServer_Serialize = {
+	/**  Its host name, which stays the same while it's seen. */
+	id: string,
+	/**  The name it advertises, such as `truenas`. */
+	name: string,
+	/**  Its host name, such as `truenas.local`. */
+	host: string,
+	/**  Its addresses, the most usable first. */
+	addresses: string[],
+	/**  What it offers, SMB first. */
+	services: NetworkService_Serialize[],
+};
+
+/**  One way into a server. */
+export type NetworkService = NetworkService_Serialize | NetworkService_Deserialize;
+
+/**  One way into a server. */
+export type NetworkService_Deserialize = {
+	kind: ServiceKind,
+	port: number,
+	/**
+	 *  The address to connect to, as Connect to Server takes it, such as
+	 *  `smb://10.0.0.20`.
+	 */
+	address: string,
+	/**  The saved remote that already is this server, if there is one. */
+	remote?: string | null,
+};
+
+/**  One way into a server. */
+export type NetworkService_Serialize = {
+	kind: ServiceKind,
+	port: number,
+	/**
+	 *  The address to connect to, as Connect to Server takes it, such as
+	 *  `smb://10.0.0.20`.
+	 */
+	address: string,
+	/**  The saved remote that already is this server, if there is one. */
+	remote: string | null,
+};
+
 /**  A bookmark to add. Blank or missing values get defaults. */
 export type NewBookmark = NewBookmark_Serialize | NewBookmark_Deserialize;
 
@@ -1349,6 +1430,9 @@ export type SearchScope_Deserialize = "name" | "content" | "all" | "both";
 
 /**  What a query is matched against. */
 export type SearchScope_Serialize = "name" | "content" | "all";
+
+/**  What a service is reached with. */
+export type ServiceKind = "smb" | "sftp";
 
 export type Sizes = {
 	logicalBytes: number,

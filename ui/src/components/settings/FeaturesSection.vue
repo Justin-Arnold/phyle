@@ -26,5 +26,18 @@ const features = computed(() => settings.settings.features);
         @update:model-value="(value: boolean) => settings.update({ features: { ...features, workspaces: value } })"
       />
     </SettingRow>
+    <SettingRow
+      id="settings-feature-network"
+      label="Network"
+      hint="Show the servers on your network in the sidebar, found by mDNS (Bonjour). While it’s on, Phyle asks the network for SMB and SSH servers."
+    >
+      <ToggleSwitch
+        id="settings-feature-network"
+        :model-value="features.network"
+        aria-labelledby="settings-feature-network-label"
+        aria-describedby="settings-feature-network-hint"
+        @update:model-value="(value: boolean) => settings.update({ features: { ...features, network: value } })"
+      />
+    </SettingRow>
   </div>
 </template>

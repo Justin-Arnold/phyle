@@ -18,6 +18,8 @@ export const useRemoteDialog = defineStore('remoteDialog', () => {
   const isOpen = ref(false);
   /** The address the dialog starts with, under Server Address. */
   const address = ref('');
+  /** The name the dialog starts with, or '' for the one it suggests. */
+  const name = ref('');
   /** Counts openings, so the form starts afresh each time and a connection from an earlier one is told apart. */
   const openings = ref(0);
   /** The opening whose connection is being checked, or null. */
@@ -27,9 +29,10 @@ export const useRemoteDialog = defineStore('remoteDialog', () => {
 
   const connecting = computed(() => isOpen.value && connectingIn.value === openings.value);
 
-  /** Opens the dialog, with `startAddress` typed in under Server Address. */
-  function open(startAddress = ''): void {
+  /** Opens the dialog, with `startAddress` typed in under Server Address and `startName` under Name. */
+  function open(startAddress = '', startName = ''): void {
     address.value = startAddress;
+    name.value = startName;
     failure.value = null;
     openings.value += 1;
     isOpen.value = true;
@@ -105,5 +108,5 @@ export const useRemoteDialog = defineStore('remoteDialog', () => {
     }
   }
 
-  return { isOpen, address, openings, connecting, failure, open, close, connect };
+  return { isOpen, address, name, openings, connecting, failure, open, close, connect };
 });

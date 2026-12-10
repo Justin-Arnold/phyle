@@ -122,6 +122,12 @@ impl Remotes {
         Ok(entries)
     }
 
+    /// Every saved remote's settings.
+    pub fn configs(&self) -> Result<Vec<RemoteConfig>> {
+        let volumes = self.volumes.lock().map_err(lock_error)?;
+        Ok(volumes.values().cloned().collect())
+    }
+
     pub fn config(&self, id: &str) -> Result<RemoteConfig> {
         let volumes = self.volumes.lock().map_err(lock_error)?;
         volumes.get(id).cloned().ok_or_else(|| {
