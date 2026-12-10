@@ -2,8 +2,6 @@
 //! text or JSON that looks like a credential. Remotes move such values to
 //! the keyring; the journal refuses them.
 
-use serde_json::Value;
-
 /// Words that make a key secret wherever they appear in it, even inside
 /// another word.
 const SECRET_WORDS: [&str; 4] = ["password", "passphrase", "token", "secret"];
@@ -19,20 +17,6 @@ const SECRET_KEYS: [&str; 5] = [
 
 /// Keys that are secret as they are, spelt with letters and digits only.
 const SECRET_BARE_KEYS: [&str; 4] = ["apikey", "applicationkey", "privatekey", "tempurlkey"];
-
-/// Keys that name a credential in a journal entry, besides the secret ones,
-/// spelt with letters and digits only.
-const CREDENTIAL_BARE_KEYS: [&str; 9] = [
-    "auth",
-    "authentication",
-    "bearer",
-    "cookie",
-    "cookies",
-    "header",
-    "headers",
-    "httpheaders",
-    "setcookie",
-];
 
 /// A key in the two spellings the rules compare: lowercase with every other
 /// character turned into `_`, and the same with only letters and digits.
@@ -73,14 +57,6 @@ impl KeyForms {
             || snake.contains("signature")
             || (snake.ends_with("_key") && !snake.ends_with("public_key"))
     }
-
-    /// A secret, or anything about credentials, auth, cookies or headers.
-    fn names_credential(&self) -> bool {
-        self.names_secret()
-            || self.bare.contains("credential")
-            || self.bare.contains("authorization")
-            || CREDENTIAL_BARE_KEYS.contains(&self.bare.as_str())
-    }
 }
 
 /// Whether a remote option holds a secret, by its key or by its value.
@@ -111,16 +87,4 @@ pub(super) fn is_credential_text(value: &str) -> bool {
         || lowercase.starts_with("bearer ")
         || lowercase.starts_with("basic ")
         || (value.starts_with("-----BEGIN ") && value.contains("PRIVATE KEY-----"))
-}
-
-/// Whether any key or string anywhere in `value` is a credential.
-pub(super) fn json_has_credentials(value: &Value) -> bool {
-    match value {
-        Value::Object(fields) => fields.iter().any(|(key, value)| {
-            KeyForms::of(key).names_credential() || json_has_credentials(value)
-        }),
-        Value::Array(items) => items.iter().any(json_has_credentials),
-        Value::String(text) => is_credential_text(text),
-        _ => false,
-    }
 }

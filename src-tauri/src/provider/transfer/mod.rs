@@ -4,9 +4,14 @@
 //!
 //! The remote side always goes through a [`Provider`]; the local side keeps
 //! its own rules in [`local`]. Files move in 256 KiB chunks. A file that
-//! replaces another is staged (see [`stage`]), and what a failed copy wrote
-//! is cleaned up only when nothing was at the destination before and the
-//! copy wasn't allowed to overwrite.
+//! replaces another is staged (see [`stage`]).
+//!
+//! A job's new item is written whole into a stage beside where it goes,
+//! named for the job, and renamed into place only once complete, where the
+//! service can rename without replacing (SMB, SFTP). A failure or a cancel
+//! removes the stage. Elsewhere it's written in place, and what a failed
+//! copy wrote is cleaned up when nothing was at the destination before.
+//! A download is always staged beside its local destination.
 //!
 //! These functions don't touch the remote listing cache; their callers
 //! forget the paths they changed.
@@ -25,13 +30,13 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 
-use super::stage::{self, Point};
+use super::stage::{self, beside, Point};
 use super::{object, occupied, Provider, Stat};
 use crate::copier::Symlinks;
+use crate::copier::{unstaged, StagedReplace};
 use crate::error::{Error, ErrorKind, Result};
 use crate::jobs::TransferControl;
 use crate::model::EntryKind;
-use crate::paths;
 use crate::remote::{uri_for, RemoteRef};
 use local::Download;
 
@@ -64,36 +69,28 @@ where
         }
         let existed = check_target(source, from, to, overwrite).await?;
 
-        if stat.is_dir() {
-            return copy_folder_across(source, source, from, to, ctl).await;
+        if let Some(stage) = remote_stage(source, to, ctl, existed).await {
+            let written = copy_on_one_remote(source, from, &stage, &stat, false, false, ctl).await;
+            return place_stage(source, &stage, to, ctl, written).await;
         }
 
-        ctl.wait(&from.uri()).await?;
-        return match source.copy_here(&from.inner, &to.inner, !existed).await {
-            Ok(()) => {
-                ctl.bytes(stat.size);
-                ctl.entry();
-                Ok(())
-            }
-            Err(error) if error.kind == ErrorKind::Unsupported => {
-                copy_file_across(
-                    source,
-                    source,
-                    from,
-                    &from.inner,
-                    to,
-                    existed && overwrite,
-                    ctl,
-                )
-                .await
-            }
-            Err(error) => Err(error),
-        };
+        let result = copy_on_one_remote(source, from, to, &stat, existed, overwrite, ctl).await;
+        clean_up(source, to, &result, overwrite || existed).await;
+        return result;
     }
 
     let target = target().await?;
     let target = target.as_ref();
     let existed = check_target_for(target, stat.is_dir(), to, overwrite).await?;
+
+    if let Some(stage) = remote_stage(target, to, ctl, existed).await {
+        let written = if stat.is_dir() {
+            copy_folder_across(source, target, from, &stage, ctl).await
+        } else {
+            copy_file_across(source, target, from, &from.inner, &stage, false, ctl).await
+        };
+        return place_stage(target, &stage, to, ctl, written).await;
+    }
 
     let result = if stat.is_dir() {
         copy_folder_across(source, target, from, to, ctl).await
@@ -110,11 +107,114 @@ where
         .await
     };
 
-    if result.is_err() && !overwrite && !existed {
-        clean_up(target, to).await;
-    }
+    clean_up(target, to, &result, overwrite || existed).await;
 
     result
+}
+
+/// Copies `from`, whose stat is `stat`, to `to` on the same remote: a file
+/// on the server when it can be. `existed` says a file is at `to`, to be
+/// replaced when `overwrite` allows.
+async fn copy_on_one_remote(
+    source: &dyn Provider,
+    from: &RemoteRef,
+    to: &RemoteRef,
+    stat: &Stat,
+    existed: bool,
+    overwrite: bool,
+    ctl: &TransferControl,
+) -> Result<()> {
+    if stat.is_dir() {
+        return copy_folder_across(source, source, from, to, ctl).await;
+    }
+
+    ctl.wait(&from.uri()).await?;
+    match source.copy_here(&from.inner, &to.inner, !existed).await {
+        Ok(()) => {
+            ctl.bytes(stat.size);
+            ctl.entry();
+            Ok(())
+        }
+        Err(error) if error.kind == ErrorKind::Unsupported => {
+            copy_file_across(
+                source,
+                source,
+                from,
+                &from.inner,
+                to,
+                existed && overwrite,
+                ctl,
+            )
+            .await
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// The stage a job's new item goes through on `target` on its way to `to`:
+/// named for the job, beside `to`, when the job named one, nothing is being
+/// replaced, and the service can put it in place without replacing
+/// anything. One its earlier run left there is removed.
+async fn remote_stage(
+    target: &dyn Provider,
+    to: &RemoteRef,
+    ctl: &TransferControl,
+    replacing: bool,
+) -> Option<RemoteRef> {
+    let name = ctl.stage()?;
+    if replacing || !target.caps().rename_if_absent {
+        return None;
+    }
+    let stage = RemoteRef {
+        remote: to.remote.clone(),
+        inner: beside(&to.inner, name),
+    };
+    if matches!(target.lookup(&stage.inner).await, Ok(Some(_))) {
+        let _ = target.delete(&stage.inner).await;
+    }
+    Some(stage)
+}
+
+/// Puts `stage` at `to` once `written` says it's complete and the job
+/// wasn't cancelled meanwhile. Otherwise, or when something appeared at
+/// `to`, the stage is removed as far as the service lets it.
+async fn place_stage(
+    target: &dyn Provider,
+    stage: &RemoteRef,
+    to: &RemoteRef,
+    ctl: &TransferControl,
+    written: Result<()>,
+) -> Result<()> {
+    let placed = match written {
+        Ok(()) => match ctl.wait(&to.uri()).await {
+            Ok(()) => target
+                .rename_if_absent(&stage.inner, &to.inner)
+                .await
+                .map_err(|error| error.at(to.uri())),
+            Err(error) => Err(error),
+        },
+        Err(error) => Err(error),
+    };
+    if let Err(error) = placed {
+        let _ = target.delete(&stage.inner).await;
+        return Err(unstaged_remote(error, stage, to));
+    }
+    Ok(())
+}
+
+/// `error` naming `to` where it named a path in `stage`.
+fn unstaged_remote(mut error: Error, stage: &RemoteRef, to: &RemoteRef) -> Error {
+    let staged = stage.uri();
+    if let Some(rest) = error
+        .path
+        .as_deref()
+        .and_then(|path| path.strip_prefix(&staged))
+    {
+        if rest.is_empty() || rest.starts_with('/') {
+            error.path = Some(format!("{}{rest}", to.uri()));
+        }
+    }
+    error
 }
 
 /// Moves `from` to `to`: a rename on one remote, a copy and a delete between
@@ -225,11 +325,20 @@ pub async fn copy_up(
         .map_err(|error| error.at(to.uri()))?
         .is_some();
 
+    if existed && !overwrite {
+        return Err(occupied(to.uri()));
+    }
+    if let Some(stage) = remote_stage(target, to, ctl, existed).await {
+        // What's in the way is refused before the upload, not after it.
+        let source = local::source(from, symlinks)?;
+        check_target_for(target, source.is_dir(), to, overwrite).await?;
+        let written = upload(target, from, &stage, false, symlinks, ctl).await;
+        return place_stage(target, &stage, to, ctl, written).await;
+    }
+
     let result = upload(target, from, to, overwrite, symlinks, ctl).await;
 
-    if result.is_err() && !overwrite && !existed {
-        clean_up(target, to).await;
-    }
+    clean_up(target, to, &result, overwrite || existed).await;
 
     result
 }
@@ -260,19 +369,24 @@ pub async fn copy_down(
         .await
         .map_err(|error| error.at(from.uri()))?;
     local::check_target(&stat, to, overwrite)?;
-    let existed = paths::exists(to)?;
 
-    let result = if stat.is_dir() {
-        copy_folder_down(source, from, to, ctl).await
+    // Written whole into a stage beside `to`, then put in place: a failure
+    // or a cancel removes the stage as it drops.
+    let staged = StagedReplace::named(to, ctl.stage(), "download")?;
+    let written = if stat.is_dir() {
+        copy_folder_down(source, from, staged.path(), ctl).await
     } else {
-        copy_file_down(source, from, &from.inner, to, overwrite, ctl).await
+        copy_file_down(source, from, &from.inner, staged.path(), false, ctl).await
     };
+    written.map_err(|error| unstaged(error, staged.path(), to))?;
+    ctl.wait(&from.uri()).await?;
 
-    if result.is_err() && !overwrite && !existed {
-        local::clean_up(to);
+    if stat.is_file() && overwrite {
+        staged.flush(to)?;
+        staged.finish(to)
+    } else {
+        staged.place_new(to)
     }
-
-    result
 }
 
 /// Downloads `from`, then deletes it from the remote.
@@ -385,9 +499,17 @@ fn check_not_inside(from: &RemoteRef, to: &RemoteRef) -> Result<()> {
     .at(to.uri()))
 }
 
-/// Removes what a failed copy left at `to`, as far as it can.
-async fn clean_up(provider: &dyn Provider, to: &RemoteRef) {
-    let _ = provider.delete(&to.inner).await;
+/// Removes what a copy written in place left at `to` when it failed, as far
+/// as it can. Nothing is removed when the copy could replace what was there
+/// (`kept`), or when it failed because something appeared at `to` first:
+/// that isn't the copy's to remove.
+async fn clean_up(provider: &dyn Provider, to: &RemoteRef, result: &Result<()>, kept: bool) {
+    match result {
+        Err(error) if !kept && error.kind != ErrorKind::Exists => {
+            let _ = provider.delete(&to.inner).await;
+        }
+        _ => {}
+    }
 }
 
 async fn copy_folder_across(
@@ -487,7 +609,7 @@ where
         .open_read(inner)
         .await
         .map_err(|error| error.at(from.uri()))?;
-    let mut staged = stage::open(target, &to.inner, replace).await?;
+    let mut staged = stage::open(target, &to.inner, replace, run.ctl.stage()).await?;
     let mut offset = 0;
     run.start(stat.size);
 
@@ -637,7 +759,7 @@ where
         .len();
     let mut file =
         File::open(from).map_err(|error| Error::io("Unable to open source file", from, error))?;
-    let mut staged = stage::open(target, &to.inner, replace).await?;
+    let mut staged = stage::open(target, &to.inner, replace, run.ctl.stage()).await?;
     let mut written = 0_u64;
     run.start(expected);
 

@@ -162,6 +162,7 @@ where
             }
 
             let before = task.before();
+            let ctl = &ctl.clone().staged(job.stage_name(&task.from, &task.to));
             let result = task.run(remotes, op, ctl).await;
 
             if result.is_ok() {
@@ -172,7 +173,9 @@ where
             let affected = result
                 .as_ref()
                 .is_err_and(|error| task.affected(error, op, &before));
-            report::outcome(task.index, task.from, Some(task.to), result, affected)
+            let ended = report::outcome(task.index, task.from, Some(task.to), result, affected);
+            job.ended(&ended.0);
+            ended
         })
         .buffer_unordered(concurrency.max(1))
         .collect()

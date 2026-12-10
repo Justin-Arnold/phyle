@@ -9,8 +9,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime};
 use tauri_specta::{collect_events, Event, Events};
 
-use crate::desktop::{ButtonLayoutChanged, FolderChanged};
-use crate::jobs::queue::JobChanged;
+use crate::desktop::{ButtonLayoutChanged, FolderChanged, QuitAsked};
+use crate::jobs::queue::{JobChanged, TagsMoved};
 use crate::launch::{EditSyncDone, EditSyncFailed};
 use crate::network::NetworkChanged;
 use crate::search::SearchBatch;
@@ -29,6 +29,10 @@ pub const SEARCH_RESULTS: &str = "search:results";
 pub const BUTTON_LAYOUT_CHANGED: &str = "button-layout:changed";
 /// The servers found on the network changed: [`NetworkChanged`].
 pub const NETWORK_CHANGED: &str = "network:changed";
+/// The window was closed with jobs running, and asks first: [`QuitAsked`].
+pub const QUIT_ASKED: &str = "quit:asked";
+/// Tags moved with the items a job moved: [`TagsMoved`].
+pub const TAGS_MOVED: &str = "tags:moved";
 
 impl Event for JobChanged {
     const NAME: &'static str = JOB_CHANGED;
@@ -58,6 +62,14 @@ impl Event for NetworkChanged {
     const NAME: &'static str = NETWORK_CHANGED;
 }
 
+impl Event for QuitAsked {
+    const NAME: &'static str = QUIT_ASKED;
+}
+
+impl Event for TagsMoved {
+    const NAME: &'static str = TAGS_MOVED;
+}
+
 /// Every event, for the bindings and for mounting at start.
 pub fn all() -> Events {
     collect_events![
@@ -68,6 +80,8 @@ pub fn all() -> Events {
         SearchBatch,
         ButtonLayoutChanged,
         NetworkChanged,
+        QuitAsked,
+        TagsMoved,
     ]
 }
 

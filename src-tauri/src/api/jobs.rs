@@ -3,7 +3,7 @@
 use tauri::State;
 
 use crate::error::{Error, ErrorKind, Result};
-use crate::jobs::queue::{JobStart, JobState};
+use crate::jobs::queue::{JobStart, JobState, JobStatus};
 use crate::jobs::Queue;
 
 /// Starts a job: running, or queued behind a job on one of its disks or
@@ -39,10 +39,24 @@ pub async fn job_pause(job_id: String, queue: State<'_, Queue>) -> Result<()> {
     Ok(())
 }
 
+/// Resumes a paused job, or carries on with one a quit or crash cut short;
+/// one that ran as root needs the password again.
 #[tauri::command]
 #[specta::specta]
-pub async fn job_resume(job_id: String, queue: State<'_, Queue>) -> Result<()> {
-    queue.resume(named(&job_id, "resume")?);
+pub async fn job_resume(
+    job_id: String,
+    sudo_password: Option<String>,
+    queue: State<'_, Queue>,
+) -> Result<()> {
+    let id = named(&job_id, "resume")?;
+    if queue
+        .state(id)
+        .is_some_and(|state| state.status == JobStatus::Interrupted)
+    {
+        queue.resume_interrupted(id, sudo_password).await?;
+    } else {
+        queue.resume(id);
+    }
     Ok(())
 }
 

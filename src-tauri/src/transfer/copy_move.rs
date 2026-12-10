@@ -176,15 +176,32 @@ async fn run(
                 (_, Some(sudo)) => {
                     let sudo = sudo.stopped_by(job.control().cloned());
                     job.started();
-                    run_in_turn(&job, op, local, |item| match op {
-                        Op::Copy => sudo.copy(&item.from, &item.to, item.overwrite),
-                        Op::Move => sudo.move_to(&item.from, &item.to, item.overwrite),
+                    run_in_turn(&job, op, local, |item| {
+                        let stage = job.stage_prefix(&item.from, &item.to);
+                        match op {
+                            Op::Copy => sudo.copy_staged(
+                                &item.from,
+                                &item.to,
+                                item.overwrite,
+                                stage.as_deref(),
+                            ),
+                            Op::Move => sudo.move_staged(
+                                &item.from,
+                                &item.to,
+                                item.overwrite,
+                                stage.as_deref(),
+                            ),
+                        }
                     })
                 }
                 (Op::Copy, None) => copy_natively(&job, local, workers),
                 (Op::Move, None) => run_in_turn(&job, op, local, |item| {
                     copier::move_all(
-                        &[CopyItem::from(item)],
+                        &[CopyItem {
+                            stage: job.stage_name(&item.from, &item.to),
+                            placing: job.placing_for(&item.from, &item.to),
+                            ..CopyItem::from(item)
+                        }],
                         |progress| job.progress(progress),
                         |path| job.checkpoint(path),
                     )
@@ -221,13 +238,19 @@ fn extract_all(job: &JobCtx, items: Vec<(Queued, ArchiveRef)>) -> (Vec<ItemRepor
         }
 
         let existed = affected::exists(&item.to);
-        let result = source.extract_each(Path::new(&item.to), item.overwrite, |output| {
-            job.checkpoint(Some(output))?;
-            job.meter()
-                .current(Some(output.to_string_lossy().into_owned()), 0, 0);
-            job.report();
-            Ok(())
-        });
+        let stage = job.stage_name(&item.from, &item.to);
+        let result = source.extract_each(
+            Path::new(&item.to),
+            item.overwrite,
+            stage.as_deref(),
+            |output| {
+                job.checkpoint(Some(output))?;
+                job.meter()
+                    .current(Some(output.to_string_lossy().into_owned()), 0, 0);
+                job.report();
+                Ok(())
+            },
+        );
         if result.is_ok() {
             job.meter().add(0, 1);
             job.report();
@@ -236,6 +259,7 @@ fn extract_all(job: &JobCtx, items: Vec<(Queued, ArchiveRef)>) -> (Vec<ItemRepor
         let affected =
             result.is_err() && (item.overwrite || (!existed && affected::exists(&item.to)));
         let (outcome, stopped) = report::outcome(index, item.from, Some(item.to), result, affected);
+        job.ended(&outcome);
         outcomes.push(outcome);
         if stopped {
             return (outcomes, true);

@@ -24,7 +24,7 @@ use std::sync::atomic::AtomicBool;
 use crate::error::{Error, ErrorKind, Result};
 use crate::model::{Entry, EntryDetails};
 
-pub use create::{pack, PackOptions};
+pub use create::{pack, pack_staged, PackOptions};
 pub use format::{PackFormat, PackLevel};
 pub use unpack::unpack;
 
@@ -74,16 +74,22 @@ impl ArchiveRef {
 
     /// Extracts the entry, file or folder, to `destination`.
     pub fn extract_to(&self, destination: &Path, overwrite: bool) -> Result<()> {
-        copy_out::extract(self, destination, overwrite, |_| Ok(()))
+        copy_out::extract(self, destination, overwrite, None, |_| Ok(()))
     }
 
     /// [`ArchiveRef::extract_to`], running `before` ahead of each entry it
     /// writes, with where the entry goes; an error from it stops there.
-    pub fn extract_each<B>(&self, destination: &Path, overwrite: bool, before: B) -> Result<()>
+    pub fn extract_each<B>(
+        &self,
+        destination: &Path,
+        overwrite: bool,
+        stage: Option<&str>,
+        before: B,
+    ) -> Result<()>
     where
         B: FnMut(&Path) -> Result<()>,
     {
-        copy_out::extract(self, destination, overwrite, before)
+        copy_out::extract(self, destination, overwrite, stage, before)
     }
 
     /// The entry's own `archive://` URI.

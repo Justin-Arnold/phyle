@@ -27,7 +27,7 @@ import { useDialogs } from './dialogs';
 import { failureOf, useJobs, type JobEnding } from './jobs';
 import { useLibrary } from './library';
 import { useNotices } from './notices';
-import { usePane, type PaneStore } from './pane';
+import { reloadShowing, type PaneStore } from './pane';
 import { useSettings } from './settings';
 
 /** Why a name can't be used for an item, or null when it can. */
@@ -86,12 +86,7 @@ export const useOperations = defineStore('operations', () => {
 
   /** Reloads `folders` where a pane shows them, open in place included, for remotes, which aren't watched. */
   async function refreshShowing(folders: readonly (string | null)[]): Promise<void> {
-    const wanted = [...new Set(folders.filter((folder): folder is string => folder !== null))];
-    await Promise.all(
-      [usePane('left'), usePane('right')].flatMap((pane) =>
-        wanted.filter((folder) => pane.showsFolder(folder)).map((folder) => pane.reloadFolder(folder)),
-      ),
-    );
+    await reloadShowing(folders);
   }
 
   /** Carries tags along with items that moved; a failure only loses the tags. */
@@ -202,7 +197,7 @@ export const useOperations = defineStore('operations', () => {
       return;
     }
     moveTags([{ from: entry.path, to }]);
-    jobs.log({ id: jobs.newLogId('rename'), operation: 'rename', label: `Renamed to ${quoted(to)}`, status: 'completed', path: to });
+    jobs.log({ operation: 'rename', label: `Renamed to ${quoted(to)}`, path: to });
     await refreshShowing([parent]);
     pane.focusPath(to);
   }
@@ -243,13 +238,7 @@ export const useOperations = defineStore('operations', () => {
       notices.failed(`Couldn’t create ${quoted(path)}`, exists ? new Error('Something with that name already exists.') : failure);
       return;
     }
-    jobs.log({
-      id: jobs.newLogId(`create-${kind}`),
-      operation: `create-${kind}`,
-      label: `Created ${quoted(path)}`,
-      status: 'completed',
-      path,
-    });
+    jobs.log({ operation: `create-${kind}`, label: `Created ${quoted(path)}`, path });
     await refreshShowing([folder]);
     pane.focusPath(path);
   }
@@ -310,9 +299,6 @@ export const useOperations = defineStore('operations', () => {
     if (ended.status !== 'completed') {
       throw failureOf(ended);
     }
-    if (action.kind === 'move') {
-      moveTags(action.items.map(({ from, to }) => ({ from, to })));
-    }
   }
 
   /** Folders an action changes, to reload the panes showing them. */
@@ -368,7 +354,6 @@ export const useOperations = defineStore('operations', () => {
     redoLabel: computed(() => redoLabel(history.value, settings.settings.deleteMode)),
     record,
     refreshShowing,
-    moveTags,
     rename,
     create,
     remove,

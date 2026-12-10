@@ -5,14 +5,17 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::time::UNIX_EPOCH;
 
+use serde::{Deserialize, Serialize};
+
 use super::remote_runner::{RemoteItem, Route};
 use super::{BatchItem, Op};
 use crate::error::{Error, ErrorKind};
 use crate::paths;
 
 /// What a local path holds, without following a symlink.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Shape {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Shape {
     Plain,
     Folder,
     Link,
@@ -20,19 +23,24 @@ pub(super) enum Shape {
 
 /// Enough of a local item's metadata to tell whether it changed: its
 /// shape, size and modified time, and which inode it is.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct Snapshot {
-    pub(super) shape: Shape,
-    pub(super) len: u64,
-    pub(super) mtime_ns: Option<u128>,
-    pub(super) device: u64,
-    pub(super) inode: u64,
+///
+/// The journal keeps one without its device, whose number can change from
+/// one boot to the next for a USB disk, LVM or NFS.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Snapshot {
+    pub(crate) shape: Shape,
+    pub(crate) len: u64,
+    pub(crate) mtime_ns: Option<u128>,
+    #[serde(skip)]
+    pub(crate) device: u64,
+    pub(crate) inode: u64,
 }
 
 impl Snapshot {
     /// The item at `path`, after `~` is expanded; none when nothing is there
     /// or it can't be read.
-    pub(super) fn take(path: &str) -> Option<Self> {
+    pub(crate) fn take(path: &str) -> Option<Self> {
         let metadata = fs::symlink_metadata(paths::expand(path).ok()?).ok()?;
         let shape = if metadata.file_type().is_symlink() {
             Shape::Link
@@ -53,6 +61,35 @@ impl Snapshot {
             device: metadata.dev(),
             inode: metadata.ino(),
         })
+    }
+
+    /// As the journal keeps it.
+    pub(crate) fn stored(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    /// One the journal kept, whose device isn't known.
+    pub(crate) fn from_stored(text: &str) -> Option<Self> {
+        serde_json::from_str(text).ok()
+    }
+
+    /// Whether this and `other` are the same item, changed or not, whatever
+    /// their devices say.
+    pub(crate) fn same_item(&self, other: &Self) -> bool {
+        self.shape == other.shape && self.inode == other.inode
+    }
+
+    pub(crate) fn is_folder(&self) -> bool {
+        self.shape == Shape::Folder
+    }
+
+    /// Whether this and `other` are the same item unchanged, whatever their
+    /// devices say.
+    pub(crate) fn matches(&self, other: &Self) -> bool {
+        self.shape == other.shape
+            && self.len == other.len
+            && self.mtime_ns == other.mtime_ns
+            && self.inode == other.inode
     }
 }
 

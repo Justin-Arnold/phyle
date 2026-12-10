@@ -201,15 +201,8 @@ describe('batch rename', () => {
     expect(folder.callsOf('job_start').map((args) => args.sudoPassword)).toEqual([null]);
 
     await expect.poll(() => useNotices().current?.text).toBe('Renamed 3 items');
-    await expect.poll(() => folder.callsOf('tags_move')).toEqual([
-      {
-        moves: [
-          { from: `${FOLDER}/c.jpg`, to: `${FOLDER}/Photo 01.jpg` },
-          { from: `${FOLDER}/a.jpg`, to: `${FOLDER}/Photo 02.jpg` },
-          { from: `${FOLDER}/b.jpg`, to: `${FOLDER}/Photo 03.jpg` },
-        ],
-      },
-    ]);
+    // The backend moves the tags with the job, so the interface doesn't.
+    expect(folder.callsOf('tags_move')).toEqual([]);
     expect(useJobs().jobs.map((job) => [job.operation, job.status])).toEqual([['rename', 'completed']]);
   });
 

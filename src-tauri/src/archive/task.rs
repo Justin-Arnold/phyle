@@ -51,11 +51,12 @@ pub async fn create(
     backend::with_sudo(
         sudo_password,
         move || {
-            archive::pack(
+            archive::pack_staged(
                 &paths,
                 &destination,
                 overwrite,
                 &options,
+                local_job.output_stage().as_deref(),
                 |progress| local_job.progress(progress),
                 || local_job.should_stop(),
             )
@@ -65,7 +66,8 @@ pub async fn create(
             let sudo = sudo.stopped_by(job.control().cloned());
             job.checkpoint(None)?;
             job.started();
-            sudo.pack(&paths, &destination, overwrite, &options)
+            let stage = job.output_prefix();
+            sudo.pack_staged(&paths, &destination, overwrite, &options, stage.as_deref())
         },
     )
     .await
@@ -102,6 +104,7 @@ pub async fn extract(
             archive::unpack(
                 &paths,
                 &destination_directory,
+                |path| local_job.stage_of(path, None),
                 |progress| local_job.progress(progress),
                 || local_job.should_stop(),
             )
@@ -158,12 +161,19 @@ async fn create_staged(
     let built = PathBuf::from(&local_destination);
     let pack_job = job.clone();
 
+    // A remote archive is built in the workspace; only a local one needs
+    // the job's own stage.
+    let stage = remote_destination
+        .is_none()
+        .then(|| pack_job.output_stage())
+        .flatten();
     jobs::blocking(move || {
-        archive::pack(
+        archive::pack_staged(
             &local_paths,
             &local_destination,
             overwrite,
             &options,
+            stage.as_deref(),
             |progress| pack_job.progress(progress),
             || pack_job.should_stop(),
         )
@@ -201,10 +211,17 @@ async fn extract_staged(
     };
     let unpack_job = job.clone();
 
+    // The downloaded copies are named for the archives they came from.
+    let names: std::collections::HashMap<String, Option<String>> = local_paths
+        .iter()
+        .zip(&paths)
+        .map(|(local, path)| (local.clone(), job.stage_of(path, None)))
+        .collect();
     let folders = jobs::blocking(move || {
         archive::unpack(
             &local_paths,
             &local_destination,
+            |path| names.get(path).cloned().flatten(),
             |progress| unpack_job.progress(progress),
             || unpack_job.should_stop(),
         )

@@ -72,6 +72,9 @@ pub(super) struct Planned {
     pub(super) to: PathBuf,
     pub(super) overwrite: bool,
     pub(super) symlinks: Symlinks,
+    /// The name of its stage, when a job runs it.
+    pub(super) stage: Option<String>,
+    pub(super) placing: Option<super::Placing>,
 }
 
 impl Planned {
@@ -86,6 +89,8 @@ impl Planned {
                     to: paths::expand(&item.to)?,
                     overwrite: item.overwrite,
                     symlinks: item.symlinks,
+                    stage: item.stage.clone(),
+                    placing: item.placing.clone(),
                 };
                 planned.refuse_into_itself()?;
                 Ok(planned)

@@ -15,6 +15,28 @@ pub(super) trait SecretStore: Send + Sync {
     fn remove(&self, reference: &str) -> Result<()>;
 }
 
+/// A keyring that holds nothing, for tests that never save a secret.
+#[cfg(test)]
+pub(super) struct NoKeyring;
+
+#[cfg(test)]
+impl SecretStore for NoKeyring {
+    fn put(&self, _reference: &str, _secret: &str) -> Result<()> {
+        Err(crate::error::Error::new(
+            crate::error::ErrorKind::Keyring,
+            "Tests keep no secrets.",
+        ))
+    }
+
+    fn get(&self, _reference: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
+
+    fn remove(&self, _reference: &str) -> Result<()> {
+        Ok(())
+    }
+}
+
 /// The desktop's own keyring.
 #[derive(Debug, Default)]
 pub(super) struct SystemKeyring;

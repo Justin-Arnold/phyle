@@ -6,11 +6,12 @@ use std::fs::{self, File};
 use std::path::Path;
 
 use super::file::carry_metadata;
+use super::left;
 use super::plan::{self, refuse_folder_at, resolve_source, Planned, Source};
 use super::progress::Tally;
-use super::stage::{self, StagedReplace};
+use super::stage::{self, unstaged, StagedReplace};
 use super::symlink::copy_link;
-use super::{is_cancel, settle, CopyItem, Symlinks};
+use super::{is_cancel, settle, CopyItem, Placing, Symlinks};
 use crate::backend::local;
 use crate::error::{Error, Result};
 use crate::model::Progress;
@@ -41,14 +42,15 @@ where
         walk.check(&item.from)?;
 
         let done = match action {
-            Action::Copy => walk.copy_tree(
+            Action::Copy => walk.copy_item(&item, &mut failures),
+            Action::Move => walk.move_tree(
                 &item.from,
                 &item.to,
                 item.overwrite,
                 item.symlinks,
-                Faults::Collect(&mut failures),
+                item.stage.as_deref(),
+                item.placing.as_ref(),
             ),
-            Action::Move => walk.move_tree(&item.from, &item.to, item.overwrite, item.symlinks),
         };
 
         match done {
@@ -95,6 +97,9 @@ pub(super) struct Walk<F, C> {
     pub(super) tally: Tally,
     report: F,
     pub(super) checkpoint: C,
+    /// Whether the copy carries on in a stage an earlier run left: see
+    /// [`left`].
+    continuing: bool,
 }
 
 impl<F, C> Walk<F, C>
@@ -107,6 +112,7 @@ where
             tally: Tally::default(),
             report,
             checkpoint,
+            continuing: false,
         }
     }
 
@@ -117,6 +123,62 @@ where
     /// Waits out a pause, and fails at `path` on a cancel.
     pub(super) fn check(&mut self, path: &Path) -> Result<()> {
         (self.checkpoint)(Some(path))
+    }
+
+    /// Copies `item` whole into its stage beside its destination, then puts
+    /// the stage in place. A link is made in place, since making one is a
+    /// single step. A file that fails is thrown away; a folder whose
+    /// contents partly failed is placed with what copied, each failure
+    /// joining `failures`. A cancel throws the stage away.
+    pub(super) fn copy_item(&mut self, item: &Planned, failures: &mut Vec<Error>) -> Result<()> {
+        let (from, to, overwrite) = (item.from.as_path(), item.to.as_path(), item.overwrite);
+        self.check(from)?;
+
+        let metadata = match resolve_source(from, item.symlinks)? {
+            Source::Link => {
+                return self.copy_tree(from, to, overwrite, item.symlinks, Faults::Stop)
+            }
+            Source::Item(metadata) => metadata,
+        };
+
+        // What's in the way is found before the copy, not after it.
+        paths::ensure_free(to, overwrite)?;
+        if metadata.is_dir() {
+            if overwrite && paths::exists(to)? {
+                return Err(paths::wrong_type(to));
+            }
+        } else {
+            refuse_folder_at(to, overwrite)?;
+        }
+
+        let (stage, left) =
+            StagedReplace::continued(to, item.stage.as_deref(), "copy", metadata.is_dir())?;
+        let before = failures.len();
+        self.continuing = left;
+        let copied = self.copy_tree(
+            from,
+            stage.path(),
+            false,
+            item.symlinks,
+            Faults::Collect(failures),
+        );
+        self.continuing = false;
+        for failure in &mut failures[before..] {
+            *failure = unstaged(failure.clone(), stage.path(), to);
+        }
+        copied.map_err(|error| unstaged(error, stage.path(), to))?;
+        self.check(from)?;
+
+        let replacing = overwrite && !metadata.is_dir();
+        if replacing {
+            stage.flush(to)?;
+        }
+        Placing::before(item.placing.as_ref(), stage.path());
+        if replacing {
+            stage.finish(to)
+        } else {
+            stage.place_new(to)
+        }
     }
 
     /// Copies `from` to `to`, a folder with everything in it. A folder's
@@ -134,6 +196,9 @@ where
 
         let metadata = match resolve_source(from, symlinks)? {
             Source::Link => {
+                if self.continuing {
+                    left::keep(from, to, None)?;
+                }
                 paths::ensure_free(to, overwrite)?;
                 copy_link(from, to, overwrite)?;
                 self.tally.entry_done();
@@ -143,18 +208,30 @@ where
             Source::Item(metadata) => metadata,
         };
 
-        paths::ensure_free(to, overwrite)?;
+        let kept = self.continuing && left::keep(from, to, Some(&metadata))?;
+        if kept && !metadata.is_dir() {
+            // A file copied whole before: its bytes count as copied.
+            self.tally.file_started(metadata.len());
+            self.tally.advance(metadata.len());
+            self.tally.file_done();
+            self.emit(Some(from), false);
+            return Ok(());
+        }
+        if !kept {
+            paths::ensure_free(to, overwrite)?;
+        }
 
         if !metadata.is_dir() {
             refuse_folder_at(to, overwrite)?;
             return self.write_file(from, to, &metadata, overwrite);
         }
 
-        if overwrite && paths::exists(to)? {
-            return Err(paths::wrong_type(to));
+        if !kept {
+            if overwrite && paths::exists(to)? {
+                return Err(paths::wrong_type(to));
+            }
+            make_folder(to)?;
         }
-
-        make_folder(to)?;
         self.tally.entry_done();
         self.emit(Some(from), true);
 
@@ -203,6 +280,8 @@ where
         to: &Path,
         overwrite: bool,
         symlinks: Symlinks,
+        stage: Option<&str>,
+        placing: Option<&Placing>,
     ) -> Result<()> {
         self.check(from)?;
 
@@ -210,7 +289,7 @@ where
             .map_err(|error| Error::io("Unable to read source metadata", from, error))?;
 
         if source.file_type().is_symlink() && matches!(symlinks, Symlinks::Follow) {
-            return self.move_by_copy(from, to, overwrite, symlinks);
+            return self.move_by_copy(from, to, overwrite, symlinks, stage, placing);
         }
 
         paths::ensure_free(to, overwrite)?;
@@ -234,26 +313,33 @@ where
                 Ok(())
             }
             Err(error) if stage::crosses_devices(&error) => {
-                self.move_by_copy(from, to, overwrite, symlinks)
+                self.move_by_copy(from, to, overwrite, symlinks, stage, placing)
             }
             Err(error) => Err(Error::io("Unable to move item", from, error)),
         }
     }
 
-    /// Copies `from` whole into a hidden stage beside `to`, places it, and
-    /// only then removes `from`. Any failure before placing removes the
-    /// stage and keeps the source.
+    /// Copies `from` whole into its stage beside `to`, flushes and places
+    /// it, and only then removes `from`. Any failure before placing removes
+    /// the stage and keeps the source.
     fn move_by_copy(
         &mut self,
         from: &Path,
         to: &Path,
         overwrite: bool,
         symlinks: Symlinks,
+        stage: Option<&str>,
+        placing: Option<&Placing>,
     ) -> Result<()> {
-        let stage = StagedReplace::for_move(to)?;
+        let folder = fs::metadata(from).is_ok_and(|metadata| metadata.is_dir());
+        let (stage, left) = StagedReplace::continued(to, stage, "move", folder)?;
 
-        self.copy_tree(from, stage.path(), false, symlinks, Faults::Stop)?;
+        self.continuing = left;
+        let copied = self.copy_tree(from, stage.path(), false, symlinks, Faults::Stop);
+        self.continuing = false;
+        copied.map_err(|error| unstaged(error, stage.path(), to))?;
         self.check(from)?;
+        Placing::before(placing, stage.path());
         stage.finish_move(to, overwrite)?;
 
         local::remove(from)

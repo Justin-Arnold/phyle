@@ -35,11 +35,10 @@ export const useLaunching = defineStore('launching', () => {
       notices.show(`Saved ${what} to the remote`);
     }
     jobs.log({
-      id: jobs.newLogId('edit-sync'),
       operation: 'edit-sync',
       label: failed ? `Upload of ${what} failed` : `Uploaded ${what}`,
       ...(report.message ? { detail: report.message } : {}),
-      status: failed ? 'failed' : 'completed',
+      failed,
       path: report.path,
     });
     void operations.refreshShowing([parentOf(report.path)]);

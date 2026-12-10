@@ -18,6 +18,7 @@ mod tags;
 mod tests;
 
 use std::collections::HashMap;
+use std::fs::File;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -31,7 +32,10 @@ use query::{Context, Sql};
 
 pub use bookmarks::{Bookmark, BookmarkGroup, NewBookmark};
 pub use default_apps::DefaultApp;
-pub use journal::{JournalEntry, JournalUpdate};
+pub use journal::{
+    Batch, ItemPhase, ItemRow, JobRow, JournalEntry, JournalKind, JournalWriter, LogLine,
+    StoredItem, StoredJob,
+};
 pub use prefs::{PrefKey, WindowSize};
 pub use recents::Recent;
 pub use tags::TagShift;
@@ -39,12 +43,16 @@ pub use tags::TagShift;
 /// The open database. Commands share one connection behind a lock. Tag
 /// colors are also kept in memory, so stamping a folder listing never waits
 /// on SQLite. A clone is another handle on the same database.
+///
+/// One Phyle at a time owns a store, holding its lock for as long as it
+/// runs; another one opening it is told so by [`Db::owns_store`].
 #[derive(Clone)]
 pub struct Db {
     conn: Arc<Mutex<Connection>>,
     path: PathBuf,
     keyring: Arc<dyn SecretStore>,
     tags: Arc<Mutex<HashMap<String, String>>>,
+    owner: Option<Arc<File>>,
 }
 
 impl Db {
@@ -60,26 +68,51 @@ impl Db {
 
     /// Opens the database file at `path`, keeping secrets in `keyring`.
     ///
-    /// Opening brings the schema up to date, marks jobs a restart cut short as
-    /// interrupted, adds the starter bookmarks once, and retries any keyring
-    /// cleanup an earlier session left queued.
+    /// Opening brings the schema up to date and adds the starter bookmarks
+    /// once. The Phyle that owns the store also marks the jobs a restart cut
+    /// short as interrupted and retries any keyring cleanup an earlier
+    /// session left queued; another one leaves those to the owner.
     fn open_with(path: PathBuf, keyring: Arc<dyn SecretStore>) -> Result<Self> {
-        Self::set_aside_earlier(&path)?;
+        let owner = location::claim(&path)?.map(Arc::new);
+        if owner.is_some() {
+            Self::set_aside_earlier(&path)?;
+        }
         location::prepare(&path)?;
         let conn = Connection::open(&path)
             .ctx("Unable to open app store")
             .map_err(|fault| fault.at(&path))?;
+        let tags = Self::ready(&conn, owner.is_some()).map_err(|fault| fault.at(&path))?;
         location::lock_down(&path)?;
-        let tags = Self::ready(&conn).map_err(|fault| fault.at(&path))?;
 
         let db = Self {
             conn: Arc::new(Mutex::new(conn)),
             path,
             keyring,
             tags: Arc::new(Mutex::new(tags)),
+            owner,
         };
-        db.sweep_secrets();
+        if db.owns_store() {
+            db.sweep_secrets();
+        }
         Ok(db)
+    }
+
+    /// Opens a store at `path` for tests outside the database's own, with
+    /// a keyring that holds nothing.
+    #[cfg(test)]
+    pub(crate) fn open_scratch(path: PathBuf) -> Result<Self> {
+        Self::open_with(path, Arc::new(credentials::NoKeyring))
+    }
+
+    /// Whether this Phyle owns the store. Another Phyle already running on
+    /// the same data folder does otherwise.
+    pub fn owns_store(&self) -> bool {
+        self.owner.is_some()
+    }
+
+    /// Where the Phyle that owns the store listens for another one starting.
+    pub fn handoff_socket(&self) -> PathBuf {
+        location::handoff_socket(&self.path)
     }
 
     /// Keeps a file from before Phyle's own schema as `phyle.db.old`, so a new
@@ -100,13 +133,19 @@ impl Db {
         Ok(())
     }
 
-    /// Readies a freshly opened connection and returns the saved tags.
-    fn ready(conn: &Connection) -> Sql<HashMap<String, String>> {
-        conn.execute_batch("PRAGMA secure_delete = ON;")
-            .ctx("Unable to enable secure app store deletion")?;
+    /// Readies a freshly opened connection and returns the saved tags. The
+    /// store's `owner` reconciles the journal.
+    fn ready(conn: &Connection, owner: bool) -> Sql<HashMap<String, String>> {
+        configure(conn)?;
+        // Checkpoints run when Phyle asks for them, off the main connection,
+        // so a command never waits on one.
+        conn.pragma_update(None, "wal_autocheckpoint", 0)
+            .ctx("Unable to configure the app store")?;
         schema::upgrade(conn)?;
         bookmarks::seed_group(conn)?;
-        journal::reconcile(conn)?;
+        if owner {
+            journal::reconcile(conn)?;
+        }
         bookmarks::seed_bookmarks(conn)?;
         tags::load(conn)
     }
@@ -133,6 +172,12 @@ impl Db {
         }
     }
 
+    /// Writes every commit kept in the write-ahead log into the file and
+    /// empties the log, so nothing is left in it when Phyle exits.
+    pub fn checkpoint(&self) -> Result<()> {
+        self.run(checkpoint_truncate)
+    }
+
     /// Runs `work` on the locked connection. A failure of the store itself is
     /// reported at the store file.
     fn run<T>(&self, work: impl FnOnce(&Connection) -> Sql<T>) -> Result<T> {
@@ -142,6 +187,36 @@ impl Db {
             .and_then(|conn| work(&conn))
             .map_err(|fault| fault.at(&self.path))
     }
+}
+
+/// Sets what every connection to the file needs: commits go to a
+/// write-ahead log, which needs one sync per checkpoint rather than one per
+/// commit; deleted rows are overwritten; and foreign keys are enforced.
+///
+/// A file on a filesystem without shared memory can't use the log, and
+/// stays in its rollback journal.
+fn configure(conn: &Connection) -> Sql<()> {
+    let mode: String = conn
+        .query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))
+        .ctx("Unable to configure the app store")?;
+    if !mode.eq_ignore_ascii_case("wal") {
+        eprintln!(
+            "phyle: the app store stays in {mode} mode; its filesystem has no write-ahead log"
+        );
+    }
+    conn.execute_batch(
+        "PRAGMA synchronous = NORMAL;
+         PRAGMA secure_delete = ON;
+         PRAGMA foreign_keys = ON;",
+    )
+    .ctx("Unable to configure the app store")
+}
+
+/// Moves every commit in the write-ahead log into the file and truncates
+/// the log to nothing.
+fn checkpoint_truncate(conn: &Connection) -> Sql<()> {
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .ctx("Unable to write the app store's log into it")
 }
 
 /// How long it has been since the Unix epoch; zero if the clock is earlier.

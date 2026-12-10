@@ -6,8 +6,11 @@ use std::path::Path;
 use futures::future::BoxFuture;
 use tauri::{AppHandle, Manager};
 
+use std::sync::Arc;
+
 use super::places::{places_of, Place};
 use super::request::{FolderSync, JobRequest, Rename, RenameStep};
+use super::resume::{self, Kept};
 use super::state::{LeftItem, Outcome, RenameFailure, Renamed, StuckRename};
 use super::{Emitter, JobState, Runner};
 use crate::archive::task;
@@ -43,6 +46,26 @@ impl Runner for AppRunner {
     ) -> BoxFuture<'static, Result<Outcome>> {
         let app = self.app.clone();
         Box::pin(async move { execute(&job, &app.state::<Remotes>(), request, sudo).await })
+    }
+
+    fn resume(
+        &self,
+        job: JobCtx,
+        request: JobRequest,
+        kept: Arc<Kept>,
+        sudo: Option<String>,
+    ) -> BoxFuture<'static, Result<Outcome>> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            resume::resume(&job, &app.state::<Remotes>(), request, &kept, sudo).await
+        })
+    }
+
+    fn discard(&self, id: String, request: JobRequest, kept: Arc<Kept>) -> BoxFuture<'static, ()> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            resume::discard(&app.state::<Remotes>(), &id, request, &kept).await;
+        })
     }
 }
 
@@ -176,22 +199,54 @@ async fn synced(
     Ok(Outcome::Synced { trashed, copied })
 }
 
+/// Where a batch rename starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RenameFrom {
+    /// With this many steps already taken, it takes the rest.
+    Step(usize),
+    /// It was putting names back, with this many steps still to undo.
+    Undoing(usize),
+}
+
 /// Runs a batch rename's steps in turn. When one fails or the job is
 /// cancelled, the steps done are undone, newest first, stopping at the
 /// first undo that fails, since going on could rename onto an item still
 /// there. Undoing doesn't stop for a pause or cancel.
 async fn renamed(job: &JobCtx, remotes: &Remotes, rename: Rename) -> Renamed {
+    renamed_from(job, remotes, rename, RenameFrom::Step(0)).await
+}
+
+/// [`renamed`], from where `from` says: a resumed rename carries on, and
+/// one that was putting names back finishes doing so, as a cancel.
+pub(super) async fn renamed_from(
+    job: &JobCtx,
+    remotes: &Remotes,
+    rename: Rename,
+    from: RenameFrom,
+) -> Renamed {
     let steps = rename.steps;
     job.meter().counted(0, steps.len() as u64);
-    let mut done: Vec<&RenameStep> = Vec::new();
     let mut renamed = Renamed::default();
+    let (taken, undoing) = match from {
+        RenameFrom::Step(taken) => (taken.min(steps.len()), false),
+        RenameFrom::Undoing(left) => (left.min(steps.len()), true),
+    };
+    let mut done: Vec<&RenameStep> = steps[..taken].iter().collect();
+    job.meter().add(0, taken as u64);
+    if undoing {
+        renamed.cancelled = true;
+    }
 
-    for step in &steps {
+    for (at, step) in steps.iter().enumerate().skip(taken) {
+        if undoing {
+            break;
+        }
         if job.wait(Some(Path::new(&step.from))).await.is_err() {
             renamed.cancelled = true;
             break;
         }
 
+        job.record_cursor(cursor(at, false)).await;
         match transfer::rename(remotes, step.from.clone(), step.to.clone(), None).await {
             Ok(()) => {
                 done.push(step);
@@ -218,6 +273,8 @@ async fn renamed(job: &JobCtx, remotes: &Remotes, rename: Rename) -> Renamed {
 
     let undo = done.into_iter().rev().collect::<Vec<_>>();
     for (position, step) in undo.iter().enumerate() {
+        job.record_cursor(cursor(undo.len() - 1 - position, true))
+            .await;
         if let Err(reason) =
             transfer::rename(remotes, step.to.clone(), step.from.clone(), None).await
         {
@@ -231,6 +288,12 @@ async fn renamed(job: &JobCtx, remotes: &Remotes, rename: Rename) -> Renamed {
     }
 
     renamed
+}
+
+/// Where a batch rename is, as the journal keeps it: about to take step
+/// `step` (counted from 0), or with `back`, about to undo it.
+pub(super) fn cursor(step: usize, back: bool) -> String {
+    serde_json::json!({ "step": step, "back": back }).to_string()
 }
 
 /// Where items are left when undoing stopped at the first of `remaining`,

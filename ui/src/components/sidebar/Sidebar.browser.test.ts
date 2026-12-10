@@ -136,6 +136,13 @@ describe('icons and actions', () => {
     await useLibrary().setTag([`${HOME}/docs`], 'green');
     await expect.poll(() => rowIcon('Favorites', 'docs')?.classList.contains('text-tag-green')).toBe(true);
 
+    // A job that moves the folder away takes its tag along, and the sidebar follows.
+    await backend.moveTagsAsAJob([[`${HOME}/docs`, `${HOME}/papers`]]);
+    await expect.poll(() => useLibrary().tagOf(`${HOME}/papers`)).toBe('green');
+    expect(rowIcon('Favorites', 'docs')?.classList.contains('text-tag-green')).toBe(false);
+    await backend.moveTagsAsAJob([[`${HOME}/papers`, `${HOME}/docs`]]);
+    await expect.poll(() => rowIcon('Favorites', 'docs')?.classList.contains('text-tag-green')).toBe(true);
+
     await usePane('left').open(`${HOME}/docs`);
     await expect.poll(() => rowIcon('Favorites', 'docs')?.classList.contains('text-accent')).toBe(true);
     expect(rowIcon('Favorites', 'docs')?.classList).not.toContain('text-tag-green');

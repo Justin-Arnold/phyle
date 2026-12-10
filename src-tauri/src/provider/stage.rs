@@ -3,9 +3,10 @@
 //!
 //! A new file is written in place, refused by the service when it can if
 //! something appears there first. A file that replaces another is written to
-//! a hidden `.phyle-stage-<32 hex>` file beside it, checked, and only then
-//! renamed over the old one; until that rename the old file is untouched,
-//! and any failure removes the stage file.
+//! a hidden file beside it, checked, and only then renamed over the old one;
+//! until that rename the old file is untouched, and any failure removes the
+//! stage file. A job's item names its stage, so the job can find it; other
+//! writes use `.phyle-stage-<32 hex>`.
 
 use bytes::Bytes;
 
@@ -34,9 +35,15 @@ pub struct Staged {
 }
 
 /// Opens `target` on `provider` for writing. With `replace`, the file is
-/// staged and renamed over whatever is there; without it, the write is
-/// refused when the service can tell something is already there.
-pub async fn open(provider: &dyn Provider, target: &str, replace: bool) -> Result<Staged> {
+/// staged, under `name` when given, and renamed over whatever is there;
+/// without it, the write is refused when the service can tell something is
+/// already there.
+pub async fn open(
+    provider: &dyn Provider,
+    target: &str,
+    replace: bool,
+    name: Option<&str>,
+) -> Result<Staged> {
     let uri = provider.uri(target);
 
     if !replace {
@@ -65,6 +72,26 @@ pub async fn open(provider: &dyn Provider, target: &str, replace: bool) -> Resul
             ),
         )
         .at(uri));
+    }
+
+    if let Some(name) = name {
+        // Only the job a name belongs to writes there: one left behind was
+        // its own earlier run's.
+        let stage = beside(target, name);
+        if matches!(provider.lookup(&stage).await, Ok(Some(_))) {
+            let _ = provider.remove_file(&stage).await;
+        }
+        return match provider.open_write(&stage, true).await {
+            Ok(writer) => Ok(Staged {
+                writer,
+                stage: Some(stage),
+                target: target.to_string(),
+            }),
+            Err(error) => {
+                let _ = provider.remove_file(&stage).await;
+                Err(error.at(&uri))
+            }
+        };
     }
 
     for _ in 0..STAGE_ATTEMPTS {
@@ -191,11 +218,14 @@ fn stage_path(target: &str) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    let name = format!(".phyle-stage-{token}");
+    beside(target, &format!(".phyle-stage-{token}"))
+}
 
-    match target.rsplit_once('/') {
+/// The item called `name` in the folder `target` is in.
+pub(crate) fn beside(target: &str, name: &str) -> String {
+    match target.trim_end_matches('/').rsplit_once('/') {
         Some((parent, _)) if !parent.is_empty() => format!("{parent}/{name}"),
-        _ => name,
+        _ => name.to_string(),
     }
 }
 

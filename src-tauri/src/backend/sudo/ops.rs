@@ -90,7 +90,7 @@ impl Sudo {
     /// Renames `from` to `to`: a move that refuses when anything is already
     /// at `to`.
     pub fn rename(&self, from: &str, to: &str) -> Result<()> {
-        self.carry(Carry::Move, from, to, false)
+        self.carry(Carry::Move, from, to, false, None)
     }
 
     /// Deletes `path` and everything in it, stopping at a cancel. The root
@@ -116,11 +116,34 @@ impl Sudo {
     }
 
     pub fn copy(&self, from: &str, to: &str, overwrite: bool) -> Result<()> {
-        self.carry(Carry::Copy, from, to, overwrite)
+        self.carry(Carry::Copy, from, to, overwrite, None)
     }
 
     pub fn move_to(&self, from: &str, to: &str, overwrite: bool) -> Result<()> {
-        self.carry(Carry::Move, from, to, overwrite)
+        self.carry(Carry::Move, from, to, overwrite, None)
+    }
+
+    /// [`Sudo::copy`] for a job's item: its stage's name starts with
+    /// `stage`, from [`crate::copier::stage_prefix`], so the job can find it.
+    pub fn copy_staged(
+        &self,
+        from: &str,
+        to: &str,
+        overwrite: bool,
+        stage: Option<&str>,
+    ) -> Result<()> {
+        self.carry(Carry::Copy, from, to, overwrite, stage)
+    }
+
+    /// [`Sudo::move_to`] for a job's item, named as [`Sudo::copy_staged`].
+    pub fn move_staged(
+        &self,
+        from: &str,
+        to: &str,
+        overwrite: bool,
+        stage: Option<&str>,
+    ) -> Result<()> {
+        self.carry(Carry::Move, from, to, overwrite, stage)
     }
 
     /// What `stat` says of `path`, following a symlink when `follow` is on.

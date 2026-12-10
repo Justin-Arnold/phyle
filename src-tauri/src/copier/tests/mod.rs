@@ -2,6 +2,7 @@ mod batch;
 mod parallel;
 mod settle;
 mod stage;
+mod staged;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,8 @@ fn item(from: &Path, to: &Path, overwrite: bool, symlinks: Symlinks) -> CopyItem
         to: Scratch::text(to),
         overwrite,
         symlinks,
+        stage: None,
+        placing: None,
     }
 }
 

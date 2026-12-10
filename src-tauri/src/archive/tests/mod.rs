@@ -6,6 +6,7 @@ mod copy_out;
 mod create;
 mod names;
 mod progress;
+mod staged;
 mod unpacking;
 
 use std::fs::{self, File, OpenOptions};
@@ -43,7 +44,7 @@ fn pack_quietly(sources: &[String], destination: &str, options: &PackOptions) ->
 
 /// Unpacks `archives` with no progress and no cancelling.
 fn unpack_quietly(archives: &[String], destination: &str) -> Result<Vec<String>> {
-    unpack(archives, destination, |_| {}, || false)
+    unpack(archives, destination, |_| None, |_| {}, || false)
 }
 
 fn assert_no_extract_stages(directory: &Path) {

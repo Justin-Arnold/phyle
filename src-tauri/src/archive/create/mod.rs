@@ -7,7 +7,6 @@ mod target;
 mod walk;
 mod zip;
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -15,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::measure;
 use super::progress::Meter;
 use super::{PackFormat, PackLevel};
+use crate::copier::{unstaged, StagedReplace};
 use crate::error::{Error, ErrorKind, Result};
 use crate::model::Progress;
 use crate::paths;
@@ -65,12 +65,40 @@ trait Writer: Sink {
 }
 
 /// Writes `paths` into a new archive at `destination`, reporting progress
-/// and stopping when `should_cancel` says so. A cancelled archive is removed.
+/// and stopping when `should_cancel` says so. See [`pack_staged`].
 pub fn pack<F, C>(
     paths: &[String],
     destination: &str,
     overwrite: bool,
     options: &PackOptions,
+    on_progress: F,
+    should_cancel: C,
+) -> Result<()>
+where
+    F: FnMut(Progress),
+    C: FnMut() -> bool,
+{
+    pack_staged(
+        paths,
+        destination,
+        overwrite,
+        options,
+        None,
+        on_progress,
+        should_cancel,
+    )
+}
+
+/// [`pack`], writing the archive whole into a stage beside `destination`
+/// named `stage`, or a random name, and putting it in place only once
+/// complete: an archive replaced stays as it was until then. A failed or
+/// cancelled archive's stage is removed.
+pub fn pack_staged<F, C>(
+    paths: &[String],
+    destination: &str,
+    overwrite: bool,
+    options: &PackOptions,
+    stage: Option<&str>,
     mut on_progress: F,
     mut should_cancel: C,
 ) -> Result<()>
@@ -118,13 +146,16 @@ where
     meter.set_totals(tally);
     meter.report(None, true);
 
-    let written = write(&sources, &destination, &options, &mut meter);
-
-    if matches!(&written, Err(error) if error.kind == ErrorKind::Cancelled) {
-        let _ = fs::remove_file(&destination);
+    let staged = StagedReplace::named(&destination, stage, "pack")?;
+    write(&sources, staged.path(), &options, &mut meter)
+        .map_err(|error| unstaged(error, staged.path(), &destination))?;
+    meter.check(Some(&destination))?;
+    staged.flush(&destination)?;
+    if overwrite {
+        staged.finish(&destination)
+    } else {
+        staged.place_new(&destination)
     }
-
-    written
 }
 
 fn write(

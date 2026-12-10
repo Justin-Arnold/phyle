@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { computed, shallowRef } from 'vue';
-import { commands, type Bookmark_Serialize, type BookmarkGroup, type Recent } from '@/api/bindings';
+import { commands, events, type Bookmark_Serialize, type BookmarkGroup, type Recent } from '@/api/bindings';
 import { call } from '@/api/call';
 import { inDesktopApp } from '@/api/window';
 import { fullLocation, nameOf, parentOf } from '@/model/paths';
@@ -50,10 +50,22 @@ export const useLibrary = defineStore('library', () => {
     tags.value = new Map(Object.entries(await call(commands.tagsList())));
   }
 
+  let following = false;
+
+  /** Reads the tags again whenever a job moves some with its items. */
+  function followTagMoves(): void {
+    if (following) {
+      return;
+    }
+    following = true;
+    void events.tagsMoved.listen(() => void loadTags().catch(() => {}));
+  }
+
   async function load(): Promise<void> {
     if (!inDesktopApp()) {
       return;
     }
+    followTagMoves();
     await Promise.all([loadFavorites(), loadRecents(), loadTags()]).catch((failure: unknown) =>
       notices.failed('Couldn’t read the sidebar', failure),
     );

@@ -32,7 +32,11 @@ export const commands = {
 	jobList: (options?: InvokeOptions) => typedError<JobState_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("job_list", undefined, options)),
 	jobCancel: (jobId: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("job_cancel", { jobId }, options)),
 	jobPause: (jobId: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("job_pause", { jobId }, options)),
-	jobResume: (jobId: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("job_resume", { jobId }, options)),
+	/**
+	 *  Resumes a paused job, or carries on with one a quit or crash cut short;
+	 *  one that ran as root needs the password again.
+	 */
+	jobResume: (jobId: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("job_resume", { jobId, sudoPassword }, options)),
 	/**  Starts a queued job without waiting its turn. */
 	jobStartNow: (jobId: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("job_start_now", { jobId }, options)),
 	/**
@@ -67,9 +71,10 @@ export const commands = {
 	recentsPush: (path: string, name: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("recents_push", { path, name }, options)),
 	recentsRemove: (path: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("recents_remove", { path }, options)),
 	recentsClear: (options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("recents_clear", undefined, options)),
-	journalList: (options?: InvokeOptions) => typedError<JournalEntry_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("journal_list", undefined, options)),
-	journalPut: (entry: JournalUpdate_Deserialize, options?: InvokeOptions) => typedError<JournalEntry_Serialize, CommandError_Serialize>(__TAURI_INVOKE("journal_put", { entry }, options)),
-	journalPrune: (options?: InvokeOptions) => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("journal_prune", undefined, options)),
+	/**  The newest `limit` journal entries, newest first: what the Log shows. */
+	journalList: (limit: number, options?: InvokeOptions) => typedError<JournalEntry_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("journal_list", { limit }, options)),
+	/**  Logs something done at once rather than as a job, such as a rename. */
+	journalLog: (line: LogLine_Deserialize, options?: InvokeOptions) => typedError<JournalEntry_Serialize, CommandError_Serialize>(__TAURI_INVOKE("journal_log", { line }, options)),
 	/**  The JSON saved under `key`, or `null` if nothing was saved there. */
 	prefsLoad: (key: PrefKey, options?: InvokeOptions) => typedError<Value | null, CommandError_Serialize>(__TAURI_INVOKE("prefs_load", { key }, options)),
 	/**  Replaces what is saved under `key` with `value`. */
@@ -99,6 +104,13 @@ export const commands = {
 	clipboardGetFiles: (options?: InvokeOptions) => typedError<ClipboardFiles | null, CommandError_Serialize>(__TAURI_INVOKE("clipboard_get_files", undefined, options)),
 	/**  The desktop's window-button layout, such as `appmenu:close`. */
 	buttonLayout: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("button_layout", undefined, options),
+	/**  Quits Phyle, once asked whether to with jobs running. */
+	appQuit: (options?: InvokeOptions) => __TAURI_INVOKE<void>("app_quit", undefined, options),
+	/**
+	 *  Keeps Phyle open, once asked whether to quit with jobs running: the
+	 *  next close asks again.
+	 */
+	appKeepRunning: (options?: InvokeOptions) => __TAURI_INVOKE<void>("app_keep_running", undefined, options),
 	remoteSave: (config: RemoteConfig_Deserialize, options?: InvokeOptions) => typedError<RemoteInfo_Serialize, CommandError_Serialize>(__TAURI_INVOKE("remote_save", { config }, options)),
 	remoteDelete: (id: string, options?: InvokeOptions) => typedError<boolean, CommandError_Serialize>(__TAURI_INVOKE("remote_delete", { id }, options)),
 	remoteTest: (id: string, options?: InvokeOptions) => typedError<RemoteInfo_Serialize, CommandError_Serialize>(__TAURI_INVOKE("remote_test", { id }, options)),
@@ -133,7 +145,9 @@ export const events = {
 	editSyncFailed: makeEvent<EditSyncFailed_Serialize, EditSyncFailed_Deserialize>("edit-sync:failed"),
 	jobChanged: makeEvent<JobChanged_Serialize, JobChanged_Deserialize>("job:changed"),
 	networkChanged: makeEvent<NetworkChanged_Serialize, NetworkChanged_Deserialize>("network:changed"),
+	quitAsked: makeEvent<QuitAsked, QuitAsked>("quit:asked"),
 	searchResults: makeEvent<SearchBatch_Serialize, SearchBatch_Deserialize>("search:results"),
+	tagsMoved: makeEvent<TagsMoved, TagsMoved>("tags:moved"),
 	watchChanged: makeEvent<FolderChanged, FolderChanged>("watch:changed"),
 };
 
@@ -1077,6 +1091,10 @@ export type JobState_Deserialize = {
 	 *  root: all on this computer, and left untouched.
 	 */
 	canRetryAsRoot: boolean,
+	/**  Whether Resume would carry on with a job a quit or crash cut short. */
+	canResume: boolean,
+	/**  Whether it runs as root, so resuming it asks for the password again. */
+	asRoot: boolean,
 };
 
 /**  A job as the UI shows it. */
@@ -1106,6 +1124,10 @@ export type JobState_Serialize = {
 	 *  root: all on this computer, and left untouched.
 	 */
 	canRetryAsRoot: boolean,
+	/**  Whether Resume would carry on with a job a quit or crash cut short. */
+	canResume: boolean,
+	/**  Whether it runs as root, so resuming it asks for the password again. */
+	asRoot: boolean,
 };
 
 /**  Where a job is in its life. */
@@ -1115,69 +1137,54 @@ export type JobStatus =
 /**  Asked to pause; its work hasn't reached a point it can stop at yet. */
 "pausing" | "paused" | 
 /**  Asked to cancel; its work is stopping and cleaning up. */
-"cancelling" | "completed" | "failed" | "cancelled";
+"cancelling" | "completed" | "failed" | "cancelled" | 
+/**  Cut short when Phyle last quit or crashed. It may resume. */
+"interrupted";
 
-/**  A job as the journal holds it. */
+/**  A row as the Log shows it. */
 export type JournalEntry = JournalEntry_Serialize | JournalEntry_Deserialize;
 
-/**  A job as the journal holds it. */
+/**  A row as the Log shows it. */
 export type JournalEntry_Deserialize = {
 	id: string,
+	kind: JournalKind,
 	operation: string,
 	label: string,
 	detail: string,
+	/**  The item a log line is about. */
+	path?: string | null,
 	status: string,
-	payload: Value,
 	progress: Value,
+	/**  Why a job failed. */
+	error?: string | null,
 	createdAt: number,
 	updatedAt: number,
 	finishedAt?: number | null,
 };
 
-/**  A job as the journal holds it. */
+/**  A row as the Log shows it. */
 export type JournalEntry_Serialize = {
 	id: string,
+	kind: JournalKind,
 	operation: string,
 	label: string,
 	detail: string,
+	/**  The item a log line is about. */
+	path: string | null,
 	status: string,
-	payload: Value,
 	progress: Value,
+	/**  Why a job failed. */
+	error: string | null,
 	createdAt: number,
 	updatedAt: number,
 	finishedAt: number | null,
 };
 
-/**  A job's latest state, as the UI sends it. Missing times are filled in. */
-export type JournalUpdate = JournalUpdate_Serialize | JournalUpdate_Deserialize;
-
-/**  A job's latest state, as the UI sends it. Missing times are filled in. */
-export type JournalUpdate_Deserialize = {
-	id: string,
-	operation: string,
-	label: string,
-	detail?: string,
-	status: string,
-	payload?: Value,
-	progress?: Value,
-	createdAt?: number | null,
-	updatedAt?: number | null,
-	finishedAt?: number | null,
-};
-
-/**  A job's latest state, as the UI sends it. Missing times are filled in. */
-export type JournalUpdate_Serialize = {
-	id: string,
-	operation: string,
-	label: string,
-	detail: string,
-	status: string,
-	payload: Value,
-	progress: Value,
-	createdAt: number | null,
-	updatedAt: number | null,
-	finishedAt: number | null,
-};
+/**
+ *  What a journal row is: a job the queue ran, or a line the interface
+ *  logged, such as a rename.
+ */
+export type JournalKind = "job" | "log";
 
 /**  One key file in `~/.ssh`. */
 export type KeyFile = KeyFile_Serialize | KeyFile_Deserialize;
@@ -1233,6 +1240,36 @@ export type ListingBatch_Deserialize = {
 export type ListingBatch_Serialize = {
 	entries: Entry_Serialize[],
 	done: boolean,
+};
+
+/**
+ *  A line the interface logs: something done at once, not as a job, such
+ *  as renaming one item or making a folder.
+ */
+export type LogLine = LogLine_Serialize | LogLine_Deserialize;
+
+/**
+ *  A line the interface logs: something done at once, not as a job, such
+ *  as renaming one item or making a folder.
+ */
+export type LogLine_Deserialize = {
+	operation: string,
+	label: string,
+	detail?: string,
+	path?: string | null,
+	failed?: boolean,
+};
+
+/**
+ *  A line the interface logs: something done at once, not as a job, such
+ *  as renaming one item or making a folder.
+ */
+export type LogLine_Serialize = {
+	operation: string,
+	label: string,
+	detail: string,
+	path: string | null,
+	failed: boolean,
 };
 
 /**
@@ -1489,6 +1526,14 @@ export type Progress_Serialize = {
 	currentPath: string | null,
 	currentBytes: number,
 	currentTotalBytes: number,
+};
+
+/**
+ *  The payload of [`crate::events::QUIT_ASKED`]: closing waits for an
+ *  answer, since this many jobs are going.
+ */
+export type QuitAsked = {
+	running: number,
 };
 
 export type Recent = {
@@ -1831,6 +1876,12 @@ export type TagShift = {
 	from: string,
 	to: string,
 };
+
+/**
+ *  The payload of [`crate::events::TAGS_MOVED`]: tags moved with items a
+ *  job moved, so the UI reads them again.
+ */
+export type TagsMoved = null;
 
 /**  Items to copy or move. */
 export type Transfer = Transfer_Serialize | Transfer_Deserialize;

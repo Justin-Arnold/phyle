@@ -1,6 +1,7 @@
 //! Copying entries out of an archive: a file or a whole folder to a chosen
-//! place, or one file into a fresh temporary folder to open it. Files are
-//! staged and moved into place whole; their permission bits are not kept.
+//! place, or one file into a fresh temporary folder to open it. An entry
+//! is written whole into a stage beside where it goes, then moved into
+//! place; its permission bits are not kept.
 
 use std::fs;
 use std::io::{self, Read, Write};
@@ -12,6 +13,7 @@ use super::error;
 use super::read::{self, visit, Flow, Scope};
 use super::stage::{self, Stage};
 use super::{uri, ArchiveRef, PackFormat};
+use crate::copier::{unstaged, StagedReplace};
 use crate::error::{Error, ErrorKind, Result};
 use crate::model::EntryKind;
 
@@ -19,13 +21,15 @@ use crate::model::EntryKind;
 /// copied into to be opened.
 const OPEN_FOLDER: &str = "phyle-archive-open";
 
-/// Copies the entry `at` names, file or folder, to `destination`. `before`
-/// runs before each entry is written, with where it goes: an error from it
-/// stops the copy there.
+/// Copies the entry `at` names, file or folder, to `destination`, through
+/// a stage named `stage`, or a random name without one. `before` runs
+/// before each entry is written, with where it goes: an error from it stops
+/// the copy there, and throws the stage away.
 pub(super) fn extract<B>(
     at: &ArchiveRef,
     destination: &Path,
     overwrite: bool,
+    stage: Option<&str>,
     mut before: B,
 ) -> Result<()>
 where
@@ -52,6 +56,8 @@ where
     preflight(at, format)?;
     check_destination(destination, info.kind, overwrite)?;
 
+    let staged = StagedReplace::named(destination, stage, "extract")?;
+    let root = staged.path().to_path_buf();
     let selected = at.inner();
     read::open(at.file(), format, Scope::Entry)?.read(&mut visit(|item, contents| {
         let Some(path) = item.path()? else {
@@ -67,16 +73,24 @@ where
             return Ok(Flow::Continue(()));
         };
 
-        let output = if relative.as_os_str().is_empty() {
-            destination.to_path_buf()
+        let (output, shown) = if relative.as_os_str().is_empty() {
+            (root.clone(), destination.to_path_buf())
         } else {
-            destination.join(relative)
+            (root.join(&relative), destination.join(&relative))
         };
         let size = info.size.unwrap_or(0);
-        before(&output)?;
-        place(contents, info.kind, &output, overwrite, size)?;
+        before(&shown)?;
+        place(contents, info.kind, &output, false, size)
+            .map_err(|error| unstaged(error, &root, destination))?;
         Ok(Flow::Continue(()))
-    }))
+    }))?;
+
+    before(destination)?;
+    if info.kind == EntryKind::File && overwrite {
+        staged.finish(destination)
+    } else {
+        staged.place_new(destination)
+    }
 }
 
 /// Copies the file `at` names into a new folder of its own under the
@@ -104,7 +118,7 @@ pub(super) fn materialize(at: &ArchiveRef) -> Result<PathBuf> {
     })?;
 
     let target = folder.join(entry::leaf(&info.path));
-    extract(at, &target, true, |_| Ok(()))?;
+    extract(at, &target, true, None, |_| Ok(()))?;
     Ok(target)
 }
 

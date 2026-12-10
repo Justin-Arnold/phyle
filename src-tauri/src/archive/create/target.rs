@@ -1,6 +1,7 @@
 //! Making ready the place a new archive is written: its name must fit the
-//! format, its folder is created, what is there is cleared when replacing,
-//! and it may not be one of the sources or lie inside one.
+//! format, its folder is created, what is there may be replaced only when
+//! asked and only if it's a file, and it may not be one of the sources or
+//! lie inside one. What's there stays until the new archive replaces it.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -55,9 +56,6 @@ pub(super) fn prepare(
                 "A file already exists with that archive name.".into(),
             ));
         }
-
-        fs::remove_file(destination)
-            .map_err(|error| Error::io("Unable to replace existing archive", destination, error))?;
     }
 
     let real_parent = fs::canonicalize(parent).map_err(|error| {

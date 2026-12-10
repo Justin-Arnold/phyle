@@ -8,6 +8,8 @@ export interface ConfirmRequest {
   readonly title: string;
   readonly description: string;
   readonly confirmLabel: string;
+  /** The button that cancels; Cancel unless it says otherwise. */
+  readonly cancelLabel?: string;
   /** Shows the confirm button as destructive. */
   readonly danger?: boolean;
 }

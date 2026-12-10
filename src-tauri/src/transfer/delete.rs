@@ -54,13 +54,15 @@ pub async fn delete(
             break;
         }
 
-        ledger.add(match delete_remote(remotes, remote_path).await {
+        let outcome = match delete_remote(remotes, remote_path).await {
             Ok(()) => ItemReport::done(index, path, None),
             Err(error) => {
                 let affected = remote_delete_affected(&error);
                 ItemReport::error(index, path, None, error, affected)
             }
-        });
+        };
+        job.ended(&outcome);
+        ledger.add(outcome);
         job.meter().add(0, 1);
         job.report();
     }
@@ -190,7 +192,9 @@ fn trash_all(job: &JobCtx, paths: Vec<(usize, String)>) -> (Vec<ItemReport>, boo
             outcomes.push(ItemReport::stopped(index, typed, None, error, false));
             return (outcomes, true);
         }
-        outcomes.push(trash_one(index, typed));
+        let outcome = trash_one(index, typed);
+        job.ended(&outcome);
+        outcomes.push(outcome);
         job.meter().add(0, 1);
         job.report();
     }
@@ -266,6 +270,7 @@ where
         let affected =
             result.is_err() && !refused && ((existed && !affected::exists(&path)) || was_folder);
         let (outcome, stopped) = report::outcome(index, path, None, result, affected);
+        job.ended(&outcome);
         outcomes.push(outcome);
         if stopped {
             return (outcomes, true);
@@ -299,7 +304,8 @@ pub async fn restore(job: &JobCtx, paths: Vec<String>) -> Result<BatchReport> {
         paths
             .into_iter()
             .enumerate()
-            .map(|(index, path)| ItemReport::done(index, path, None)),
+            .map(|(index, path)| ItemReport::done(index, path, None))
+            .inspect(|outcome| job.ended(outcome)),
     );
     ledger.finish()
 }

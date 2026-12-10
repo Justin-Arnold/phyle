@@ -124,7 +124,8 @@ export const useBatchRename = defineStore('batchRename', () => {
 
   /**
    * Runs the plan's renames as a job, which puts everything back if one
-   * fails or it's cancelled. Tags move once every rename is done.
+   * fails or it's cancelled. The backend moves the tags once every rename
+   * is done.
    */
   async function run(folder: string, plan: RenamePlan): Promise<void> {
     const count = plan.moves.length;
@@ -132,7 +133,6 @@ export const useBatchRename = defineStore('batchRename', () => {
     try {
       const ended = await jobs.run({ request: { kind: 'rename', steps: [...plan.steps] }, label, detail: folder });
       if (ended.status === 'completed') {
-        operations.moveTags(plan.moves);
         notices.show(`Renamed ${itemCount(count)}`);
       }
       await operations.refreshShowing([folder]);

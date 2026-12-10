@@ -10,9 +10,11 @@ use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 
-use super::{count_rows, fresh, job, open, raw, user_version, MemoryKeyring, Scratch};
+use super::{
+    count_rows, fresh, open, raw, status_of, user_version, write_job, MemoryKeyring, Scratch,
+};
 use crate::db::schema::UPGRADES;
 use crate::db::{Db, PrefKey};
 use crate::error::ErrorKind;
@@ -87,9 +89,7 @@ fn opening_a_store_keeps_the_data_already_in_it() {
     store
         .save_remote(remote.clone())
         .expect("remote should save");
-    store
-        .put_journal_entry(job("journal-job", "completed"))
-        .expect("journal entry should save");
+    write_job(&store, "journal-job", "completed");
     drop(store);
 
     let reopened = open(&scratch, keyring);
@@ -109,12 +109,12 @@ fn opening_a_store_keeps_the_data_already_in_it() {
 }
 
 #[test]
-fn a_new_file_is_brought_to_version_one() {
+fn a_new_file_is_brought_to_the_latest_version() {
     let scratch = Scratch::new("migrate-fresh");
     let store = fresh(&scratch);
 
-    assert_eq!(UPGRADES.len(), 1);
-    assert_eq!(user_version(&store), 1);
+    assert_eq!(UPGRADES.len(), 2);
+    assert_eq!(user_version(&store), 2);
 
     let mut tables = raw(&store)
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -131,6 +131,7 @@ fn a_new_file_is_brought_to_version_one() {
             "bookmarks",
             "default_apps",
             "journal",
+            "journal_items",
             "meta",
             "recents",
             "secret_cleanup",
@@ -151,7 +152,7 @@ fn reopening_never_runs_an_upgrade_twice() {
     }
 
     let reopened = fresh(&scratch);
-    assert_eq!(user_version(&reopened), 1);
+    assert_eq!(user_version(&reopened), 2);
     let error = reopened
         .default_app("ext:txt")
         .expect_err("the dropped table should stay dropped");
@@ -165,7 +166,7 @@ fn a_file_from_a_newer_phyle_is_refused_untouched() {
     {
         let store = fresh(&scratch);
         raw(&store)
-            .pragma_update(None, "user_version", 2_i64)
+            .pragma_update(None, "user_version", 3_i64)
             .expect("bump user_version");
     }
 
@@ -187,7 +188,7 @@ fn a_file_from_a_newer_phyle_is_refused_untouched() {
     let version: i64 = untouched
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .expect("read user_version");
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
 }
 
 #[test]
@@ -205,7 +206,7 @@ fn a_negative_version_counts_as_no_upgrades_applied() {
     }
 
     let reopened = fresh(&scratch);
-    assert_eq!(user_version(&reopened), 1);
+    assert_eq!(user_version(&reopened), 2);
     assert_eq!(
         reopened.pref(PrefKey::UiSettings).expect("read settings"),
         Some(serde_json::json!({ "kept": true }))
@@ -244,7 +245,7 @@ fn a_file_from_before_phyles_schema_is_kept_aside_and_a_new_one_started() {
     let store = fresh(&scratch);
     let kept = scratch.folder.join("phyle.db.old");
 
-    assert_eq!(user_version(&store), 1);
+    assert_eq!(user_version(&store), 2);
     assert_eq!(count_rows(&store, "bookmarks"), 4, "the starter bookmarks");
     assert!(
         has_table(&kept, "settings_kv"),
@@ -328,4 +329,199 @@ fn work_in_the_background_never_holds_up_the_thread_asking() {
         .map(|recent| recent.path)
         .collect();
     assert_eq!(paths, ["/srv/one"]);
+}
+
+/// `<store>-wal` or `<store>-shm`.
+fn sidecar(scratch: &Scratch, suffix: &str) -> std::path::PathBuf {
+    scratch.folder.join(format!("phyle.db{suffix}"))
+}
+
+fn recent_paths(store: &Db) -> Vec<String> {
+    store
+        .recents()
+        .expect("list recents")
+        .into_iter()
+        .map(|recent| recent.path)
+        .collect()
+}
+
+/// Opens the file the way a look at someone's real store must: read only.
+fn read_only(scratch: &Scratch) -> Connection {
+    let uri = format!("file:{}?mode=ro", scratch.file.display());
+    Connection::open_with_flags(
+        uri,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    )
+    .expect("open the store read only")
+}
+
+fn read_only_recents(scratch: &Scratch) -> Vec<String> {
+    read_only(scratch)
+        .prepare("SELECT path FROM recents ORDER BY path")
+        .expect("prepare recents")
+        .query_map([], |row| row.get(0))
+        .expect("query recents")
+        .collect::<Result<_, _>>()
+        .expect("read recents")
+}
+
+#[test]
+fn commits_go_to_a_write_ahead_log_synced_at_checkpoints() {
+    let scratch = Scratch::new("wal-mode");
+    let store = fresh(&scratch);
+    let conn = raw(&store);
+
+    let mode: String = conn
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .expect("read journal mode");
+    let synchronous: i64 = conn
+        .query_row("PRAGMA synchronous", [], |row| row.get(0))
+        .expect("read synchronous");
+    let autocheckpoint: i64 = conn
+        .query_row("PRAGMA wal_autocheckpoint", [], |row| row.get(0))
+        .expect("read autocheckpoint");
+
+    assert_eq!(mode, "wal");
+    assert_eq!(synchronous, 1, "NORMAL");
+    assert_eq!(autocheckpoint, 0, "checkpoints only when asked");
+}
+
+#[test]
+fn another_connection_sees_commits_while_the_store_is_open() {
+    let scratch = Scratch::new("wal-second-reader");
+    let store = fresh(&scratch);
+    store
+        .push_recent("/srv/seen".into(), "seen".into())
+        .expect("push a recent");
+
+    assert!(sidecar(&scratch, "-wal").is_file());
+    assert_eq!(read_only_recents(&scratch), ["/srv/seen"]);
+}
+
+#[test]
+fn a_commit_survives_the_app_ending_without_closing_the_store() {
+    let scratch = Scratch::new("wal-crash");
+    let store = fresh(&scratch);
+    store
+        .push_recent("/srv/kept".into(), "kept".into())
+        .expect("push a recent");
+    // As a crash or an exit that skips destructors leaves it: the log is
+    // never written into the file.
+    std::mem::forget(store);
+    assert!(fs::metadata(sidecar(&scratch, "-wal")).expect("log").len() > 0);
+
+    let reopened = fresh(&scratch);
+
+    assert_eq!(recent_paths(&reopened), ["/srv/kept"]);
+}
+
+#[test]
+fn a_checkpoint_writes_the_log_into_the_file_and_empties_it() {
+    let scratch = Scratch::new("wal-checkpoint");
+    let store = fresh(&scratch);
+    store
+        .push_recent("/srv/written".into(), "written".into())
+        .expect("push a recent");
+    assert!(fs::metadata(sidecar(&scratch, "-wal")).expect("log").len() > 0);
+
+    store.checkpoint().expect("checkpoint");
+
+    assert_eq!(
+        fs::metadata(sidecar(&scratch, "-wal")).expect("log").len(),
+        0
+    );
+    std::mem::forget(store);
+    let copy = scratch.folder.join("copy.db");
+    fs::copy(&scratch.file, &copy).expect("copy the file alone");
+    let alone = Connection::open(&copy).expect("open the copy");
+    let paths: Vec<String> = alone
+        .prepare("SELECT path FROM recents")
+        .expect("prepare recents")
+        .query_map([], |row| row.get(0))
+        .expect("query recents")
+        .collect::<Result<_, _>>()
+        .expect("read recents");
+    assert_eq!(
+        paths,
+        ["/srv/written"],
+        "the file holds the commit by itself"
+    );
+}
+
+#[test]
+fn a_closed_store_still_opens_read_only() {
+    let scratch = Scratch::new("wal-read-only-closed");
+    let store = fresh(&scratch);
+    store
+        .push_recent("/srv/closed".into(), "closed".into())
+        .expect("push a recent");
+    drop(store);
+
+    assert_eq!(read_only_recents(&scratch), ["/srv/closed"]);
+}
+
+#[test]
+fn the_log_and_its_index_are_private() {
+    let scratch = Scratch::new("wal-private");
+    let store = fresh(&scratch);
+    store
+        .push_recent("/srv/private".into(), "private".into())
+        .expect("push a recent");
+
+    assert_eq!(mode(&sidecar(&scratch, "-wal")), 0o600);
+    assert_eq!(mode(&sidecar(&scratch, "-shm")), 0o600);
+}
+
+#[test]
+fn a_file_set_aside_keeps_the_commits_still_in_its_log() {
+    let scratch = Scratch::new("set-aside-log");
+    write_earlier_file(&scratch.file);
+    let earlier = Connection::open(&scratch.file).expect("reopen the earlier store");
+    earlier
+        .execute_batch(
+            "PRAGMA journal_mode = WAL;
+             INSERT INTO settings_kv VALUES ('font', 'mono');",
+        )
+        .expect("commit to the earlier store's log");
+    // Still open, as a crash leaves it: the commit is only in the log.
+    std::mem::forget(earlier);
+    assert!(sidecar(&scratch, "-wal").is_file());
+
+    let store = fresh(&scratch);
+
+    let kept = Connection::open(scratch.folder.join("phyle.db.old")).expect("open the kept file");
+    let font: String = kept
+        .query_row(
+            "SELECT value FROM settings_kv WHERE key = 'font'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("the kept file has its last commit");
+    assert_eq!(font, "mono");
+    assert_eq!(
+        count_rows(&store, "bookmarks"),
+        4,
+        "the new file started clean"
+    );
+}
+
+#[test]
+fn only_the_phyle_owning_the_store_reconciles_its_journal() {
+    let scratch = Scratch::new("owner");
+    let first = fresh(&scratch);
+    write_job(&first, "copy-live", "running");
+
+    let second = fresh(&scratch);
+
+    assert!(first.owns_store());
+    assert!(!second.owns_store());
+    let status = |store: &Db| status_of(store, "copy-live").expect("the job");
+    assert_eq!(status(&second), "running", "the owner's job is left alone");
+
+    drop(first);
+    drop(second);
+    let third = fresh(&scratch);
+
+    assert!(third.owns_store(), "the lock goes with the last owner");
+    assert_eq!(status(&third), "interrupted");
 }

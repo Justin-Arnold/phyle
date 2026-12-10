@@ -22,9 +22,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::Connection;
 
 use super::credentials::SecretStore;
-use super::journal::Status;
 use super::query::meta_get;
-use super::{Db, JournalUpdate};
+use super::{Db, ItemRow, JobRow};
 use crate::error::{Error, ErrorKind, Result};
 
 /// A store file in its own temporary folder, removed when dropped.
@@ -173,35 +172,64 @@ fn user_version(store: &Db) -> i64 {
         .expect("read user_version")
 }
 
-/// Whether the bytes of `value` appear anywhere in the file at `path`.
+/// Whether the bytes of `value` appear anywhere in the store at `path`: the
+/// file, or the write-ahead log beside it that holds its latest commits.
 fn file_contains(path: &Path, value: &str) -> bool {
-    let bytes = fs::read(path).expect("read raw test store file");
+    let mut bytes = fs::read(path).expect("read raw test store file");
+    let mut log = path.as_os_str().to_owned();
+    log.push("-wal");
+    if let Ok(logged) = fs::read(log) {
+        bytes.extend(logged);
+    }
     bytes
         .windows(value.len())
         .any(|window| window == value.as_bytes())
 }
 
-/// A copy job's update, created at 100 and updated at 200, and finished at
-/// 200 when `status` is final.
-fn job(id: &str, status: &str) -> JournalUpdate {
-    JournalUpdate {
+/// A copy job of two items, created at 100.
+fn job(id: &str) -> JobRow {
+    JobRow {
         id: id.to_string(),
         operation: "copy".to_string(),
         label: "Copy files".to_string(),
-        detail: "Preparing".to_string(),
-        status: status.to_string(),
-        payload: serde_json::json!({
-            "sources": ["/tmp/source"],
-            "destination": "/tmp/destination"
-        }),
-        progress: serde_json::json!({
-            "processedBytes": 10,
-            "totalBytes": 100
-        }),
-        created_at: Some(100),
-        updated_at: Some(200),
-        finished_at: Status::parse(status)
-            .is_some_and(Status::is_final)
-            .then_some(200),
+        detail: "To /tmp/destination".to_string(),
+        request: Some(r#"{"v":1,"kind":"copy"}"#.to_string()),
+        as_root: false,
+        created_at: 100,
+        items: ["one", "two"]
+            .iter()
+            .enumerate()
+            .map(|(position, name)| ItemRow {
+                position: position as u32,
+                source: format!("/tmp/source/{name}"),
+                target: Some(format!("/tmp/destination/{name}")),
+                options: None,
+            })
+            .collect(),
     }
+}
+
+/// Writes job `id` and gives it `status` at 200, as the queue would.
+fn write_job(store: &Db, id: &str, status: &str) {
+    let mut writer = store.journal_writer().expect("open the journal writer");
+    writer
+        .write(|batch| {
+            batch.insert_job(&job(id))?;
+            if status != "queued" {
+                batch.set_status(id, status, None, 200)?;
+            }
+            Ok(())
+        })
+        .expect("write the job");
+}
+
+/// Job `id`'s status, if it's in the journal.
+fn status_of(store: &Db, id: &str) -> Option<String> {
+    use rusqlite::OptionalExtension;
+    raw(store)
+        .query_row("SELECT status FROM journal WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()
+        .expect("read the status")
 }

@@ -216,7 +216,7 @@ const primary =
                 :class="button"
                 @click="dialogs.cancel()"
               >
-                Cancel
+                {{ request.kind === 'confirm' ? request.cancelLabel ?? 'Cancel' : 'Cancel' }}
               </button>
               <button
                 type="submit"

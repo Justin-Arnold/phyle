@@ -9,9 +9,12 @@ use tauri::{
     App, AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
+use super::{QuitAsked, QuitGate};
 use crate::db::{Db, WindowSize};
+use crate::events;
+use crate::jobs::queue::Queue;
 
-const MAIN_WINDOW: &str = "main";
+pub const MAIN_WINDOW: &str = "main";
 
 /// A local port the interface's measurement run reports to. When it's set, the
 /// page starts the run by itself and posts the results there.
@@ -23,6 +26,15 @@ const SHOW_AFTER: Duration = Duration::from_secs(4);
 
 /// The page the window loads, relative to the app's root.
 const PAGE: &str = "ui/index.html";
+
+/// How many jobs a close would stop, when it asks first: `None` lets the
+/// window close.
+fn asks_first<R: Runtime>(app: &AppHandle<R>) -> Option<usize> {
+    let running = app
+        .try_state::<Queue>()
+        .map_or(0, |queue| queue.active_count());
+    app.try_state::<QuitGate>()?.on_close(running)
+}
 
 /// Builds the main window from its config in `tauri.conf.json`, loading the
 /// interface's page at the size last saved, and saves its size when it
@@ -51,7 +63,17 @@ pub fn open<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
 
     let handle = app.handle().clone();
     window.on_window_event(move |event| {
-        if matches!(event, WindowEvent::CloseRequested { .. }) {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            if let Some(running) = asks_first(&handle) {
+                api.prevent_close();
+                events::emit(
+                    &handle,
+                    QuitAsked {
+                        running: u32::try_from(running).unwrap_or(u32::MAX),
+                    },
+                );
+                return;
+            }
             save(&handle);
         }
     });
@@ -65,6 +87,29 @@ pub fn open<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
     });
 
     Ok(())
+}
+
+/// Brings the main window to the front, as asked by another Phyle started
+/// on the same data folder. `token` is that process's activation token,
+/// which a Wayland compositor wants before it moves focus.
+pub fn bring_forward<R: Runtime>(app: &AppHandle<R>, token: Option<String>) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
+        return;
+    };
+    let _ = window.unminimize();
+    let _ = window.show();
+
+    #[cfg(target_os = "linux")]
+    if let Ok(gtk_window) = window.gtk_window() {
+        use gtk::prelude::GtkWindowExt;
+        if let Some(token) = token.as_deref() {
+            gtk_window.set_startup_id(token);
+        }
+        gtk_window.present();
+        return;
+    }
+    let _ = token;
+    let _ = window.set_focus();
 }
 
 /// The script that tells the page to run its measurements and where to

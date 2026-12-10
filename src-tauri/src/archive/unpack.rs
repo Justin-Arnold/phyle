@@ -1,5 +1,7 @@
 //! Unpacking whole archives, each into a new folder of its own named after
-//! it. Unpacked files keep the permission bits zips and tars store.
+//! it. Each is unpacked into a stage beside where its folder goes, and
+//! takes the folder's name only once complete. Unpacked files keep the
+//! permission bits zips and tars store.
 
 use std::fs::{self, OpenOptions};
 use std::io::Read;
@@ -10,6 +12,7 @@ use super::measure;
 use super::progress::Meter;
 use super::read::{self, Flow, Item, Scope, Walk};
 use super::PackFormat;
+use crate::copier::{rename_no_replace, unstaged, StagedReplace};
 use crate::error::{Error, ErrorKind, Result};
 use crate::model::{EntryKind, Progress};
 use crate::paths;
@@ -22,16 +25,20 @@ const NAME_TRIES: usize = 999;
 
 /// Unpacks each archive in `paths` into a new folder inside
 /// `destination_directory`, which is created first if need be, and returns
-/// those folders. A failed archive's folder is removed.
-pub fn unpack<F, C>(
+/// those folders. Each archive goes through its stage, named by `stage`
+/// from the archive's path, or a random name; a failed archive's stage is
+/// removed.
+pub fn unpack<F, C, S>(
     paths: &[String],
     destination_directory: &str,
+    stage: S,
     mut on_progress: F,
     mut should_cancel: C,
 ) -> Result<Vec<String>>
 where
     F: FnMut(Progress),
     C: FnMut() -> bool,
+    S: Fn(&str) -> Option<String>,
 {
     if paths.is_empty() {
         return Err(Error::new(
@@ -56,30 +63,52 @@ where
 
     let mut folders = Vec::new();
 
-    for archive in &archives {
+    for (archive, path) in archives.iter().zip(paths) {
         let format = archive_format(archive)?;
-        let folder = free_folder(&destination, archive)?;
-        fs::create_dir(&folder)
-            .map_err(|error| Error::io("Unable to create extraction folder", &folder, error))?;
+        // Where it's meant to go, for what's shown while it unpacks.
+        let shown = free_folder(&destination, archive)?;
+        let staged = StagedReplace::named(&shown, stage(path).as_deref(), "extract")?;
+        fs::create_dir(staged.path())
+            .map_err(|error| Error::io("Unable to create extraction folder", &shown, error))?;
 
         let mut unpacker = Unpacker {
             archive,
-            folder: &folder,
+            folder: staged.path(),
+            shown: &shown,
             meter: &mut meter,
         };
-        let unpacked = read::open(archive, format, Scope::Whole)
-            .and_then(|mut reader| reader.read(&mut unpacker));
+        read::open(archive, format, Scope::Whole)
+            .and_then(|mut reader| reader.read(&mut unpacker))
+            .map_err(|error| unstaged(error, staged.path(), &shown))?;
 
-        if let Err(error) = unpacked {
-            let _ = fs::remove_dir_all(&folder);
-            return Err(error);
-        }
-
-        folders.push(folder.to_string_lossy().into_owned());
+        folders.push(
+            place(&staged, &destination, archive)?
+                .to_string_lossy()
+                .into_owned(),
+        );
     }
 
     meter.complete();
     Ok(folders)
+}
+
+/// Puts `staged`, an unpacked archive, at the first free name for its
+/// folder, the next one if that name was taken meanwhile, and returns it.
+fn place(staged: &StagedReplace, destination: &Path, archive: &Path) -> Result<PathBuf> {
+    loop {
+        let folder = free_folder(destination, archive)?;
+        match rename_no_replace(staged.path(), &folder) {
+            Ok(()) => return Ok(folder),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                return Err(Error::io(
+                    "Unable to place extracted folder",
+                    &folder,
+                    error,
+                ))
+            }
+        }
+    }
 }
 
 /// The format of `path`, which must be an archive file that can be unpacked.
@@ -138,7 +167,10 @@ fn folder_name(name: &str) -> String {
 /// Writes each entry of one archive into its folder.
 struct Unpacker<'w, 'a> {
     archive: &'w Path,
+    /// Where it unpacks: its stage.
     folder: &'w Path,
+    /// Where it's shown unpacking to.
+    shown: &'w Path,
     meter: &'w mut Meter<'a>,
 }
 
@@ -151,18 +183,19 @@ impl Walk for Unpacker<'_, '_> {
         let Some((relative, kind, size)) = item.unpacked(self.archive)? else {
             return Ok(Flow::Continue(()));
         };
-        let output = self.folder.join(relative);
+        let output = self.folder.join(&relative);
+        let shown = self.shown.join(&relative);
 
         match kind {
             EntryKind::Directory => {
                 fs::create_dir_all(&output).map_err(|error| {
                     Error::io("Unable to create extracted directory", &output, error)
                 })?;
-                self.meter.entry_done(&output);
+                self.meter.entry_done(&shown);
             }
             EntryKind::File => {
-                self.write_file(contents, &output, size)?;
-                self.meter.entry_done(&output);
+                self.write_file(contents, &output, &shown, size)?;
+                self.meter.entry_done(&shown);
 
                 if let Some(mode) = item.mode {
                     fs::set_permissions(&output, fs::Permissions::from_mode(mode & 0o777))
@@ -171,7 +204,7 @@ impl Walk for Unpacker<'_, '_> {
                         })?;
                 }
             }
-            EntryKind::Symlink | EntryKind::Other => self.meter.entry_done(&output),
+            EntryKind::Symlink | EntryKind::Other => self.meter.entry_done(&shown),
         }
 
         Ok(Flow::Continue(()))
@@ -179,8 +212,15 @@ impl Walk for Unpacker<'_, '_> {
 }
 
 impl Unpacker<'_, '_> {
-    /// Writes a new file at `output`, refusing to replace anything there.
-    fn write_file(&mut self, contents: &mut dyn Read, output: &Path, size: u64) -> Result<()> {
+    /// Writes a new file at `output`, shown as `shown`, refusing to replace
+    /// anything there.
+    fn write_file(
+        &mut self,
+        contents: &mut dyn Read,
+        output: &Path,
+        shown: &Path,
+        size: u64,
+    ) -> Result<()> {
         if let Some(parent) = output.parent() {
             fs::create_dir_all(parent).map_err(|error| {
                 Error::io("Unable to create extracted parent directory", parent, error)
@@ -193,6 +233,6 @@ impl Unpacker<'_, '_> {
             .open(output)
             .map_err(|error| Error::io("Unable to create extracted file", output, error))?;
 
-        self.meter.pump(contents, &mut file, output, size)
+        self.meter.pump(contents, &mut file, shown, size)
     }
 }

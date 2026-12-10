@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::MutexGuard;
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 
 use super::query::{query_all, Context, Sql};
@@ -31,6 +31,51 @@ pub(super) fn load(conn: &Connection) -> Sql<HashMap<String, String>> {
         Ok((row.get(0)?, row.get(1)?))
     })
     .ctx("Unable to read file tags")
+}
+
+/// A tag that moved: the path it was on, the path it's on now, its color.
+pub(super) type Moved = (String, String, String);
+
+/// Moves the row of each `from` that has one to its `to`, replacing any
+/// `to` had, all at once, as for items that moved together: names swapped
+/// between them keep their own tags. Returns the tags that moved; the
+/// caller updates the colors in memory with [`move_cached`].
+pub(super) fn move_rows(conn: &Connection, moves: &[(String, String)]) -> Sql<Vec<Moved>> {
+    let mut moved = Vec::new();
+    for (from, to) in moves {
+        if from == to {
+            continue;
+        }
+        let color: Option<String> = conn
+            .query_row("SELECT color FROM tags WHERE path = ?1", [from], |row| {
+                row.get(0)
+            })
+            .optional()
+            .ctx("Unable to move file tag")?;
+        if let Some(color) = color {
+            moved.push((from.clone(), to.clone(), color));
+        }
+    }
+    for (from, _, _) in &moved {
+        conn.execute(DELETE, [from])
+            .ctx("Unable to move file tag")?;
+    }
+    let now = now_secs();
+    for (_, to, color) in &moved {
+        conn.execute(SAVE, params![to, color, now])
+            .ctx("Unable to move file tag")?;
+    }
+    Ok(moved)
+}
+
+/// [`move_rows`]'s moves, made in the colors kept in memory.
+pub(super) fn move_cached(cache: &mut HashMap<String, String>, moved: &[Moved]) {
+    for (from, _, _) in moved {
+        cache.remove(from);
+    }
+    for (_, to, color) in moved {
+        cache.insert(to.clone(), color.clone());
+    }
 }
 
 impl Db {

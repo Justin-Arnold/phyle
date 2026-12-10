@@ -3,14 +3,18 @@
 //! that moves blocking work off the async runtime.
 
 use std::collections::HashMap;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use tauri::AppHandle;
 
+use crate::copier::Placing;
+use crate::db::ItemPhase;
 use crate::error::{Error, ErrorKind, Result};
-use crate::model::Progress;
+use crate::model::{ItemReport, ItemStatus, Progress};
+use crate::transfer::Snapshot;
 
 pub mod control;
 mod meter;
@@ -199,13 +203,58 @@ impl Drop for Attachment {
     }
 }
 
+/// Where each item of a job sits in its journal, found by where it goes
+/// from and to: a retry or a sync runs some of the items, in its own order.
+#[derive(Debug, Default)]
+pub struct Positions(HashMap<(String, Option<String>), u32>);
+
+impl Positions {
+    /// The positions of items given as `(position, from, to)`.
+    pub fn new(items: impl IntoIterator<Item = (u32, String, Option<String>)>) -> Self {
+        Self(
+            items
+                .into_iter()
+                .map(|(position, from, to)| ((from, to), position))
+                .collect(),
+        )
+    }
+
+    /// The position of the item from `from` to `to`; `to` is `None` for
+    /// an item with no destination, such as a delete's.
+    pub fn of(&self, from: &str, to: Option<&str>) -> Option<u32> {
+        self.0
+            .get(&(from.to_string(), to.map(str::to_string)))
+            .copied()
+    }
+}
+
 /// Where a queued job reports its progress: the queue, which sends it on to
-/// the UI with the job's state.
+/// the UI with the job's state, and keeps in the journal what Resume needs.
 pub(crate) trait Sink: Send + Sync {
     /// The job's meter moved.
     fn progressed(&self, id: &str);
     /// The job started counting, or started its work.
     fn phase(&self, id: &str, phase: Phase);
+    /// One of the job's items ended.
+    fn item(&self, id: &str, ended: Ended<'_>);
+    /// The stage of the item at `position`, inode `stage_ino`, is about to
+    /// go in place, copied from a source that was `snapshot` (as
+    /// [`Snapshot::stored`] gives it). Returns once that's written, saying
+    /// whether it was.
+    fn placing(&self, id: &str, position: u32, stage_ino: u64, snapshot: String) -> bool;
+    /// A batch rename is about to take the step `cursor` describes. Returns
+    /// once that's written, saying whether it was.
+    fn cursor(&self, id: &str, cursor: String) -> bool;
+}
+
+/// How one item of a job ended, at its position in the journal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ended<'a> {
+    pub position: u32,
+    pub phase: ItemPhase,
+    pub error: Option<String>,
+    pub from: &'a str,
+    pub to: Option<&'a str>,
 }
 
 /// What a job runs with: the app to report progress to, its control, and
@@ -221,6 +270,8 @@ pub struct JobCtx {
     _attachment: Option<Arc<Attachment>>,
     meter: Arc<Meter>,
     sink: Option<Arc<dyn Sink>>,
+    /// Where its items sit in the journal, for a job the queue runs.
+    positions: Option<Arc<Positions>>,
 }
 
 impl JobCtx {
@@ -244,6 +295,7 @@ impl JobCtx {
             _attachment: attachment,
             meter: Arc::default(),
             sink: None,
+            positions: None,
         }
     }
 
@@ -261,11 +313,111 @@ impl JobCtx {
             _attachment: None,
             meter,
             sink: Some(sink),
+            positions: None,
         }
+    }
+
+    /// The job, knowing where its items sit in the journal.
+    pub(crate) fn with_positions(mut self, positions: Arc<Positions>) -> Self {
+        self.positions = Some(positions);
+        self
     }
 
     pub fn id(&self) -> Option<&str> {
         self.id.as_deref()
+    }
+
+    /// Where the item from `from` to `to` sits in the job's journal.
+    pub fn position_of(&self, from: &str, to: Option<&str>) -> Option<u32> {
+        self.positions.as_ref()?.of(from, to)
+    }
+
+    /// The name of the stage of the item from `from` to `to`, beside `to`:
+    /// the job's own, so it can be found after a quit or crash. `None` for
+    /// work the queue doesn't run, whose stages get random names.
+    pub fn stage_name(&self, from: &str, to: &str) -> Option<String> {
+        self.stage_of(from, Some(to))
+    }
+
+    /// [`JobCtx::stage_name`] for the item `from` with no destination of its
+    /// own, such as an archive a job unpacks.
+    pub fn stage_of(&self, from: &str, to: Option<&str>) -> Option<String> {
+        let position = self.position_of(from, to)?;
+        Some(crate::copier::stage_name(self.id()?, position))
+    }
+
+    /// Records how `report`'s item ended, for a job the queue runs. An item
+    /// a cancel stopped, or never reached, stays as it was.
+    pub fn ended(&self, report: &ItemReport) {
+        let (Some(sink), Some(id)) = (&self.sink, &self.id) else {
+            return;
+        };
+        let Some(position) = self.position_of(&report.from, report.to.as_deref()) else {
+            return;
+        };
+        let phase = match report.status {
+            ItemStatus::Completed => ItemPhase::Done,
+            ItemStatus::Failed | ItemStatus::Partial => ItemPhase::Failed,
+            ItemStatus::Cancelled | ItemStatus::NotStarted => return,
+        };
+        sink.item(
+            id,
+            Ended {
+                position,
+                phase,
+                error: report.errors.first().map(|error| error.message.clone()),
+                from: &report.from,
+                to: report.to.as_deref(),
+            },
+        );
+    }
+
+    /// What the copier tells just before the stage of the item from `from`
+    /// to `to` goes in place: it records the stage's inode and what the
+    /// source was, and waits for the record to be written, so Resume can
+    /// tell the item there is this job's. `None` for work the queue doesn't
+    /// run.
+    pub fn placing_for(&self, from: &str, to: &str) -> Option<Placing> {
+        let position = self.position_of(from, Some(to))?;
+        let sink = self.sink.clone()?;
+        let id = self.id.clone()?;
+        let from = from.to_string();
+        Some(Placing::new(move |stage| {
+            let Ok(metadata) = std::fs::symlink_metadata(stage) else {
+                return;
+            };
+            let snapshot = Snapshot::take(&from)
+                .map(|snapshot| snapshot.stored())
+                .unwrap_or_default();
+            sink.placing(&id, position, metadata.ino(), snapshot);
+        }))
+    }
+
+    /// Records the step a batch rename is about to take, and waits for the
+    /// record to be written.
+    pub async fn record_cursor(&self, cursor: String) {
+        let (Some(sink), Some(id)) = (self.sink.clone(), self.id.clone()) else {
+            return;
+        };
+        let _ = tauri::async_runtime::spawn_blocking(move || sink.cursor(&id, cursor)).await;
+    }
+
+    /// The name of the stage of the one thing the job makes, such as an
+    /// archive it packs, beside where it goes.
+    pub fn output_stage(&self) -> Option<String> {
+        Some(crate::copier::output_stage(self.id()?))
+    }
+
+    /// The start of [`JobCtx::output_stage`], for the sudo helper's own.
+    pub fn output_prefix(&self) -> Option<String> {
+        Some(crate::copier::output_prefix(self.id()?))
+    }
+
+    /// The start of every stage name of the item from `from` to `to`, as
+    /// the sudo helper makes them, with a random end.
+    pub fn stage_prefix(&self, from: &str, to: &str) -> Option<String> {
+        let position = self.position_of(from, Some(to))?;
+        Some(crate::copier::stage_prefix(self.id()?, position))
     }
 
     pub fn app(&self) -> Option<&AppHandle> {
@@ -353,6 +505,8 @@ impl JobCtx {
 #[derive(Clone, Default)]
 pub struct TransferControl {
     job: Option<JobCtx>,
+    /// The name of the item's stage, beside where it goes, for a job's item.
+    stage: Option<String>,
 }
 
 impl TransferControl {
@@ -360,7 +514,20 @@ impl TransferControl {
     pub fn of(job: &JobCtx) -> Self {
         Self {
             job: Some(job.clone()),
+            stage: None,
         }
+    }
+
+    /// This control, for an item written through the stage `name`, the
+    /// job's own; `None` keeps a random name.
+    pub fn staged(mut self, name: Option<String>) -> Self {
+        self.stage = name;
+        self
+    }
+
+    /// The name of the item's stage, when the job gave one.
+    pub fn stage(&self) -> Option<&str> {
+        self.stage.as_deref()
     }
 
     /// Whether the job is asked to pause.

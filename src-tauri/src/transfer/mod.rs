@@ -25,6 +25,7 @@ use serde::Deserialize;
 use crate::copier::{CopyItem, Symlinks};
 use crate::location::Location;
 
+pub(crate) use affected::Snapshot;
 pub use copy_move::{copy, relocate};
 pub use delete::{delete, restore};
 pub use entries::{chmod, create_file, create_folder, details, rename, same_device};
@@ -49,6 +50,8 @@ impl From<&BatchItem> for CopyItem {
             to: item.to.clone(),
             overwrite: item.overwrite,
             symlinks: item.symlink_mode,
+            stage: None,
+            placing: None,
         }
     }
 }

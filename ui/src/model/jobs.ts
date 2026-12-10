@@ -3,9 +3,9 @@
 // those into a plain state value, adding the speed, and never changes the
 // state it was given. Times are milliseconds, carried on each event as `at`.
 
-import type { JobState_Serialize } from '@/api/bindings';
+import type { JobState_Serialize, Outcome_Serialize } from '@/api/bindings';
 import type { FailedItem } from './batch';
-import { nameOf } from './paths';
+import { nameOf, parentOf } from './paths';
 
 /**
  * A job's status, spelt as the backend's journal spells it. `pending` comes
@@ -13,7 +13,6 @@ import { nameOf } from './paths';
  */
 export type JobStatus =
   | 'queued'
-  | 'pending'
   | 'running'
   | 'pausing'
   | 'paused'
@@ -25,7 +24,6 @@ export type JobStatus =
 
 export const JOB_STATUSES: readonly JobStatus[] = [
   'queued',
-  'pending',
   'running',
   'pausing',
   'paused',
@@ -92,6 +90,10 @@ export interface Job {
   readonly canRetry: boolean;
   /** Whether items denied access could run again as root. */
   readonly canRetryAsRoot: boolean;
+  /** Whether Resume would carry on with a job a quit or crash cut short. */
+  readonly canResume: boolean;
+  /** Whether the job runs as root, so resuming it asks for the password. */
+  readonly asRoot: boolean;
 }
 
 export interface JobsState {
@@ -103,9 +105,7 @@ export type JobEvent =
   /** A job as the backend sent it, on `job:changed` or from `job_list`. */
   | { readonly type: 'changed'; readonly state: JobState_Serialize; readonly at: number }
   /** The user closed a finished job. */
-  | { readonly type: 'dismissed'; readonly id: string }
-  /** Jobs read back from the journal at start; see `jobsFromJournal`. */
-  | { readonly type: 'restored'; readonly jobs: readonly Job[] };
+  | { readonly type: 'dismissed'; readonly id: string };
 
 /** No jobs. */
 export function emptyJobs(): JobsState {
@@ -132,6 +132,19 @@ export function isJobStatus(value: unknown): value is JobStatus {
   return JOB_STATUSES.some((status) => status === value);
 }
 
+/**
+ * The folders a job's items went from and to, as its outcome says: those a
+ * job no one here followed, a resumed one, may have changed.
+ */
+export function foldersTouched(outcome: Outcome_Serialize | null): string[] {
+  const reports =
+    outcome?.kind === 'batch' ? [outcome.report] : outcome?.kind === 'synced' ? [outcome.trashed, outcome.copied] : [];
+  const folders = reports.flatMap((report) =>
+    report.items.flatMap((item) => [parentOf(item.from), item.to ? parentOf(item.to) : null]),
+  );
+  return [...new Set(folders.filter((folder): folder is string => folder !== null))];
+}
+
 /** Whether a job with `status` is over. */
 export function isFinished(status: JobStatus): status is FinishedStatus {
   return finishedStatuses.includes(status);
@@ -144,16 +157,19 @@ export function jobsReducer(state: JobsState, event: JobEvent): JobsState {
       return changed(state, event.state, event.at);
     case 'dismissed':
       return remove(state, (job) => job.id === event.id && isFinished(job.status));
-    case 'restored':
-      return restored(state, event.jobs);
   }
 }
 
 /**
  * What the job row says went wrong: the backend's error, or for several
- * failed items, how many failed.
+ * failed items, how many failed. An interrupted job says why a resume
+ * didn't start.
  */
 function errorText(sent: JobState_Serialize): string | undefined {
+  // A resume sudo refused the password for comes back interrupted, saying so.
+  if (sent.status === 'interrupted') {
+    return sent.error?.message;
+  }
   if (sent.status !== 'failed') {
     return undefined;
   }
@@ -205,6 +221,8 @@ function changed(state: JobsState, sent: JobState_Serialize, at: number): JobsSt
     failed: sent.failed.map((item) => ({ path: item.path, name: nameOf(item.path) || item.path, reason: item.reason })),
     canRetry: sent.canRetry,
     canRetryAsRoot: sent.canRetryAsRoot,
+    canResume: sent.canResume,
+    asRoot: sent.asRoot,
   };
 
   return before ? { jobs: state.jobs.with(index, job) } : { jobs: [...state.jobs, job] };
@@ -238,29 +256,6 @@ function measuredSpeed(
   const weight = 1 - 0.5 ** (elapsed / SPEED_HALF_LIFE_MS);
   const smoothed = bytesPerSecond === null ? rate : bytesPerSecond + weight * (rate - bytesPerSecond);
   return { bytesPerSecond: smoothed, sampledAt: at, sampledBytes: bytes };
-}
-
-/** Jobs from the journal, minus ids already held; unfinished ones become interrupted. */
-function restored(state: JobsState, jobs: readonly Job[]): JobsState {
-  const held = new Set(state.jobs.map((job) => job.id));
-  const added: Job[] = [];
-  for (const job of jobs) {
-    if (held.has(job.id)) {
-      continue;
-    }
-    held.add(job.id);
-    added.push(
-      isFinished(job.status)
-        ? job
-        : {
-            ...job,
-            status: 'interrupted',
-            progress: { ...job.progress, bytesPerSecond: null, sampledAt: null },
-            finishedAt: job.finishedAt ?? job.updatedAt,
-          },
-    );
-  }
-  return added.length === 0 ? state : { jobs: [...added, ...state.jobs] };
 }
 
 function remove(state: JobsState, gone: (job: Job) => boolean): JobsState {

@@ -12,6 +12,7 @@ import {
   emptyProgress,
   findJob,
   finishedJobs,
+  foldersTouched,
   isFinished,
   isJobStatus,
   jobFraction,
@@ -20,6 +21,7 @@ import {
   nextDismissal,
   overallProgress,
   SPEED_HALF_LIFE_MS,
+  type FinishedStatus,
   type Job,
   type JobEvent,
   type JobsState,
@@ -45,6 +47,8 @@ function sent(id: string, fields: Sent = {}): JobState_Serialize {
     failed: [],
     canRetry: false,
     canRetryAsRoot: false,
+    canResume: false,
+    asRoot: false,
     ...rest,
     progress: {
       processedBytes: 0,
@@ -67,7 +71,7 @@ function progress(id: string, at: number, counts: Partial<Progress_Serialize> = 
   return changed(id, at, { progress: counts });
 }
 
-function finished(id: string, at: number, status: 'completed' | 'failed' | 'cancelled', fields: Sent = {}): JobEvent {
+function finished(id: string, at: number, status: FinishedStatus, fields: Sent = {}): JobEvent {
   return changed(id, at, { status, finishedAt: at, ...fields });
 }
 
@@ -102,7 +106,7 @@ function deepFreeze<T>(value: T): T {
 describe('statuses', () => {
   it('knows which statuses are finished', () => {
     expect(['completed', 'failed', 'cancelled', 'interrupted'].filter((s) => isJobStatus(s) && isFinished(s))).toHaveLength(4);
-    for (const status of ['queued', 'pending', 'running', 'pausing', 'paused', 'cancelling'] as const) {
+    for (const status of ['queued', 'running', 'pausing', 'paused', 'cancelling'] as const) {
       expect(isFinished(status)).toBe(false);
     }
     expect(isJobStatus('running')).toBe(true);
@@ -128,6 +132,8 @@ describe('changed', () => {
         failed: [],
         canRetry: false,
         canRetryAsRoot: false,
+        canResume: false,
+        asRoot: false,
       },
     ]);
   });
@@ -211,9 +217,14 @@ describe('changed', () => {
   });
 
   it('leaves no error on a job that didn’t fail', () => {
-    for (const status of ['completed', 'cancelled'] as const) {
+    for (const status of ['completed', 'cancelled', 'interrupted'] as const) {
       expect('error' in job(run(finished('a', 9, status)))).toBe(false);
     }
+  });
+
+  it('says why an interrupted job didn’t resume', () => {
+    const refused = { code: 'sudo_rejected', message: 'sudo didn’t accept that password.', path: null } as const;
+    expect(job(run(finished('a', 1, 'interrupted', { error: refused }))).error).toBe(refused.message);
   });
 
   it('retries only a failed job with items to run again', () => {
@@ -339,61 +350,6 @@ describe('dismissed', () => {
   });
 });
 
-describe('restored', () => {
-  function journalJob(id: string, status: Job['status'], fields: Partial<Job> = {}): Job {
-    return {
-      id,
-      operation: 'copy',
-      label: `Copy ${id}`,
-      detail: '',
-      status,
-      counting: false,
-      progress: { ...emptyProgress(), processedBytes: 10, totalBytes: 20 },
-      createdAt: 100,
-      updatedAt: 200,
-      finishedAt: null,
-      failed: [],
-      canRetry: false,
-      canRetryAsRoot: false,
-      ...fields,
-    };
-  }
-
-  it('makes every unfinished job interrupted', () => {
-    const statuses = ['queued', 'pending', 'running', 'pausing', 'paused', 'cancelling'] as const;
-    const state = run({ type: 'restored', jobs: statuses.map((status) => journalJob(status, status)) });
-    for (const restoredJob of state.jobs) {
-      expect(restoredJob).toMatchObject({ status: 'interrupted', finishedAt: 200 });
-      expect(restoredJob.progress.processedBytes).toBe(10);
-      expect(canRetry(restoredJob)).toBe(false);
-    }
-  });
-
-  it('keeps finished jobs as they were', () => {
-    const failed = journalJob('f', 'failed', { finishedAt: 150 });
-    const state = run({ type: 'restored', jobs: [failed] });
-    expect(job(state, 'f')).toBe(failed);
-    // The backend no longer holds it, so it can't run again.
-    expect(canRetry(failed)).toBe(false);
-  });
-
-  it('puts restored jobs before the live ones and skips ids already held', () => {
-    const state = run(start('live', 500), {
-      type: 'restored',
-      jobs: [journalJob('old', 'completed', { finishedAt: 200 }), journalJob('live', 'running'), journalJob('old', 'failed')],
-    });
-    expect(state.jobs.map((held) => [held.id, held.status])).toEqual([
-      ['old', 'completed'],
-      ['live', 'queued'],
-    ]);
-  });
-
-  it('changes nothing when there is nothing new', () => {
-    const state = run(start('a'));
-    expect(jobsReducer(state, { type: 'restored', jobs: [] })).toBe(state);
-  });
-});
-
 describe('automatic dismissal', () => {
   const finishedAll = run(
     start('done'),
@@ -403,10 +359,6 @@ describe('automatic dismissal', () => {
     finished('done', 1000, 'completed'),
     finished('stopped', 1000, 'cancelled'),
     finished('broken', 1000, 'failed'),
-    {
-      type: 'restored',
-      jobs: [{ ...job(run(start('cut')), 'cut'), status: 'running', updatedAt: 0 }],
-    },
   );
 
   it('dismisses completed jobs after 2.8 s and cancelled ones after 3 s', () => {
@@ -417,18 +369,17 @@ describe('automatic dismissal', () => {
 
     expect(dismissDue(finishedAll, 3799)).toBe(finishedAll);
     const ids = (state: JobsState) => state.jobs.map((held) => held.id);
-    expect(ids(dismissDue(finishedAll, 3800))).toEqual(['cut', 'stopped', 'broken', 'active']);
-    expect(ids(dismissDue(finishedAll, 4000))).toEqual(['cut', 'broken', 'active']);
+    expect(ids(dismissDue(finishedAll, 3800))).toEqual(['stopped', 'broken', 'active']);
+    expect(ids(dismissDue(finishedAll, 4000))).toEqual(['broken', 'active']);
   });
 
-  it('keeps failed and interrupted jobs until they are dismissed', () => {
+  it('keeps failed jobs until they are dismissed', () => {
     const later = dismissDue(finishedAll, 1e12);
     expect(later.jobs.map((held) => [held.id, held.status])).toEqual([
-      ['cut', 'interrupted'],
       ['broken', 'failed'],
       ['active', 'queued'],
     ]);
-    expect(dismissAt(job(later, 'cut'))).toBeNull();
+    expect(dismissAt(job(later, 'broken'))).toBeNull();
     expect(nextDismissal(later)).toBeNull();
   });
 
@@ -513,5 +464,30 @@ describe('immutability', () => {
       state = deepFreeze(next);
     }
     expect(dismissDue(state, 1e9).jobs).toEqual([]);
+  });
+});
+
+describe('foldersTouched', () => {
+  const item = (from: string, to: string | null) => ({ index: 0, from, to, status: 'completed' as const, errors: [], affected: false });
+
+  it('lists the folders a job’s items went from and to, once each', () => {
+    expect(
+      foldersTouched({
+        kind: 'batch',
+        report: { items: [item('remote://nas/a/x', '/home/b/x'), item('remote://nas/a/y', '/home/b/y')], cancelled: false },
+      }),
+    ).toEqual(['remote://nas/a', '/home/b']);
+  });
+
+  it('takes both parts of a sync, and nothing from other outcomes', () => {
+    expect(
+      foldersTouched({
+        kind: 'synced',
+        trashed: { items: [item('/home/b/old', null)], cancelled: false },
+        copied: { items: [item('/home/a/new', '/home/b/new')], cancelled: false },
+      }),
+    ).toEqual(['/home/b', '/home/a']);
+    expect(foldersTouched({ kind: 'packed' })).toEqual([]);
+    expect(foldersTouched(null)).toEqual([]);
   });
 });

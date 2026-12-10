@@ -436,6 +436,34 @@ fn a_cancel_line_stops_the_copy_and_leaves_no_stage() {
 }
 
 #[test]
+fn a_jobs_item_is_staged_under_its_own_prefix_and_removed_when_phyle_goes() {
+    let folder = Scratch::new("sudo-stage-prefix");
+    let source = folder.join("source");
+    let destination = folder.join("destination");
+    fs::write(&source, b"data").expect("write source");
+    let tools = hanging_cp(&folder);
+    let prefix = crate::copier::stage_prefix("copy-18c-2", 3);
+
+    let mut command = carry_command(&source, &destination, &tools);
+    command.arg(&prefix);
+    let mut run = Held::start(&mut command);
+    wait_for("the copy starting", || !stages(&folder).is_empty());
+    let staged = stages(&folder);
+    let name = staged[0]
+        .file_name()
+        .expect("a name")
+        .to_string_lossy()
+        .into_owned();
+    assert!(name.starts_with(".phyle-copy-18c-2-3."), "{name}");
+    run.close();
+    let output = run.finish();
+
+    assert_eq!(output.status.code(), Some(CANCELLED), "{}", output.stderr());
+    assert!(stages(&folder).is_empty());
+    assert!(!destination.exists());
+}
+
+#[test]
 fn closing_stdin_stops_the_copy_too() {
     let folder = Scratch::new("sudo-cancel-close");
     let source = folder.join("source");

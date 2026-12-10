@@ -177,7 +177,7 @@ fn placing_without_replacing_never_clobbers_a_late_destination() {
     })
     .expect_err("no-overwrite placement must not clobber a late destination");
 
-    assert_eq!(error.kind, ErrorKind::Io);
+    assert_eq!(error.kind, ErrorKind::Exists);
     assert_eq!(
         fs::read_to_string(&destination).expect("read racing destination"),
         "racing destination"

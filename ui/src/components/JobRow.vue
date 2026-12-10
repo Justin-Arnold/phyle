@@ -35,8 +35,6 @@ const status = computed(() => {
   switch (job.status) {
     case 'queued':
       return 'Queued';
-    case 'pending':
-      return 'Waiting';
     case 'running':
       if (job.counting) {
         return 'Counting…';
@@ -57,7 +55,7 @@ const status = computed(() => {
     case 'failed':
       return job.error ?? 'Failed';
     case 'interrupted':
-      return 'Interrupted when Phyle last closed';
+      return job.error ?? 'Interrupted when Phyle last closed';
   }
   return '';
 });
@@ -126,7 +124,7 @@ const button =
             v-else
             type="button"
             :class="button"
-            :disabled="job.status === 'cancelling' || job.status === 'pending'"
+            :disabled="job.status === 'cancelling'"
             @click="jobs.pause(job.id)"
           >
             Pause
@@ -141,6 +139,14 @@ const button =
           </button>
         </template>
         <template v-else>
+          <button
+            v-if="job.status === 'interrupted' && job.canResume"
+            type="button"
+            :class="button"
+            @click="jobs.resumeInterrupted(job)"
+          >
+            Resume
+          </button>
           <button
             v-if="retryable"
             type="button"

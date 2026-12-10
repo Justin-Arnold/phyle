@@ -19,9 +19,9 @@ async function load(): Promise<void> {
   if (!inDesktopApp()) {
     return;
   }
-  const listed = await call(commands.journalList()).catch(() => null);
+  const listed = await call(commands.journalList(SHOWN)).catch(() => null);
   if (listed) {
-    entries.value = [...listed].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, SHOWN);
+    entries.value = listed;
   }
 }
 
@@ -41,15 +41,14 @@ const WORDS: Record<string, string> = {
 
 const lines = computed(() =>
   entries.value.map((entry) => {
-    const payload = entry.payload as { path?: unknown } | null;
     return {
       id: entry.id,
       label: entry.label,
       status: WORDS[entry.status] ?? 'Running',
       failed: entry.status === 'failed',
       when: formatModified(Math.floor((entry.finishedAt ?? entry.updatedAt) / 1000), settings.settings.dateFormat),
-      path: typeof payload?.path === 'string' ? payload.path : '',
-      detail: entry.detail,
+      path: entry.path ?? '',
+      detail: entry.error ?? entry.detail,
     };
   }),
 );

@@ -15,6 +15,8 @@ import type {
   Identities_Serialize,
   ItemReport_Serialize,
   JobRequest_Deserialize,
+  JournalEntry_Serialize,
+  LogLine_Deserialize,
   NetworkServer_Serialize,
 } from '@/api/bindings';
 import { nameOf, parentOf } from '@/model/paths';
@@ -103,6 +105,8 @@ export class FakeBackend {
   /** The listings stopped, by id. */
   readonly stoppedListings = new Set<string>();
   private readonly hung = new Map<string, () => void>();
+  /** The journal, newest first: what `journal_list` returns and `journal_log` adds to. */
+  journal: JournalEntry_Serialize[] = [];
   /** The job queue: set `jobs.hold` to keep jobs running until `jobs.release()`. */
   readonly jobs = new FakeJobs((request, sudo) => this.work(request, sudo));
 
@@ -163,6 +167,22 @@ export class FakeBackend {
   async announceNetwork(servers: NetworkServer_Serialize[]): Promise<void> {
     this.networkServers = servers;
     await emit('network:changed', { servers });
+  }
+
+  /** Closes the window with `running` jobs going, as the backend asks before it quits. */
+  async askToQuit(running: number): Promise<void> {
+    await emit('quit:asked', { running });
+  }
+
+  /** Moves tags with items a job moved, all at once, and says so as the backend does. */
+  async moveTagsAsAJob(moves: readonly (readonly [string, string])[]): Promise<void> {
+    const moved = moves.flatMap(([from, to]) => {
+      const color = this.tags.get(from);
+      return color === undefined ? [] : [{ from, to, color }];
+    });
+    moved.forEach(({ from }) => this.tags.delete(from));
+    moved.forEach(({ to, color }) => this.tags.set(to, color));
+    await emit('tags:moved', null);
   }
 
   install(): void {
@@ -664,11 +684,27 @@ export class FakeBackend {
         return { results, scannedEntries: this.items.size, matchedEntries: results.length };
       }
       case 'journal_list':
-        return [];
-      case 'journal_put':
-        return args.entry;
-      case 'journal_prune':
-        return 0;
+        return this.journal.slice(0, args.limit as number);
+      case 'journal_log': {
+        const line = args.line as LogLine_Deserialize;
+        const at = (this.clock += 1);
+        const entry: JournalEntry_Serialize = {
+          id: `log-${(this.ids += 1)}`,
+          kind: 'log',
+          operation: line.operation,
+          label: line.label,
+          detail: line.detail ?? '',
+          path: line.path ?? null,
+          status: line.failed ? 'failed' : 'completed',
+          progress: null,
+          error: null,
+          createdAt: at,
+          updatedAt: at,
+          finishedAt: at,
+        };
+        this.journal.unshift(entry);
+        return entry;
+      }
       case 'watch_folders':
         return args.paths;
       case 'clipboard_put_files':

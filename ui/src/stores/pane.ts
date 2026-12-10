@@ -987,4 +987,14 @@ export function usePane(id: PaneId) {
   return id === 'left' ? leftPane() : rightPane();
 }
 
+/** Reloads `folders` where a pane shows them, open in place included. */
+export async function reloadShowing(folders: readonly (string | null)[]): Promise<void> {
+  const wanted = [...new Set(folders.filter((folder): folder is string => folder !== null))];
+  await Promise.all(
+    [usePane('left'), usePane('right')].flatMap((pane) =>
+      wanted.filter((folder) => pane.showsFolder(folder)).map((folder) => pane.reloadFolder(folder)),
+    ),
+  );
+}
+
 export type PaneStore = ReturnType<typeof usePane>;

@@ -122,6 +122,7 @@ fn extracting_a_zip_reports_measured_totals_through_progress() {
     let extracted = unpack(
         &[path_string(&archive_path)],
         &path_string(&output_root),
+        |_| None,
         |progress| events.push(progress_tuple(&progress)),
         || false,
     )
@@ -182,6 +183,7 @@ fn extracting_each_format_ends_with_processed_equal_to_measured_totals() {
         unpack(
             &[path_string(&root.join(name))],
             &path_string(&root.join("out")),
+            |_| None,
             |progress| {
                 if totals.is_none() && progress.total_entries > 0 {
                     totals = Some((progress.total_bytes, progress.total_entries));

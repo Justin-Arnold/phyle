@@ -1,5 +1,9 @@
-//! Replacing a destination only with a complete item: the hidden sibling an
-//! item is written to first, and the rename that puts it in place.
+//! Items that appear only when complete: the hidden sibling an item is
+//! written to first, its stage, and the rename that puts it in place.
+//!
+//! A job's item has a stage named for the job and its place in it,
+//! [`stage_name`], so the job can find it again after a quit or crash.
+//! Work outside a job gets a fresh random name.
 
 use std::ffi::CString;
 use std::fs::{self, File};
@@ -22,6 +26,30 @@ pub(crate) struct StagedReplace {
     path: PathBuf,
 }
 
+/// The start of the name of every stage of job `job`'s item at `position`:
+/// [`stage_name`], and what the sudo helper makes with a random end.
+pub fn stage_prefix(job: &str, position: u32) -> String {
+    format!(".phyle-{job}-{position}.")
+}
+
+/// The name of the stage of job `job`'s item at `position`, beside the
+/// item's destination.
+pub fn stage_name(job: &str, position: u32) -> String {
+    format!("{}tmp", stage_prefix(job, position))
+}
+
+/// The start of the name of every stage of the one thing job `job` makes,
+/// such as an archive it packs: [`output_stage`], and what the sudo helper
+/// names its own.
+pub fn output_prefix(job: &str) -> String {
+    format!(".phyle-{job}.")
+}
+
+/// The name of the stage of the one thing job `job` makes.
+pub fn output_stage(job: &str) -> String {
+    format!("{}tmp", output_prefix(job))
+}
+
 impl StagedReplace {
     pub(crate) fn new(destination: &Path) -> Result<Self> {
         Ok(Self {
@@ -29,15 +57,55 @@ impl StagedReplace {
         })
     }
 
-    /// A stage for an item moved by copying.
-    pub(super) fn for_move(destination: &Path) -> Result<Self> {
-        Ok(Self {
-            path: sibling(destination, "move")?,
-        })
+    /// The stage called `name` beside `destination`, or without a name a
+    /// fresh hidden sibling for `operation`. Only the job a name belongs to
+    /// makes a stage of that name, so one already there was left by its
+    /// earlier run, and is removed.
+    pub(crate) fn named(destination: &Path, name: Option<&str>, operation: &str) -> Result<Self> {
+        let Some(name) = name else {
+            return Ok(Self {
+                path: sibling(destination, operation)?,
+            });
+        };
+        let path = destination.with_file_name(name);
+        if fs::symlink_metadata(&path).is_ok() {
+            local::remove(&path)?;
+        }
+        Ok(Self { path })
+    }
+
+    /// [`StagedReplace::named`] for an item that's a `folder` or not. A
+    /// folder's stage that an earlier run left is kept, to carry on in,
+    /// which is said; anything else left is removed.
+    pub(super) fn continued(
+        destination: &Path,
+        name: Option<&str>,
+        operation: &str,
+        folder: bool,
+    ) -> Result<(Self, bool)> {
+        if let Some(name) = name.filter(|_| folder) {
+            let path = destination.with_file_name(name);
+            if fs::symlink_metadata(&path).is_ok_and(|left| left.is_dir()) {
+                return Ok((Self { path }, true));
+            }
+        }
+        Ok((Self::named(destination, name, operation)?, false))
     }
 
     pub(crate) fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Puts the stage at `destination`, where nothing may be: an item that
+    /// appeared there meanwhile fails it, as [`ErrorKind::Exists`].
+    pub(crate) fn place_new(self, destination: &Path) -> Result<()> {
+        place_with(
+            &self.path,
+            destination,
+            false,
+            "Unable to place copied item",
+            rename_no_replace,
+        )
     }
 
     /// Renames the stage over `destination`, which may be anything but a
@@ -65,6 +133,11 @@ impl StagedReplace {
         place_moved_with(&self.path, destination, overwrite, |staged, to| {
             commit(staged, to, overwrite)
         })
+    }
+
+    /// Flushes the stage, so what's placed is on disk before it shows.
+    pub(crate) fn flush(&self, reported: &Path) -> Result<()> {
+        flush(&self.path, reported)
     }
 }
 
@@ -145,8 +218,17 @@ pub(super) fn place_with<R>(
 where
     R: FnOnce(&Path, &Path) -> io::Result<()>,
 {
-    let placed = refuse_taken(to, overwrite)
-        .and_then(|()| rename(staged, to).map_err(|error| Error::io(action, to, error)));
+    // An item that appeared at `to` since the check is refused by the
+    // rename itself, and worded as the destination being taken.
+    let placed = refuse_taken(to, overwrite).and_then(|()| {
+        rename(staged, to).map_err(|error| {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                paths::occupied(to)
+            } else {
+                Error::io(action, to, error)
+            }
+        })
+    });
 
     if placed.is_ok() {
         sync_folder_of(to);
@@ -255,7 +337,9 @@ fn c_path(path: &Path, refusal: &'static str) -> io::Result<CString> {
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, refusal))
 }
 
-/// Flushes a staged file to disk; a staged folder or link needs nothing.
+/// Flushes a staged item to disk: a file itself, a folder by syncing its
+/// whole filesystem, once, rather than each file in it. A link needs
+/// nothing.
 fn flush(staged: &Path, reported: &Path) -> Result<()> {
     let metadata = fs::symlink_metadata(staged)
         .map_err(|error| Error::io("Unable to read staged item", reported, error))?;
@@ -264,9 +348,36 @@ fn flush(staged: &Path, reported: &Path) -> Result<()> {
         File::open(staged)
             .and_then(|file| file.sync_all())
             .map_err(|error| Error::io("Unable to flush staged item", reported, error))?;
+    } else if metadata.is_dir() {
+        let folder = File::open(staged)
+            .map_err(|error| Error::io("Unable to flush staged item", reported, error))?;
+        // SAFETY: the descriptor is open for the call.
+        if unsafe { libc::syncfs(std::os::fd::AsRawFd::as_raw_fd(&folder)) } != 0 {
+            return Err(Error::io(
+                "Unable to flush staged item",
+                reported,
+                io::Error::last_os_error(),
+            ));
+        }
     }
 
     Ok(())
+}
+
+/// `error` naming `to` where it named a path inside `stage`, which the
+/// user never sees.
+pub(crate) fn unstaged(mut error: Error, stage: &Path, to: &Path) -> Error {
+    if let Some(path) = &error.path {
+        if let Ok(rest) = Path::new(path).strip_prefix(stage) {
+            let shown = if rest.as_os_str().is_empty() {
+                to.to_path_buf()
+            } else {
+                to.join(rest)
+            };
+            error.path = Some(shown.to_string_lossy().into_owned());
+        }
+    }
+    error
 }
 
 /// Syncs the folder `path` is in, when the filesystem allows. The item is in

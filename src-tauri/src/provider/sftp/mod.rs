@@ -510,6 +510,7 @@ impl Provider for Sftp {
             copy: false,
             copy_if_absent: false,
             write_if_absent: true,
+            rename_if_absent: true,
         }
     }
 
@@ -784,6 +785,25 @@ impl Provider for Sftp {
                 .map_err(|failure| self.fault(ErrorKind::RemoteFailed, from, failure));
         }
         Err(self.fault(ErrorKind::RemoteFailed, from, failure))
+    }
+
+    /// SFTP's own rename, not the posix-rename extension, refuses to
+    /// replace what's at `to`.
+    async fn rename_if_absent(&self, from: &str, to: &str) -> Result<()> {
+        let source = self.path(from)?;
+        let target = self.path(to)?;
+        let renamed = self
+            .call(false, |channel: Arc<Channel>| {
+                let source = source.clone();
+                let target = target.clone();
+                async move { channel.raw.rename(source, target).await.map(|_| ()) }
+            })
+            .await;
+        match renamed {
+            Ok(()) => Ok(()),
+            Err(_) if self.lstat(to).await.is_ok() => Err(occupied(self.uri(to))),
+            Err(failure) => Err(self.fault(ErrorKind::RemoteFailed, from, failure)),
+        }
     }
 
     async fn delete(&self, inner: &str) -> Result<()> {

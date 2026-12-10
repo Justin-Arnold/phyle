@@ -54,6 +54,20 @@ impl Meter {
         self.lock().counted.is_some()
     }
 
+    /// Shows how far a job got before Phyle last closed: `processed` of
+    /// `totals`, each in bytes and entries.
+    pub fn restore(&self, processed: (u64, u64), totals: (u64, u64)) {
+        let mut state = self.lock();
+        state.counted = Some(Counts {
+            bytes: totals.0,
+            entries: totals.1,
+        });
+        state.done = Counts {
+            bytes: processed.0,
+            entries: processed.1,
+        };
+    }
+
     /// Starts again from nothing, for the next part of a job.
     pub fn reset(&self) {
         *self.lock() = State::default();

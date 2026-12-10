@@ -58,6 +58,9 @@ pub struct Caps {
     pub copy_if_absent: bool,
     /// Writes a file only if nothing is at the destination, in one step.
     pub write_if_absent: bool,
+    /// Renames a file or folder only if nothing is at the destination, in
+    /// one step, so a stage can be put in place without replacing anything.
+    pub rename_if_absent: bool,
 }
 
 /// What a stat says about one item.
@@ -170,6 +173,13 @@ pub trait Provider: Send + Sync {
     async fn create_file(&self, inner: &str) -> Result<()>;
 
     async fn rename(&self, from: &str, to: &str) -> Result<()>;
+
+    /// Renames `from` to `to`, file or folder, refusing with
+    /// [`ErrorKind::Exists`] when something is at `to`, even something that
+    /// appeared a moment ago. See [`Caps::rename_if_absent`].
+    async fn rename_if_absent(&self, from: &str, _to: &str) -> Result<()> {
+        Err(self.unsupported("Renaming without replacing", from))
+    }
 
     /// Copies the file `from` to `to` on the service itself, refusing with
     /// [`ErrorKind::Unsupported`] when the service can't.

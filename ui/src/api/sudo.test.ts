@@ -111,6 +111,8 @@ function ended(fields: Partial<JobState_Serialize> = {}): JobState_Serialize {
     failed: [],
     canRetry: false,
     canRetryAsRoot: false,
+    canResume: false,
+    asRoot: false,
     ...fields,
   };
 }

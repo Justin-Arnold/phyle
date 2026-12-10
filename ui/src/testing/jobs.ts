@@ -50,6 +50,9 @@ const JOB_COMMANDS = new Set([
   'job_dismiss',
 ]);
 
+/** The administrator password the fake sudo refuses. */
+export const WRONG_PASSWORD = 'wrong';
+
 const holding = (status: string) => status === 'running' || status === 'pausing' || status === 'cancelling';
 
 function commandError(code: CommandError_Serialize['code'], message: string, path: string | null = null): CommandError_Serialize {
@@ -209,7 +212,9 @@ export class FakeJobs {
         }
         return null;
       case 'job_resume':
-        if (job?.state.status === 'paused') {
+        if (job?.state.status === 'interrupted') {
+          this.resumeInterrupted(job, (args.sudoPassword as string | null | undefined) ?? null);
+        } else if (job?.state.status === 'paused') {
           this.send(job, { status: 'queued' });
           this.schedule();
         }
@@ -237,12 +242,57 @@ export class FakeJobs {
     }
   }
 
+  /**
+   * Carries on with a job a quit cut short, as a fresh run. One that ran as
+   * root needs a password, and sudo refuses `WRONG_PASSWORD`, which leaves
+   * it interrupted, saying so.
+   */
+  private resumeInterrupted(job: FakeJob, sudo: string | null): void {
+    if (!job.state.canResume) {
+      throw commandError('invalid_input', 'Only a job that was interrupted can be resumed.');
+    }
+    if (job.state.asRoot && sudo === null) {
+      throw commandError('sudo_needs_password', 'This job ran as an administrator, so it needs the password to resume.');
+    }
+    if (sudo === WRONG_PASSWORD) {
+      this.send(job, { status: 'running', finishedAt: null, error: null });
+      this.send(job, {
+        status: 'interrupted',
+        finishedAt: Date.now(),
+        error: commandError('sudo_rejected', 'sudo didn’t accept that password.'),
+      });
+      return;
+    }
+    job.sudo = sudo;
+    this.send(job, { status: 'queued', finishedAt: null, error: null });
+    this.schedule();
+  }
+
+  /** Holds a job a quit cut short, as the backend restores one at start. */
+  interrupted(request: JobRequest_Deserialize, label: string, fields: Partial<JobState_Serialize> = {}): string {
+    const job = this.fresh({ request, label, immediate: false }, null);
+    job.state = { ...job.state, status: 'interrupted', finishedAt: Date.now(), ...fields };
+    this.jobs.set(job.state.id, job);
+    return job.state.id;
+  }
+
   private start(start: JobStart_Deserialize, sudo: string | null): JobState_Serialize {
+    const job = this.fresh(start, sudo);
+    this.jobs.set(job.state.id, job);
+    if (start.immediate || !this.busy(job)) {
+      void this.begin(job);
+    } else {
+      this.send(job, {});
+    }
+    return { ...job.state };
+  }
+
+  /** A new job, queued and not yet held. */
+  private fresh(start: JobStart_Deserialize, sudo: string | null): FakeJob {
     this.made += 1;
-    const id = `${start.request.kind}-${this.made}`;
-    const job: FakeJob = {
+    return {
       state: {
-        id,
+        id: `${start.request.kind}-${this.made}`,
         kind: start.request.kind,
         label: start.label,
         detail: start.detail ?? '',
@@ -265,6 +315,8 @@ export class FakeJobs {
         failed: [],
         canRetry: false,
         canRetryAsRoot: false,
+        canResume: false,
+        asRoot: sudo !== null,
       },
       request: start.request,
       sudo,
@@ -272,13 +324,6 @@ export class FakeJobs {
       outcome: null,
       go: null,
     };
-    this.jobs.set(id, job);
-    if (start.immediate || !this.busy(job)) {
-      void this.begin(job);
-    } else {
-      this.send(job, {});
-    }
-    return { ...job.state };
   }
 
   /** Whether another job holds the disk. */

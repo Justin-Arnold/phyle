@@ -13,8 +13,7 @@ use serde_json::Value;
 use tauri::State;
 
 use crate::db::{
-    Bookmark, BookmarkGroup, Db, JournalEntry, JournalUpdate, NewBookmark, PrefKey, Recent,
-    TagShift,
+    Bookmark, BookmarkGroup, Db, JournalEntry, LogLine, NewBookmark, PrefKey, Recent, TagShift,
 };
 use crate::error::Result;
 
@@ -132,24 +131,20 @@ pub async fn recents_clear(store: State<'_, Db>) -> Result<()> {
     store.in_background(Db::clear_recents).await
 }
 
+/// The newest `limit` journal entries, newest first: what the Log shows.
 #[tauri::command]
 #[specta::specta]
-pub async fn journal_list(store: State<'_, Db>) -> Result<Vec<JournalEntry>> {
-    store.in_background(Db::journal).await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn journal_put(entry: JournalUpdate, store: State<'_, Db>) -> Result<JournalEntry> {
+pub async fn journal_list(limit: u32, store: State<'_, Db>) -> Result<Vec<JournalEntry>> {
     store
-        .in_background(move |db| db.put_journal_entry(entry))
+        .in_background(move |db| db.journal_summaries(limit))
         .await
 }
 
+/// Logs something done at once rather than as a job, such as a rename.
 #[tauri::command]
 #[specta::specta]
-pub async fn journal_prune(store: State<'_, Db>) -> Result<u64> {
-    store.in_background(Db::prune_journal).await
+pub async fn journal_log(line: LogLine, store: State<'_, Db>) -> Result<JournalEntry> {
+    store.in_background(move |db| db.journal_log(line)).await
 }
 
 /// The JSON saved under `key`, or `null` if nothing was saved there.

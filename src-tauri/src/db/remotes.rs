@@ -189,10 +189,12 @@ impl Db {
     }
 
     /// Rewrites the file without the free pages that may still hold secrets
-    /// once kept in plain text.
+    /// once kept in plain text, and empties the write-ahead log, whose
+    /// earlier copies of those pages may hold them too.
     fn vacuum(&self) {
         if let Ok(conn) = self.conn.lock() {
             let _ = conn.execute_batch("VACUUM;");
+            let _ = super::checkpoint_truncate(&conn);
         }
         let _ = location::lock_down(&self.path);
     }

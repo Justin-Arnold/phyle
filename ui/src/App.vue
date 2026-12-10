@@ -22,6 +22,7 @@ import { useDrives } from '@/stores/drives';
 import { useLayout } from '@/stores/layout';
 import { useWindowButtons } from '@/stores/windowButtons';
 import { useNetwork } from '@/stores/network';
+import { useQuitting } from '@/stores/quitting';
 import { appCommandById, appKeymap, commandAvailable } from '@/commands/app';
 import { appCommandContext } from '@/commands/appContext';
 import { chordFromEvent, resolve } from '@/model/keymap';
@@ -114,6 +115,7 @@ onMounted(async () => {
     void acceptDropsFromOtherApps();
   }
   void jobs.start();
+  void useQuitting().start();
   useLaunching().start();
   void useLibrary().load();
   useDrives().start();

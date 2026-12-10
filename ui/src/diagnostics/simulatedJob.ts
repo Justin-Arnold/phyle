@@ -47,6 +47,8 @@ export function toggleSimulatedJob(): void {
       failed: [],
       canRetry: false,
       canRetryAsRoot: false,
+      canResume: false,
+      asRoot: false,
     };
   };
   if (timer !== null) {

@@ -4,13 +4,16 @@ import { createPinia, setActivePinia } from 'pinia';
 import { createVaporApp, nextTick } from 'vue';
 import { useJobs } from '@/stores/jobs';
 import { useOperations } from '@/stores/operations';
+import { useQuitting } from '@/stores/quitting';
 import { usePane } from '@/stores/pane';
 import { useWorkspace } from '@/stores/workspace';
 import { FakeBackend } from '@/testing/fakeBackend';
+import { WRONG_PASSWORD } from '@/testing/jobs';
 import '@/theme/app.css';
 import DialogHost from './DialogHost.vue';
 import JobStrip from './JobStrip.vue';
 import PaneView from './PaneView.vue';
+import LogTab from './preview/LogTab.vue';
 
 const HOME = '/home/test';
 const DOCS = `${HOME}/docs`;
@@ -357,6 +360,78 @@ describe('jobs', () => {
     await expect.poll(() => useJobs().jobs[0]?.status).toBe('completed');
     expect(backend.callsOf('job_retry').map((args) => args.sudoPassword)).toEqual([null]);
   });
+
+  it('shows a job a quit cut short as Interrupted, until it’s dismissed', async () => {
+    backend.jobs.interrupted(
+      { kind: 'copy', items: [{ from: `${HOME}/notes.txt`, to: `${DOCS}/notes.txt` }] },
+      'Copying notes.txt',
+    );
+    await useJobs().start();
+
+    await expect.poll(() => strip()?.textContent ?? '').toContain('Interrupted when Phyle last closed');
+    expect(buttonNamed('Retry', strip() ?? document)).toBeNull();
+    // Its request wasn't kept, so it can't resume.
+    expect(buttonNamed('Resume', strip() ?? document)).toBeNull();
+    buttonNamed('Dismiss', strip() ?? document)?.click();
+    await expect.poll(() => useJobs().jobs).toEqual([]);
+    expect(backend.callsOf('job_dismiss')).toHaveLength(1);
+  });
+
+  it('resumes a job a quit cut short in the same job', async () => {
+    const id = backend.jobs.interrupted(
+      { kind: 'copy', items: [{ from: `${HOME}/notes.txt`, to: `${DOCS}/notes.txt` }] },
+      'Copying notes.txt',
+      { canResume: true },
+    );
+    await useJobs().start();
+
+    await expect.poll(() => buttonNamed('Resume', strip() ?? document)).not.toBeNull();
+    buttonNamed('Resume', strip() ?? document)?.click();
+
+    await expect.poll(() => backend.has(`${DOCS}/notes.txt`)).toBe(true);
+    await expect.poll(() => useJobs().jobs.map((job) => [job.id, job.status])).toEqual([[id, 'completed']]);
+    expect(backend.callsOf('job_resume')).toEqual([{ jobId: id, sudoPassword: null }]);
+  });
+
+  it('asks for the password to resume a job that ran as root, and says when sudo refuses it', async () => {
+    const id = backend.jobs.interrupted(
+      { kind: 'copy', items: [{ from: `${HOME}/notes.txt`, to: `${DOCS}/notes.txt` }] },
+      'Copying notes.txt',
+      { canResume: true, asRoot: true },
+    );
+    await useJobs().start();
+
+    buttonNamed('Resume', strip() ?? document)?.click();
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('needs the password');
+    await userEvent.keyboard(`${WRONG_PASSWORD}{Enter}`);
+    await expect.poll(() => strip()?.textContent ?? '').toContain('sudo didn’t accept that password');
+    expect(useJobs().jobs[0]?.status).toBe('interrupted');
+
+    buttonNamed('Resume', strip() ?? document)?.click();
+    await expect.poll(() => dialog()).not.toBeNull();
+    await userEvent.keyboard('right{Enter}');
+    await expect.poll(() => useJobs().jobs[0]?.status).toBe('completed');
+    expect(backend.callsOf('job_resume')).toEqual([
+      { jobId: id, sudoPassword: WRONG_PASSWORD },
+      { jobId: id, sudoPassword: 'right' },
+    ]);
+  });
+
+  it('leaves a job that ran as root interrupted when the password isn’t given', async () => {
+    backend.jobs.interrupted(
+      { kind: 'copy', items: [{ from: `${HOME}/notes.txt`, to: `${DOCS}/notes.txt` }] },
+      'Copying notes.txt',
+      { canResume: true, asRoot: true },
+    );
+    await useJobs().start();
+
+    buttonNamed('Resume', strip() ?? document)?.click();
+    await expect.poll(() => dialog()).not.toBeNull();
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(() => dialog()).toBeNull();
+    expect(backend.callsOf('job_resume')).toEqual([]);
+    expect(useJobs().jobs[0]?.status).toBe('interrupted');
+  });
 });
 
 describe('the file menu', () => {
@@ -393,5 +468,58 @@ describe('open with', () => {
     await expect.poll(() => backend.callsOf('launch_with')).toEqual([
       { path: `${HOME}/notes.txt`, appId: 'code.desktop', remember: false },
     ]);
+  });
+});
+
+describe('quitting with jobs running', () => {
+  it('quits once Quit is chosen', async () => {
+    await useQuitting().start();
+    await backend.askToQuit(2);
+    await expect.poll(() => dialog()?.textContent ?? '').toContain(
+      '2 jobs haven’t finished. You can resume them the next time you open Phyle.',
+    );
+    buttonNamed('Quit', dialog() ?? document)?.click();
+    await expect.poll(() => backend.callsOf('app_quit')).toHaveLength(1);
+    expect(backend.callsOf('app_keep_running')).toHaveLength(0);
+  });
+
+  it('stays open with Keep running', async () => {
+    await useQuitting().start();
+    await backend.askToQuit(1);
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('1 job hasn’t finished');
+    buttonNamed('Keep running', dialog() ?? document)?.click();
+    await expect.poll(() => backend.callsOf('app_keep_running')).toHaveLength(1);
+    expect(backend.callsOf('app_quit')).toHaveLength(0);
+    expect(dialog()).toBeNull();
+  });
+});
+
+describe('the log', () => {
+  it('keeps what earlier sessions did', async () => {
+    backend.journal = [
+      {
+        id: 'copy-earlier',
+        kind: 'job',
+        operation: 'copy',
+        label: 'Copy 3 items',
+        detail: '',
+        path: null,
+        status: 'completed',
+        progress: null,
+        error: null,
+        createdAt: 1_000,
+        updatedAt: 2_000,
+        finishedAt: 2_000,
+      },
+    ];
+    await useJobs().start();
+    const host = document.createElement('div');
+    document.body.append(host);
+    const unmountLog = mount(LogTab, {}, host);
+
+    await expect.poll(() => document.querySelector('[aria-label=Log]')?.textContent ?? '').toContain('Copy 3 items');
+    expect(backend.calls.some((call) => call.cmd === 'journal_list')).toBe(true);
+    unmountLog();
+    host.remove();
   });
 });

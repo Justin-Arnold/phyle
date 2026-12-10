@@ -113,6 +113,8 @@ impl Provider for Dal {
             copy: capability.copy(),
             copy_if_absent: capability.copy_with_if_not_exists(),
             write_if_absent: capability.write_with_if_not_exists(),
+            // OpenDAL has no rename that refuses to replace.
+            rename_if_absent: false,
         }
     }
 

@@ -9,6 +9,8 @@ use crate::backend::scratch::Scratch;
 use crate::provider::dal::Dal;
 use crate::remote::RemoteConfig;
 
+mod staged;
+
 /// A provider over the local folder `root`, as the remote `test`.
 fn folder_remote(root: &Path) -> Dal {
     Dal::open(&RemoteConfig {
@@ -121,7 +123,7 @@ fn a_new_file_never_replaces_one_that_appeared_first() {
     let remote = folder_remote(&root);
 
     let error = tauri::async_runtime::block_on(async {
-        let mut staged = stage::open(&remote, "destination.txt", false).await?;
+        let mut staged = stage::open(&remote, "destination.txt", false, None).await?;
         if let Err(error) = staged.write(&remote, Bytes::from_static(b"late")).await {
             staged.abort(&remote).await;
             return Err(error);
@@ -178,11 +180,11 @@ fn a_replace_without_a_service_rename_is_refused_before_writing() {
     fs::write(root.join("destination.txt"), b"original").unwrap();
     let remote = NoRename(folder_remote(&root));
 
-    let error = match tauri::async_runtime::block_on(stage::open(&remote, "destination.txt", true))
-    {
-        Ok(_) => panic!("a replace needs a rename"),
-        Err(error) => error,
-    };
+    let error =
+        match tauri::async_runtime::block_on(stage::open(&remote, "destination.txt", true, None)) {
+            Ok(_) => panic!("a replace needs a rename"),
+            Err(error) => error,
+        };
 
     assert_eq!(error.kind, ErrorKind::Unsupported);
     assert!(error.message.contains("advertises server-side copy"));

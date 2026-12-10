@@ -192,6 +192,7 @@ fn cancelling_a_zip_extract_after_the_first_entry_removes_the_partial_folder() {
     let error = unpack(
         &[path_string(&archive_path)],
         &path_string(&output_root),
+        |_| None,
         |progress| {
             highest_processed = highest_processed.max(progress.processed_entries);
             if progress.processed_entries >= 1 {
@@ -239,6 +240,7 @@ fn cancelling_a_sevenz_extract_after_the_first_entry_removes_the_partial_folder(
     let error = unpack(
         &[path_string(&archive_path)],
         &path_string(&output_root),
+        |_| None,
         |progress| {
             highest_processed = highest_processed.max(progress.processed_entries);
             if progress.processed_entries >= 1 {

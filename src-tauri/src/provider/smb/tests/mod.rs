@@ -15,7 +15,9 @@ use super::Smb;
 use crate::error::{ErrorKind, Result};
 use crate::model::{Entry, EntryKind};
 use crate::provider::stage;
-use crate::provider::tests::{reads_walks_and_lookups, run, single_operations};
+use crate::provider::tests::{
+    reads_walks_and_lookups, renames_only_onto_free_names, run, single_operations,
+};
 use crate::provider::{Provider, Role};
 use crate::remote::RemoteConfig;
 use server::{Server, HIDDEN, PASSWORD, SHARES, USER};
@@ -102,6 +104,14 @@ fn smb_does_the_single_operations() {
     let (smb, folder) = open_folder(server, "single");
 
     single_operations(&smb, &server.share("one").join(folder), str::to_string);
+}
+
+#[test]
+fn smb_renames_only_onto_free_names() {
+    let server = shared_server!();
+    let (smb, folder) = open_folder(server, "exclusive");
+
+    renames_only_onto_free_names(&smb, &server.share("one").join(folder), str::to_string);
 }
 
 #[test]
@@ -273,7 +283,7 @@ fn a_staged_write_replaces_a_file_and_leaves_nothing_behind() {
     fs::write(real.join("f.txt"), b"old").unwrap();
 
     run(async {
-        let mut staged = stage::open(&smb, "f.txt", true).await.unwrap();
+        let mut staged = stage::open(&smb, "f.txt", true, None).await.unwrap();
         staged
             .write(&smb, Bytes::from_static(b"new contents"))
             .await

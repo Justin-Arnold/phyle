@@ -63,6 +63,19 @@ impl Sudo {
         overwrite: bool,
         options: &PackOptions,
     ) -> Result<()> {
+        self.pack_staged(paths, destination, overwrite, options, None)
+    }
+
+    /// [`Sudo::pack`], its stage's name starting with `stage`, from
+    /// [`crate::copier::output_prefix`], so the job can find it.
+    pub fn pack_staged(
+        &self,
+        paths: &[String],
+        destination: &str,
+        overwrite: bool,
+        options: &PackOptions,
+        stage: Option<&str>,
+    ) -> Result<()> {
         if paths.is_empty() {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
@@ -146,7 +159,7 @@ impl Sudo {
             PackFormat::SevenZ => return Err(at(seven_z_unsupported())),
         };
         let (within, members) = self.members(&sources, &folder, options)?;
-        let stage = into.join(stage_name(&destination));
+        let stage = into.join(stage_name(&destination, stage));
         let call = Call::new("sh")
             .args(["-c", PACK_SCRIPT, "phyle-pack"])
             .arg(&destination)
@@ -272,12 +285,18 @@ impl Sudo {
 }
 
 /// The hidden name an archive bound for `destination` is written under,
-/// ending in the destination's own name so the tools keep its suffix.
-fn stage_name(destination: &Path) -> OsString {
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_nanos());
-    let mut name = OsString::from(format!(".phyle-pack-{}-{unique}-", std::process::id()));
+/// starting with `prefix` when a job gives one, and ending in the
+/// destination's own name so the tools keep its suffix.
+fn stage_name(destination: &Path, prefix: Option<&str>) -> OsString {
+    let mut name = match prefix {
+        Some(prefix) => OsString::from(prefix),
+        None => {
+            let unique = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos());
+            OsString::from(format!(".phyle-pack-{}-{unique}-", std::process::id()))
+        }
+    };
     name.push(destination.file_name().unwrap_or_default());
     name
 }

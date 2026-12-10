@@ -20,7 +20,9 @@ use crate::backend::scratch::Scratch;
 use crate::error::{ErrorKind, Result};
 use crate::model::EntryKind;
 use crate::provider::stage;
-use crate::provider::tests::{reads_walks_and_lookups, run, single_operations};
+use crate::provider::tests::{
+    reads_walks_and_lookups, renames_only_onto_free_names, run, single_operations,
+};
 use crate::provider::{Provider, Role};
 use server::{Options, Server, HOME, USER};
 
@@ -144,6 +146,19 @@ fn sftp_does_the_single_operations() {
 }
 
 #[test]
+fn sftp_renames_only_onto_free_names_with_or_without_posix_rename() {
+    for posix_rename in [true, false] {
+        let fixture = Fixture::start(Options {
+            posix_rename,
+            ..Options::default()
+        });
+        let sftp = fixture.open_at("/data");
+
+        renames_only_onto_free_names(&sftp, &fixture.server.real("/data"), str::to_string);
+    }
+}
+
+#[test]
 fn sftp_reads_ranges_walks_and_tells_absent_from_failed() {
     let fixture = Fixture::start(Options::default());
     let sftp = fixture.open_at("/data");
@@ -232,7 +247,7 @@ fn writes_go_in_order_and_refuse_to_replace_when_asked() {
 
 fn replace(sftp: &Sftp, target: &str, bytes: &'static [u8]) {
     run(async {
-        let mut staged = stage::open(sftp, target, true).await.unwrap();
+        let mut staged = stage::open(sftp, target, true, None).await.unwrap();
         staged.write(sftp, Bytes::from_static(bytes)).await.unwrap();
         staged
             .finish(sftp, bytes.len() as u64, &mut |_| Ok(()))

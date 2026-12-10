@@ -7,7 +7,7 @@ use super::query::{with_tx, Context, Fault, Sql};
 
 /// The upgrades, in order, each a batch of SQL. Add new ones at the end;
 /// never change one that has shipped.
-pub(super) const UPGRADES: &[&str] = &[V1];
+pub(super) const UPGRADES: &[&str] = &[V1, V2];
 
 const UPGRADING: &str = "Unable to migrate app store";
 
@@ -91,6 +91,77 @@ CREATE TABLE IF NOT EXISTS secret_cleanup (
 );
 "#;
 
+/// The journal written by the backend, with what a job needs to resume: the
+/// request without its items or passwords, whether it ran as root, a batch
+/// rename's step, and each item with how far it got. Statuses lose
+/// `pending`, which only the interface used; such jobs were cut short.
+/// Entries the interface wrote become jobs that can't resume, or log lines.
+const V2: &str = r#"
+CREATE TABLE journal_v2 (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('job', 'log')),
+  operation TEXT NOT NULL,
+  label TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  path TEXT,
+  status TEXT NOT NULL CHECK (
+    status IN (
+      'queued', 'running', 'pausing', 'paused', 'cancelling',
+      'completed', 'failed', 'cancelled', 'interrupted'
+    )
+  ),
+  request TEXT,
+  as_root INTEGER NOT NULL DEFAULT 0,
+  cursor TEXT,
+  progress TEXT NOT NULL DEFAULT 'null',
+  error TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  finished_at INTEGER,
+  dismissed_at INTEGER
+);
+
+INSERT INTO journal_v2 (
+  id, kind, operation, label, detail, path, status, progress,
+  created_at, updated_at, finished_at
+)
+SELECT
+  id,
+  CASE WHEN json_extract(payload, '$.kind') = 'log' THEN 'log' ELSE 'job' END,
+  operation,
+  label,
+  detail,
+  CASE WHEN json_type(payload, '$.path') = 'text' THEN json_extract(payload, '$.path') END,
+  CASE status WHEN 'pending' THEN 'interrupted' ELSE status END,
+  progress,
+  created_at,
+  updated_at,
+  CASE status WHEN 'pending' THEN MAX(created_at, updated_at) ELSE finished_at END
+FROM journal
+WHERE json_valid(payload);
+
+DROP TABLE journal;
+ALTER TABLE journal_v2 RENAME TO journal;
+
+CREATE INDEX journal_by_status ON journal(status, updated_at DESC);
+CREATE INDEX journal_by_finish ON journal(finished_at DESC, updated_at DESC);
+
+CREATE TABLE journal_items (
+  job_id TEXT NOT NULL REFERENCES journal(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  target TEXT,
+  options TEXT,
+  phase TEXT NOT NULL DEFAULT 'pending' CHECK (
+    phase IN ('pending', 'placing', 'done', 'failed', 'skipped')
+  ),
+  stage_ino INTEGER,
+  snapshot TEXT,
+  error TEXT,
+  PRIMARY KEY (job_id, position)
+) WITHOUT ROWID;
+"#;
+
 /// Whether the file predates Phyle's own schema: it has had upgrades, but
 /// none of them made the `meta` table that every Phyle file has.
 pub(super) fn predates_schema(conn: &Connection) -> Sql<bool> {
@@ -128,11 +199,30 @@ pub(super) fn upgrade(conn: &Connection) -> Sql<()> {
 
     for (index, sql) in UPGRADES.iter().enumerate().skip(applied) {
         with_tx(conn, UPGRADING, |tx| {
-            tx.execute_batch(sql).ctx(UPGRADING)?;
+            if !already_made(tx, index)? {
+                tx.execute_batch(sql).ctx(UPGRADING)?;
+            }
             tx.pragma_update(None, "user_version", (index + 1) as i64)
                 .ctx(UPGRADING)
         })?;
     }
 
     Ok(())
+}
+
+/// Whether upgrade `index` was already made to a file whose version says
+/// otherwise. Every upgrade but the journal's rebuild can run twice; that
+/// one was made if the journal no longer has the interface's `payload`.
+fn already_made(conn: &Connection, index: usize) -> Sql<bool> {
+    if index != 1 {
+        return Ok(false);
+    }
+    let has_payload: bool = conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('journal') WHERE name = 'payload')",
+            [],
+            |row| row.get(0),
+        )
+        .ctx(UPGRADING)?;
+    Ok(!has_payload)
 }

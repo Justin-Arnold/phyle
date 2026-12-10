@@ -72,8 +72,9 @@ watched() {
 }
 
 /// Copies or moves `$3` to `$4` in folder `$5`. `$1` is `copy` or `move`,
-/// `$2` is `1` to replace what is at `$4`, and `$6` is `1` to stage even a
-/// move within one device.
+/// `$2` is `1` to replace what is at `$4`, `$6` is `1` to stage even a
+/// move within one device, and `$7` starts the stage folder's name, which
+/// ends in random letters: a job's item's own, so the job can find it.
 ///
 /// A move within one device is a single rename. Anything else is copied in
 /// full into a hidden stage folder beside the destination, then put in place
@@ -92,6 +93,7 @@ from=$3
 to=$4
 into=$5
 always_stage=${6:-0}
+prefix=${7:-.phyle-stage.}
 
 present() {
   [ -e "$1" ] || [ -L "$1" ]
@@ -140,7 +142,7 @@ if [ "$action" = "move" ] && [ "$always_stage" != "1" ]; then
   fi
 fi
 
-stage=$(mktemp -d "$into/.phyle-stage.XXXXXX")
+stage=$(mktemp -d "$into/${prefix}XXXXXX")
 staged="$stage/item"
 
 watched cp -a -T -- "$from" "$staged"
@@ -226,7 +228,15 @@ impl Carry {
 impl Sudo {
     /// Copies or moves one item. Without `overwrite` an existing destination
     /// is refused; with it, a folder on either side is.
-    pub(super) fn carry(&self, carry: Carry, from: &str, to: &str, overwrite: bool) -> Result<()> {
+    /// Its stage's name starts with `stage`, or a name of its own without.
+    pub(super) fn carry(
+        &self,
+        carry: Carry,
+        from: &str,
+        to: &str,
+        overwrite: bool,
+        stage: Option<&str>,
+    ) -> Result<()> {
         let from = paths::expand(from)?;
         let to = paths::expand(to)?;
         let taken = self.exists(&to)?;
@@ -245,6 +255,7 @@ impl Sudo {
             .arg(if overwrite { "1" } else { "0" })
             .args([from.as_os_str(), to.as_os_str(), into.as_os_str()])
             .arg("0")
+            .arg(stage.unwrap_or(".phyle-stage."))
             .about(&from);
 
         carried(&call, self.run_watched(&call)?, &to)

@@ -1,217 +1,402 @@
-//! The job journal: what it accepts, what a restart does to it, and what it
-//! keeps.
+//! The job journal: what the queue writes, what the Log lists, how a
+//! reopened store settles the jobs left unfinished, and moving a file from
+//! the interface's journal to the backend's.
 
-use std::sync::Arc;
+use std::fs;
 
-use serde_json::Value;
+use rusqlite::Connection;
 
-use super::{fresh, job, open, MemoryKeyring, Scratch};
-use crate::db::journal::{JSON_MAX, KEPT_FINISHED};
-use crate::error::ErrorKind;
+use super::{count_rows, fresh, job, raw, status_of, user_version, write_job, Scratch};
+use crate::db::journal::KEPT_FINISHED;
+use crate::db::schema::UPGRADES;
+use crate::db::{Db, ItemPhase, ItemRow, JournalKind, LogLine};
+use crate::error::{Error, ErrorKind};
+
+fn line(label: &str) -> LogLine {
+    LogLine {
+        operation: "rename".to_string(),
+        label: label.to_string(),
+        detail: String::new(),
+        path: Some("/tmp/renamed".to_string()),
+        failed: false,
+    }
+}
+
+fn finished_at(store: &Db, id: &str) -> Option<i64> {
+    raw(store)
+        .query_row(
+            "SELECT finished_at FROM journal WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .expect("read the finish time")
+}
+
+fn item_count(store: &Db, id: &str) -> i64 {
+    raw(store)
+        .query_row(
+            "SELECT COUNT(*) FROM journal_items WHERE job_id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .expect("count items")
+}
 
 #[test]
-fn unfinished_jobs_are_marked_interrupted_when_the_store_reopens() {
-    let scratch = Scratch::new("operation-journal-reconcile");
-    let keyring = Arc::new(MemoryKeyring::default());
-    let store = open(&scratch, keyring.clone());
-    let in_flight = ["running", "pausing", "paused", "cancelling"];
-
-    for (index, status) in in_flight.iter().enumerate() {
-        let mut update = job(&format!("job-{index}"), status);
-        update.payload = serde_json::json!({
-            "sources": [format!("/tmp/source-{index}")],
-            "destination": "/tmp/destination"
-        });
-        store
-            .put_journal_entry(update)
-            .expect("in-flight journal entry should save");
+fn a_reopened_store_interrupts_unfinished_jobs_and_cancels_cancelling_ones() {
+    let scratch = Scratch::new("journal-reconcile");
+    {
+        let store = fresh(&scratch);
+        for (id, status) in [
+            ("copy-queued", "queued"),
+            ("copy-running", "running"),
+            ("copy-paused", "paused"),
+            ("copy-cancelling", "cancelling"),
+            ("copy-done", "completed"),
+        ] {
+            write_job(&store, id, status);
+        }
     }
 
-    let completed = job("job-completed", "completed");
-    store
-        .put_journal_entry(completed.clone())
-        .expect("completed journal entry should save");
-    drop(store);
+    let store = fresh(&scratch);
 
-    let reopened = open(&scratch, keyring);
-    let entries = reopened.journal().expect("journal should reload");
-    assert_eq!(entries.len(), 5);
-
-    for index in 0..in_flight.len() {
-        let entry = entries
-            .iter()
-            .find(|entry| entry.id == format!("job-{index}"))
-            .expect("reconciled journal entry");
-        assert_eq!(entry.status, "interrupted");
-        assert!(entry.finished_at.is_some());
+    for id in ["copy-queued", "copy-running", "copy-paused"] {
         assert_eq!(
-            entry.payload["sources"][0],
-            Value::String(format!("/tmp/source-{index}"))
+            status_of(&store, id).as_deref(),
+            Some("interrupted"),
+            "{id}"
         );
-        assert_eq!(entry.progress["processedBytes"], Value::from(10));
+        assert!(finished_at(&store, id).is_some(), "{id} counts as finished");
+    }
+    assert_eq!(
+        status_of(&store, "copy-cancelling").as_deref(),
+        Some("cancelled")
+    );
+    assert_eq!(status_of(&store, "copy-done").as_deref(), Some("completed"));
+
+    let interrupted = store.interrupted_jobs().expect("list interrupted jobs");
+    let ids: Vec<&str> = interrupted.iter().map(|job| job.id.as_str()).collect();
+    assert_eq!(ids, ["copy-paused", "copy-queued", "copy-running"]);
+    assert_eq!(interrupted[0].items.len(), 2, "with their items");
+    assert_eq!(interrupted[0].items[1].source, "/tmp/source/two");
+    assert_eq!(
+        interrupted[0].request.as_deref(),
+        Some(r#"{"v":1,"kind":"copy"}"#)
+    );
+
+    let stranded = store.stranded_jobs().expect("list stranded jobs");
+    assert_eq!(stranded.len(), 1);
+    assert_eq!(stranded[0].id, "copy-cancelling");
+    assert_eq!(stranded[0].items.len(), 2, "kept to find its stages");
+    assert_eq!(item_count(&store, "copy-done"), 0);
+}
+
+#[test]
+fn finishing_a_job_forgets_its_items_and_a_retry_writes_them_again() {
+    let scratch = Scratch::new("journal-retry");
+    let store = fresh(&scratch);
+    write_job(&store, "copy-retry", "running");
+    let mut writer = store.journal_writer().expect("writer");
+
+    writer
+        .write(|batch| batch.set_status("copy-retry", "failed", Some("Disk full"), 300))
+        .expect("fail the job");
+    assert_eq!(item_count(&store, "copy-retry"), 0);
+    assert_eq!(finished_at(&store, "copy-retry"), Some(300));
+
+    writer
+        .write(|batch| {
+            batch.set_status("copy-retry", "queued", None, 400)?;
+            batch.add_items(
+                "copy-retry",
+                &[ItemRow {
+                    position: 1,
+                    source: "/tmp/source/two".into(),
+                    target: Some("/tmp/destination/two".into()),
+                    options: None,
+                }],
+            )
+        })
+        .expect("queue it again");
+
+    assert_eq!(status_of(&store, "copy-retry").as_deref(), Some("queued"));
+    assert_eq!(finished_at(&store, "copy-retry"), None);
+    assert_eq!(item_count(&store, "copy-retry"), 1);
+}
+
+#[test]
+fn how_far_each_item_got_comes_back_with_the_interrupted_job() {
+    let scratch = Scratch::new("journal-phases");
+    {
+        let store = fresh(&scratch);
+        write_job(&store, "move-phases", "running");
+        let mut writer = store.journal_writer().expect("writer");
+        writer
+            .write(|batch| {
+                batch.item_phases("move-phases", &[(0, ItemPhase::Done, None)])?;
+                batch.placing("move-phases", 1, 4242, r#"{"len":5}"#)?;
+                batch.cursor("move-phases", r#"{"step":3}"#)
+            })
+            .expect("write phases");
     }
 
-    let completed_entry = entries
-        .iter()
-        .find(|entry| entry.id == "job-completed")
-        .expect("completed entry should persist");
-    assert_eq!(completed_entry.status, "completed");
-    assert_eq!(completed_entry.payload, completed.payload);
+    let store = fresh(&scratch);
+    let jobs = store.interrupted_jobs().expect("list interrupted jobs");
+
+    let items = &jobs[0].items;
+    assert_eq!(items[0].phase, ItemPhase::Done);
+    assert_eq!(items[1].phase, ItemPhase::Placing);
+    assert_eq!(items[1].stage_ino, Some(4242));
+    assert_eq!(items[1].snapshot.as_deref(), Some(r#"{"len":5}"#));
+    assert_eq!(jobs[0].cursor.as_deref(), Some(r#"{"step":3}"#));
 }
 
 #[test]
-fn only_the_oldest_finished_entries_are_pruned() {
-    let scratch = Scratch::new("operation-journal-prune");
-    let store = fresh(&scratch);
-    store
-        .put_journal_entry(job("active-job", "queued"))
-        .expect("active entry should save");
-
-    for index in 0..205_i64 {
-        let mut update = job(&format!("finished-{index:03}"), "completed");
-        let time = index + 1;
-        update.created_at = Some(time);
-        update.updated_at = Some(time);
-        update.finished_at = Some(time);
+fn dismissing_an_interrupted_job_keeps_it_in_the_log_only() {
+    let scratch = Scratch::new("journal-dismiss");
+    drop({
+        let store = fresh(&scratch);
+        write_job(&store, "copy-gone", "running");
         store
-            .put_journal_entry(update)
-            .expect("finished entry should save");
+    });
+    let store = fresh(&scratch);
+    let mut writer = store.journal_writer().expect("writer");
+
+    writer
+        .write(|batch| batch.dismiss("copy-gone", 500))
+        .expect("dismiss");
+
+    assert!(store.interrupted_jobs().expect("list").is_empty());
+    assert_eq!(item_count(&store, "copy-gone"), 0);
+    let log = store.journal_summaries(10).expect("list the log");
+    assert_eq!(log[0].id, "copy-gone");
+    assert_eq!(log[0].status, "interrupted");
+}
+
+#[test]
+fn pruning_keeps_the_newest_finished_and_every_undismissed_interrupted_job() {
+    let scratch = Scratch::new("journal-prune");
+    drop({
+        let store = fresh(&scratch);
+        write_job(&store, "copy-cut-short", "running");
+        store
+    });
+    let store = fresh(&scratch);
+    let mut writer = store.journal_writer().expect("writer");
+
+    writer
+        .write(|batch| {
+            for index in 0..KEPT_FINISHED + 5 {
+                let id = format!("copy-{index}");
+                batch.insert_job(&job(&id))?;
+                batch.set_status(&id, "completed", None, 1_000 + index)?;
+            }
+            Ok(())
+        })
+        .expect("write many finished jobs");
+    writer
+        .write(|batch| batch.insert_job(&job("copy-last")))
+        .expect("write once more, which prunes");
+
+    assert_eq!(
+        count_rows(&store, "journal"),
+        KEPT_FINISHED + 2,
+        "the newest finished, the interrupted one and the queued one"
+    );
+    assert_eq!(status_of(&store, "copy-0"), None, "the oldest went");
+    assert_eq!(
+        status_of(&store, "copy-cut-short").as_deref(),
+        Some("interrupted")
+    );
+}
+
+#[test]
+fn the_log_lists_jobs_and_lines_newest_first() {
+    let scratch = Scratch::new("journal-log");
+    let store = fresh(&scratch);
+    write_job(&store, "copy-first", "completed");
+
+    let logged = store
+        .journal_log(line("Renamed notes.txt"))
+        .expect("log a line");
+
+    assert_eq!(logged.kind, JournalKind::Log);
+    assert_eq!(logged.status, "completed");
+    assert_eq!(logged.path.as_deref(), Some("/tmp/renamed"));
+    let log = store.journal_summaries(10).expect("list the log");
+    let ids: Vec<&str> = log.iter().map(|entry| entry.id.as_str()).collect();
+    assert_eq!(ids, [logged.id.as_str(), "copy-first"]);
+    assert_eq!(log[1].kind, JournalKind::Job);
+    assert_eq!(store.journal_summaries(1).expect("list one").len(), 1);
+}
+
+#[test]
+fn lines_the_interface_logs_are_refused_when_they_look_like_credentials() {
+    let scratch = Scratch::new("journal-log-refused");
+    let store = fresh(&scratch);
+
+    for refused in [
+        line("Bearer abc"),
+        LogLine {
+            path: Some("https://user:pass@example.test/file".into()),
+            ..line("Renamed file")
+        },
+        LogLine {
+            operation: "bad op!".into(),
+            ..line("Renamed file")
+        },
+        line(""),
+    ] {
+        let error: Error = store
+            .journal_log(refused.clone())
+            .expect_err("the line should be refused");
+        assert_eq!(error.kind, ErrorKind::InvalidInput, "{refused:?}");
+    }
+    assert_eq!(count_rows(&store, "journal"), 0);
+}
+
+#[test]
+fn what_the_queue_writes_is_fitted_rather_than_refused() {
+    let scratch = Scratch::new("journal-fitted");
+    {
+        let store = fresh(&scratch);
+        let mut writer = store.journal_writer().expect("writer");
+        let mut row = job("copy-fitted");
+        row.label = "Basic Income.pdf".to_string();
+        row.detail = "x".repeat(10_000);
+        row.items[0].source = "remote://srv/a?token=1".to_string();
+
+        writer
+            .write(|batch| batch.insert_job(&row))
+            .expect("write the job");
+
+        let log = store.journal_summaries(1).expect("list the log");
+        assert_eq!(log[0].label, "copy", "the operation stands in");
+        assert_eq!(log[0].detail.len(), 4096);
     }
 
-    let entries = store.journal().expect("journal should list");
-    assert_eq!(
-        entries
-            .iter()
-            .filter(|entry| entry.finished_at.is_some())
-            .count(),
-        KEPT_FINISHED as usize
-    );
-    assert!(entries.iter().any(|entry| entry.id == "active-job"));
-    assert!(!entries.iter().any(|entry| entry.id == "finished-000"));
-    assert!(!entries.iter().any(|entry| entry.id == "finished-004"));
-    assert!(entries.iter().any(|entry| entry.id == "finished-005"));
-    assert!(entries.iter().any(|entry| entry.id == "finished-204"));
+    let reopened = fresh(&scratch);
+    let jobs = reopened.interrupted_jobs().expect("list interrupted");
+    assert_eq!(jobs[0].items[0].source, "remote://srv/a?token=1");
 }
 
 #[test]
-fn invalid_or_credential_bearing_updates_are_refused() {
-    let scratch = Scratch::new("operation-journal-validation");
+fn a_batch_that_fails_writes_nothing() {
+    let scratch = Scratch::new("journal-rollback");
     let store = fresh(&scratch);
-    let refused = |update| {
-        store
-            .put_journal_entry(update)
-            .expect_err("the update should be refused")
-            .kind
-    };
+    let mut writer = store.journal_writer().expect("writer");
 
-    let mut invalid = job("bad/id", "running");
-    assert_eq!(refused(invalid.clone()), ErrorKind::InvalidInput);
-
-    invalid.id = "valid-id".to_string();
-    invalid.status = "unknown".to_string();
-    assert_eq!(refused(invalid), ErrorKind::InvalidInput);
-
-    let mut credential_payload = job("credential-payload", "running");
-    credential_payload.payload = serde_json::json!({
-        "request": { "credentials": { "clientSecret": "test-only-value" } }
+    let result: crate::error::Result<()> = writer.write(|batch| {
+        batch.insert_job(&job("copy-undone"))?;
+        Err(Error::new(ErrorKind::Db, "stop here"))
     });
-    assert_eq!(refused(credential_payload), ErrorKind::InvalidInput);
 
-    let mut authorization_value = job("credential-value", "running");
-    authorization_value.progress = Value::String("Bearer test-only-value".to_string());
-    assert_eq!(refused(authorization_value), ErrorKind::InvalidInput);
-
-    let mut credential_url = job("credential-url", "running");
-    credential_url.progress = serde_json::json!({
-        "endpoint": "https://user:test-only-value@example.test/files"
-    });
-    assert_eq!(refused(credential_url), ErrorKind::InvalidInput);
-
-    let mut credential_detail = job("credential-detail", "failed");
-    credential_detail.detail = "Bearer test-only-value".to_string();
-    assert_eq!(refused(credential_detail), ErrorKind::InvalidInput);
-
-    let mut oversized = job("oversized", "running");
-    oversized.payload = Value::String("x".repeat(JSON_MAX));
-    assert_eq!(refused(oversized), ErrorKind::InvalidInput);
-
-    assert!(store.journal().expect("journal should list").is_empty());
+    assert!(result.is_err());
+    assert_eq!(status_of(&store, "copy-undone"), None);
+    assert_eq!(count_rows(&store, "journal_items"), 0);
 }
 
 #[test]
-fn pruning_removes_finished_entries_and_keeps_active_ones() {
-    let scratch = Scratch::new("operation-journal-remove");
+fn a_tag_moved_in_a_batch_moves_in_memory_once_committed() {
+    let scratch = Scratch::new("journal-tags");
     let store = fresh(&scratch);
     store
-        .put_journal_entry(job("active-job", "queued"))
-        .expect("active entry should save");
-    let mut active_update = job("active-job", "running");
-    active_update.created_at = Some(999);
-    active_update.updated_at = Some(300);
-    active_update.detail = "Running".to_string();
-    let updated = store
-        .put_journal_entry(active_update)
-        .expect("active entry should update");
-    assert_eq!(updated.created_at, 100);
-    assert_eq!(updated.updated_at, 300);
-    assert_eq!(updated.detail, "Running");
-    store
-        .put_journal_entry(job("finished-job", "completed"))
-        .expect("finished entry should save");
+        .set_tag("/tmp/source/one".into(), Some("red".into()))
+        .expect("tag");
+    let mut writer = store.journal_writer().expect("writer");
 
+    writer
+        .write(|batch| {
+            batch.move_tags(&[(
+                "/tmp/source/one".to_string(),
+                "/tmp/destination/one".to_string(),
+            )])
+        })
+        .expect("move the tag");
+
+    let tags = store.tags();
     assert_eq!(
-        store
-            .prune_journal()
-            .expect("finished entries should clear"),
-        1
+        tags.get("/tmp/destination/one").map(String::as_str),
+        Some("red")
     );
-    let entries = store.journal().expect("journal should list");
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].id, "active-job");
+    assert!(!tags.contains_key("/tmp/source/one"));
+    assert_eq!(writer.tag_moves(), 1);
 }
 
 #[test]
-fn stale_updates_are_ignored_and_finished_entries_never_change() {
-    let scratch = Scratch::new("operation-journal-stale-writes");
+fn names_swapped_in_one_batch_keep_their_own_tags() {
+    let scratch = Scratch::new("journal-tags-swap");
     let store = fresh(&scratch);
-    let mut running = job("ordered-job", "running");
-    running.updated_at = Some(300);
-    running.detail = "Latest progress".to_string();
     store
-        .put_journal_entry(running)
-        .expect("running entry should save");
+        .set_tag("/tmp/a".into(), Some("red".into()))
+        .expect("tag a");
+    store
+        .set_tag("/tmp/b".into(), Some("blue".into()))
+        .expect("tag b");
+    store
+        .set_tag("/tmp/c".into(), Some("green".into()))
+        .expect("tag c");
+    let mut writer = store.journal_writer().expect("writer");
+    let swap = [
+        ("/tmp/a".to_string(), "/tmp/b".to_string()),
+        ("/tmp/b".to_string(), "/tmp/a".to_string()),
+        ("/tmp/untagged".to_string(), "/tmp/c".to_string()),
+    ];
 
-    let mut stale = job("ordered-job", "paused");
-    stale.updated_at = Some(250);
-    stale.detail = "Stale pause".to_string();
-    let kept = store
-        .put_journal_entry(stale)
-        .expect("stale writes should be harmless");
-    assert_eq!(kept.status, "running");
-    assert_eq!(kept.detail, "Latest progress");
-    assert_eq!(kept.updated_at, 300);
+    writer
+        .write(|batch| batch.move_tags(&swap))
+        .expect("move the tags");
 
-    let mut completed = job("ordered-job", "completed");
-    completed.updated_at = Some(400);
-    completed.finished_at = Some(400);
-    completed.detail = "Done".to_string();
-    let completed = store
-        .put_journal_entry(completed)
-        .expect("completion should save");
-    assert_eq!(completed.status, "completed");
-    assert_eq!(completed.finished_at, Some(400));
+    let stored = crate::db::tags::load(&raw(&store)).expect("read the tags table");
+    for tags in [store.tags(), stored] {
+        assert_eq!(tags.get("/tmp/a").map(String::as_str), Some("blue"));
+        assert_eq!(tags.get("/tmp/b").map(String::as_str), Some("red"));
+        assert_eq!(
+            tags.get("/tmp/c").map(String::as_str),
+            Some("green"),
+            "an untagged item leaves the tag where it goes alone"
+        );
+    }
+}
 
-    let mut late_progress = job("ordered-job", "running");
-    late_progress.updated_at = Some(500);
-    late_progress.detail = "Late progress".to_string();
-    let kept = store
-        .put_journal_entry(late_progress)
-        .expect("late progress should be ignored");
-    assert_eq!(kept.status, "completed");
-    assert_eq!(kept.detail, "Done");
-    assert_eq!(kept.updated_at, 400);
-    assert_eq!(kept.finished_at, Some(400));
+/// Writes a file as the interface's journal left it, at version 1.
+fn write_v1_file(path: &std::path::Path) {
+    fs::create_dir_all(path.parent().expect("folder")).expect("make the folder");
+    let conn = Connection::open(path).expect("create the file");
+    conn.execute_batch(UPGRADES[0]).expect("make the V1 tables");
+    conn.execute_batch(
+        r#"PRAGMA user_version = 1;
+        INSERT INTO meta (key, value) VALUES ('ui:settings', '{}');
+        INSERT INTO journal VALUES
+          ('copy-old', 'copy', 'Copy 2 items', '', 'completed', '{"kind":"queue"}', 'null', 1, 2, 2),
+          ('copy-pending', 'copy', 'Copy 1 item', '', 'pending', '{"kind":"queue"}', 'null', 3, 4, NULL),
+          ('move-live', 'move', 'Move 1 item', '', 'running', '{"kind":"queue"}', 'null', 5, 6, NULL),
+          ('log-1', 'rename', 'Renamed a', '', 'completed', '{"kind":"log","path":"/tmp/a"}', 'null', 7, 8, 8);"#,
+    )
+    .expect("write V1 entries");
+}
 
-    let listed = store.journal().expect("journal should remain readable");
-    assert_eq!(listed, vec![kept]);
+#[test]
+fn a_file_from_the_interfaces_journal_moves_to_the_backends() {
+    let scratch = Scratch::new("journal-v1");
+    write_v1_file(&scratch.file);
+
+    let store = fresh(&scratch);
+
+    assert_eq!(user_version(&store), 2);
+    let log = store.journal_summaries(10).expect("list the log");
+    let find = |id: &str| log.iter().find(|entry| entry.id == id).expect("entry");
+    assert_eq!(find("copy-old").kind, JournalKind::Job);
+    assert_eq!(find("copy-old").status, "completed");
+    assert_eq!(find("copy-pending").status, "interrupted");
+    assert_eq!(find("copy-pending").finished_at, Some(4));
+    assert_eq!(find("move-live").status, "interrupted");
+    assert_eq!(find("log-1").kind, JournalKind::Log);
+    assert_eq!(find("log-1").path.as_deref(), Some("/tmp/a"));
+    let interrupted = store.interrupted_jobs().expect("list interrupted");
+    assert_eq!(interrupted.len(), 2);
+    assert!(
+        interrupted.iter().all(|job| job.request.is_none()),
+        "they can't resume"
+    );
 }

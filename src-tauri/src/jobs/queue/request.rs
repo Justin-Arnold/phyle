@@ -119,6 +119,28 @@ pub struct RenameStep {
     pub item: String,
 }
 
+impl Rename {
+    /// Where each item ends up, in the order the steps first touch them:
+    /// its name before the job, and the name its last step gives it. An
+    /// item that ends where it started isn't listed.
+    pub fn moves(&self) -> Vec<(String, String)> {
+        let mut order: Vec<&str> = Vec::new();
+        let mut last: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+        for step in &self.steps {
+            if last.insert(&step.item, &step.to).is_none() {
+                order.push(&step.item);
+            }
+        }
+        order
+            .into_iter()
+            .filter_map(|item| {
+                let to = last[item];
+                (item != to).then(|| (item.to_string(), to.to_string()))
+            })
+            .collect()
+    }
+}
+
 impl JobRequest {
     pub fn kind(&self) -> JobKind {
         match self {

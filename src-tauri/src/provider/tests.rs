@@ -79,6 +79,50 @@ pub(crate) fn single_operations(
     assert!(!root.join("Folder").exists());
 }
 
+/// Renaming without replacing, on a provider that says it can: a free name
+/// takes a file or a folder, and a taken one, even by an empty folder, is
+/// refused with [`ErrorKind::Exists`], leaving both items as they were.
+pub(crate) fn renames_only_onto_free_names(
+    provider: &dyn Provider,
+    root: &Path,
+    path: impl Fn(&str) -> String,
+) {
+    assert!(provider.caps().rename_if_absent);
+    fs::create_dir_all(root.join("Stage/inner")).unwrap();
+    fs::write(root.join("Stage/inner/a.txt"), b"staged").unwrap();
+    fs::write(root.join("file.tmp"), b"new").unwrap();
+    fs::write(root.join("taken.txt"), b"old").unwrap();
+    fs::create_dir(root.join("Taken")).unwrap();
+
+    run(provider.rename_if_absent(&path("Stage"), &path("Placed")))
+        .expect("a folder takes a free name");
+    assert_eq!(
+        fs::read(root.join("Placed/inner/a.txt")).unwrap(),
+        b"staged"
+    );
+    assert!(!root.join("Stage").exists());
+
+    let refused = run(provider.rename_if_absent(&path("file.tmp"), &path("taken.txt")))
+        .expect_err("a file never replaces a file");
+    assert_eq!(refused.kind, ErrorKind::Exists);
+    assert_eq!(fs::read(root.join("taken.txt")).unwrap(), b"old");
+    assert_eq!(fs::read(root.join("file.tmp")).unwrap(), b"new");
+
+    let refused = run(provider.rename_if_absent(&path("Placed"), &path("Taken")))
+        .expect_err("a folder never replaces an empty folder");
+    assert_eq!(refused.kind, ErrorKind::Exists);
+    assert!(root.join("Placed/inner/a.txt").is_file());
+    assert_eq!(fs::read_dir(root.join("Taken")).unwrap().count(), 0);
+
+    run(provider.rename_if_absent(&path("file.tmp"), &path("free.txt")))
+        .expect("a file takes a free name");
+    assert_eq!(fs::read(root.join("free.txt")).unwrap(), b"new");
+
+    for name in ["Placed", "Taken", "taken.txt", "free.txt"] {
+        run(provider.delete(&path(name))).expect("tidy up");
+    }
+}
+
 #[test]
 fn the_disk_does_the_single_operations() {
     let root = Scratch::new("contract-disk");
@@ -191,7 +235,7 @@ impl Provider for Masked {
 
 /// Replaces `target` through a stage, as a transfer does.
 async fn replace(provider: &dyn Provider, target: &str, bytes: &'static [u8]) -> Result<()> {
-    let mut staged = stage::open(provider, target, true).await?;
+    let mut staged = stage::open(provider, target, true, None).await?;
     if let Err(error) = staged.write(provider, Bytes::from_static(bytes)).await {
         staged.abort(provider).await;
         return Err(error);
@@ -229,14 +273,14 @@ fn a_memory_remote_without_rename_refuses_to_replace_but_writes_new_files() {
     assert!(!memory.caps().rename);
 
     run(async {
-        let mut staged = stage::open(&memory, "new.txt", false).await?;
+        let mut staged = stage::open(&memory, "new.txt", false, None).await?;
         staged.write(&memory, Bytes::from_static(b"data")).await?;
         staged.finish(&memory, 4, &mut |_: Point| Ok(())).await
     })
     .expect("write a new file");
     assert_eq!(run(memory.stat("new.txt")).unwrap().size, 4);
 
-    let error = match run(stage::open(&memory, "new.txt", true)) {
+    let error = match run(stage::open(&memory, "new.txt", true, None)) {
         Ok(_) => panic!("a replace needs a rename"),
         Err(error) => error,
     };

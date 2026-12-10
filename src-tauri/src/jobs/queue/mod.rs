@@ -8,8 +8,10 @@
 //! wait. A paused job gives up its places, and once resumed waits its turn
 //! again if they're taken.
 
+mod journal;
 mod places;
 mod request;
+mod resume;
 mod retry;
 mod run;
 mod state;
@@ -21,19 +23,25 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::future::BoxFuture;
-use tokio::sync::{oneshot, Notify};
+use tokio::sync::oneshot;
 
+pub use journal::{
+    rebuilt, row_of, DbJournal, Journal, NoJournal, Note, StoredKind, StoredRequest, TagsMoved,
+};
 pub use places::{places_of, Place};
 pub use request::{
     Archive, Delete, Extract, FolderSync, JobKind, JobRequest, JobStart, Measure, Rename,
     RenameStep, Restore, Transfer,
 };
+pub use resume::{discard, resume, Kept};
 pub use run::{execute, AppEmitter, AppRunner, JobChanged};
 pub use state::{
     FailedItem, JobState, JobStatus, LeftItem, Outcome, Phase, RenameFailure, Renamed, StuckRename,
 };
 
-use super::{control, Control, JobCtx, Jobs, Meter, Seen, Signal, Sink};
+use super::{control, Control, Ended, JobCtx, Jobs, Meter, Positions, Seen, Signal, Sink};
+use crate::db::ItemPhase;
+use crate::db::StoredJob;
 use crate::error::{Error, ErrorKind, Result};
 use crate::model::BatchReport;
 
@@ -53,6 +61,29 @@ pub trait Runner: Send + Sync + 'static {
         request: JobRequest,
         sudo: Option<String>,
     ) -> BoxFuture<'static, Result<Outcome>>;
+
+    /// Carries on with `request`, an interrupted job's, from what the
+    /// journal `kept`. A stand-in runs it again.
+    fn resume(
+        &self,
+        job: JobCtx,
+        request: JobRequest,
+        _kept: Arc<Kept>,
+        sudo: Option<String>,
+    ) -> BoxFuture<'static, Result<Outcome>> {
+        self.run(job, request, sudo)
+    }
+
+    /// Clears up after the interrupted job `id`, dismissed: removes its
+    /// stages, and puts back the names a batch rename had changed.
+    fn discard(
+        &self,
+        _id: String,
+        _request: JobRequest,
+        _kept: Arc<Kept>,
+    ) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
 }
 
 /// Where a job's state goes when it changes: the UI, or a list in tests.
@@ -70,11 +101,10 @@ struct Shared {
     board: Mutex<Board>,
     runner: Arc<dyn Runner>,
     emitter: Arc<dyn Emitter>,
+    journal: Arc<dyn Journal>,
     /// The controls of jobs run outside the queue, such as searches, and
     /// requests for ids the queue hasn't seen yet.
     jobs: Jobs,
-    /// Woken each time a job finishes.
-    settled: Notify,
 }
 
 #[derive(Default)]
@@ -106,20 +136,38 @@ struct Entry {
     outcome: Option<Outcome>,
     created_at: u64,
     finished_at: Option<u64>,
+    /// Whether the journal holds it, so what it does is written there.
+    journalled: bool,
+    /// Whether it runs as root.
+    as_root: bool,
+    /// Whether it can carry on once interrupted: the journal kept what it
+    /// needs to.
+    resumable: bool,
+    /// What the journal kept of it, while it's interrupted or resuming.
+    kept: Option<Arc<Kept>>,
+    /// Whether the run going on carries on from where it was interrupted.
+    resuming: bool,
+    /// Where its items sit in the journal, when the journal said so.
+    positions: Option<Arc<Positions>>,
     /// The status and phase last sent, so each change is sent once.
     sent: Option<(JobStatus, Phase)>,
     waiters: Vec<oneshot::Sender<JobState>>,
 }
 
 impl Queue {
-    pub fn new(runner: Arc<dyn Runner>, emitter: Arc<dyn Emitter>, jobs: Jobs) -> Self {
+    pub fn new(
+        runner: Arc<dyn Runner>,
+        emitter: Arc<dyn Emitter>,
+        journal: Arc<dyn Journal>,
+        jobs: Jobs,
+    ) -> Self {
         Self {
             shared: Arc::new(Shared {
                 board: Mutex::new(Board::default()),
                 runner,
                 emitter,
+                journal,
                 jobs,
-                settled: Notify::new(),
             }),
         }
     }
@@ -148,19 +196,49 @@ impl Queue {
     ) -> Result<(JobState, Option<oneshot::Receiver<JobState>>)> {
         let places = self.shared.runner.places(&start.request).await;
         let shared = &self.shared;
-        let mut board = shared.lock();
+        let (id, created_at) = {
+            let mut board = shared.lock();
+            if board.closing {
+                return Err(closing());
+            }
+            board.made += 1;
+            let created_at = now();
+            let id = format!(
+                "{}-{:x}-{}",
+                start.request.kind().word(),
+                created_at,
+                board.made
+            );
+            (id, created_at)
+        };
 
+        // Written before the job can start, so whatever it does to disk is
+        // in the journal first. One the journal couldn't take still runs,
+        // but can't resume.
+        let journalled = match journal::row_of(&id, &start, sudo.is_some(), created_at) {
+            Some(row) => {
+                let journal = shared.journal.clone();
+                tauri::async_runtime::spawn_blocking(move || journal.write(Note::Begin(row)))
+                    .await
+                    .unwrap_or(false)
+            }
+            None => false,
+        };
+
+        let mut board = shared.lock();
         if board.closing {
-            return Err(Error::new(
-                ErrorKind::Cancelled,
-                "Phyle is closing, so the job wasn't started.",
-            ));
+            if journalled {
+                shared.journal.note(Note::Status {
+                    id,
+                    status: JobStatus::Cancelled,
+                    error: None,
+                });
+            }
+            return Err(closing());
         }
 
-        board.made += 1;
-        let id = format!("{}-{:x}-{}", start.request.kind().word(), now(), board.made);
-
         let control = Arc::new(Control::default());
+        let as_root = sudo.is_some();
         let mut entry = Entry {
             id: id.clone(),
             start,
@@ -175,8 +253,14 @@ impl Queue {
             meter: Arc::default(),
             error: None,
             outcome: None,
-            created_at: now(),
+            as_root,
+            created_at,
             finished_at: None,
+            journalled,
+            resumable: false,
+            kept: None,
+            resuming: false,
+            positions: None,
             sent: None,
             waiters: Vec::new(),
         };
@@ -200,6 +284,82 @@ impl Queue {
             .map(|index| board.entries[index].state(false))
             .ok_or_else(ended_unsaid)?;
         Ok((state, finished))
+    }
+
+    /// Takes in the jobs a quit or crash cut short, as the journal kept
+    /// them, oldest first. They show as Interrupted until resumed or
+    /// dismissed, and hold no disks or servers meanwhile.
+    pub fn restore(&self, jobs: Vec<StoredJob>) {
+        let mut board = self.shared.lock();
+        let mut unresumable = Vec::new();
+        for job in jobs {
+            if board.position(&job.id).is_some() {
+                continue;
+            }
+            let (request, resumable) = journal::shown(&job);
+            let positions = Positions::new(
+                job.items
+                    .iter()
+                    .map(|item| (item.position, item.source.clone(), item.target.clone())),
+            );
+            let kept = Kept {
+                items: job.items,
+                cursor: job.cursor,
+            };
+            let meter = Arc::new(Meter::default());
+            let (processed, totals) = journal::progress_of(&job.progress);
+            meter.restore(processed, totals);
+            let finished_at = job.updated_at.max(job.created_at);
+            board.entries.push(Entry {
+                id: job.id,
+                start: JobStart {
+                    request,
+                    label: job.label,
+                    detail: job.detail,
+                    immediate: false,
+                },
+                run: None,
+                retrying: None,
+                sudo: None,
+                places: Vec::new(),
+                status: JobStatus::Interrupted,
+                phase: Phase::Working,
+                started: false,
+                control: Arc::default(),
+                meter,
+                error: None,
+                outcome: None,
+                created_at: u64::try_from(job.created_at).unwrap_or(0),
+                finished_at: u64::try_from(finished_at).ok(),
+                journalled: true,
+                as_root: job.as_root,
+                resumable,
+                kept: Some(Arc::new(kept)),
+                resuming: false,
+                positions: Some(Arc::new(positions)),
+                // Already in the journal as it is, so nothing is written.
+                sent: Some((JobStatus::Interrupted, Phase::Working)),
+                waiters: Vec::new(),
+            });
+            let entry = board.entries.last().expect("just pushed");
+            if !entry.resumable {
+                if let Some(kept) = &entry.kept {
+                    unresumable.push((entry.id.clone(), entry.start.request.clone(), kept.clone()));
+                }
+            }
+        }
+        drop(board);
+
+        // What a job that can't resume left is of no use: it goes now, and
+        // the job stays listed until it's dismissed.
+        if !unresumable.is_empty() {
+            let runner = self.shared.runner.clone();
+            tauri::async_runtime::spawn(async move {
+                for (id, request, kept) in unresumable {
+                    runner.discard(id, request, kept).await;
+                }
+            });
+        }
     }
 
     /// Every job the queue holds, oldest first, without their outcomes.
@@ -276,7 +436,6 @@ impl Queue {
                 shared.schedule(board);
             }
         });
-        self.shared.settled.notify_waiters();
     }
 
     /// Runs a failed job's items again, in the same job: those it left
@@ -306,6 +465,12 @@ impl Queue {
         }
         let again = retry::again(&entry.start.request, entry.outcome.as_ref(), sudo.is_some())?;
 
+        if entry.journalled {
+            shared.journal.note(Note::Requeued {
+                id: entry.id.clone(),
+                items: journal::items_at(&entry.start.request, &again.request),
+            });
+        }
         entry.run = Some(again.request);
         entry.retrying = Some(again.positions);
         if sudo.is_some() {
@@ -340,9 +505,88 @@ impl Queue {
     /// Forgets a finished job. A job still going stays.
     pub fn dismiss(&self, id: &str) {
         let mut board = self.shared.lock();
-        board
-            .entries
-            .retain(|entry| entry.id != id || !entry.status.is_finished());
+        let journal = &self.shared.journal;
+        let mut discarding = None;
+        board.entries.retain(|entry| {
+            let gone = entry.id == id && entry.status.is_finished();
+            if gone && entry.journalled {
+                journal.note(Note::Dismissed {
+                    id: entry.id.clone(),
+                });
+            }
+            if gone && entry.status == JobStatus::Interrupted {
+                if let Some(kept) = &entry.kept {
+                    discarding = Some((entry.start.request.clone(), kept.clone()));
+                }
+            }
+            !gone
+        });
+        drop(board);
+        if let Some((request, kept)) = discarding {
+            let work = self.shared.runner.discard(id.to_string(), request, kept);
+            tauri::async_runtime::spawn(work);
+        }
+    }
+
+    /// Carries on with the interrupted job `id`, in the same job, when its
+    /// turn comes; a job that ran as root needs `sudo`, its password.
+    /// What's left of it is worked out as it starts. A refused password
+    /// leaves it interrupted.
+    pub async fn resume_interrupted(&self, id: &str, sudo: Option<String>) -> Result<JobState> {
+        let request = {
+            let board = self.shared.lock();
+            if board.closing {
+                return Err(closing());
+            }
+            let index = board.position(id).ok_or_else(|| {
+                Error::new(ErrorKind::Missing, "This job is no longer in the list.")
+            })?;
+            let entry = &board.entries[index];
+            if entry.status != JobStatus::Interrupted || !entry.resumable || entry.kept.is_none() {
+                return Err(Error::new(
+                    ErrorKind::InvalidInput,
+                    "Only a job that was interrupted can be resumed.",
+                ));
+            }
+            if entry.as_root && sudo.is_none() {
+                return Err(Error::new(
+                    ErrorKind::SudoNeedsPassword,
+                    "This job ran as an administrator, so it needs the password to resume.",
+                ));
+            }
+            entry.start.request.clone()
+        };
+        let places = self.shared.runner.places(&request).await;
+
+        let shared = &self.shared;
+        let mut board = shared.lock();
+        let index = board
+            .position(id)
+            .filter(|&index| board.entries[index].status == JobStatus::Interrupted)
+            .ok_or_else(|| Error::new(ErrorKind::Missing, "This job is no longer in the list."))?;
+        let entry = &mut board.entries[index];
+        entry.places = places;
+        entry.resuming = true;
+        entry.run = None;
+        entry.retrying = None;
+        if sudo.is_some() {
+            entry.sudo = sudo;
+        }
+        entry.status = JobStatus::Queued;
+        entry.phase = Phase::Working;
+        entry.started = false;
+        entry.control = Arc::new(Control::default());
+        entry.error = None;
+        entry.finished_at = None;
+
+        shared.schedule(&mut board);
+        shared.flush(&mut board);
+        Ok(board.entries[index].state(false))
+    }
+
+    /// Waits up to `within` for what the journal was told to be written.
+    pub fn flush_journal(&self, within: Duration) {
+        self.shared.journal.flush(within);
     }
 
     /// The job `id`, without its outcome.
@@ -353,44 +597,70 @@ impl Queue {
             .map(|index| board.entries[index].state(false))
     }
 
-    /// Whether any job's work is going.
-    pub fn is_busy(&self) -> bool {
+    /// How many jobs are going or waiting their turn, but for measuring
+    /// sizes, which a quit loses nothing by.
+    pub fn active_count(&self) -> usize {
         self.shared
             .lock()
             .entries
             .iter()
-            .any(|entry| entry.started && !entry.status.is_finished())
+            .filter(|entry| {
+                !entry.status.is_finished() && entry.start.request.kind() != JobKind::Measure
+            })
+            .count()
     }
 
-    /// Whether [`Queue::shutdown`] was called.
+    /// Whether [`Queue::halt`] was called.
     pub fn is_closing(&self) -> bool {
         self.shared.lock().closing
     }
 
-    /// Stops everything as the app closes: nothing more starts, every job
-    /// is cancelled, and this waits up to `grace` for the work going to
-    /// stop and clean up.
-    pub async fn shutdown(&self, grace: Duration) {
-        {
-            let mut board = self.shared.lock();
-            board.closing = true;
-            for entry in &board.entries {
-                if !entry.status.is_finished() {
-                    entry.control.cancel();
+    /// Stops everything as Phyle quits, the way a crash would, without
+    /// waiting: nothing more starts, and every job going is asked to pause
+    /// so its work stops writing. What the journal holds is for the caller
+    /// to flush; the next start shows the jobs as interrupted, to resume.
+    pub fn halt(&self) {
+        let shared = &self.shared;
+        let mut board = shared.lock();
+        board.closing = true;
+        for entry in &mut board.entries {
+            match entry.status {
+                JobStatus::Queued => {
+                    entry.control.pause();
+                    entry.status = JobStatus::Paused;
                 }
+                JobStatus::Running => {
+                    entry.control.pause();
+                    entry.status = if entry.control.is_parked() {
+                        JobStatus::Paused
+                    } else {
+                        JobStatus::Pausing
+                    };
+                }
+                _ => {}
             }
         }
+        shared.flush(&mut board);
+    }
 
-        let deadline = tokio::time::Instant::now() + grace;
-        loop {
-            let settled = self.shared.settled.notified();
-            if !self.is_busy() {
-                return;
+    /// Clears up after each job in `stranded`, which a crash cut short as
+    /// it was cancelling, then forgets its items.
+    pub fn clear_up(&self, stranded: Vec<StoredJob>) {
+        let runner = self.shared.runner.clone();
+        let journal = self.shared.journal.clone();
+        tauri::async_runtime::spawn(async move {
+            for job in stranded {
+                let (request, _) = journal::shown(&job);
+                let kept = Kept {
+                    items: job.items,
+                    cursor: job.cursor,
+                };
+                runner
+                    .discard(job.id.clone(), request, Arc::new(kept))
+                    .await;
+                journal.note(Note::Forget { id: job.id });
             }
-            if tokio::time::timeout_at(deadline, settled).await.is_err() {
-                return;
-            }
-        }
+        });
     }
 
     /// Runs `change` on the job `id` and sends what changed; an id the
@@ -431,17 +701,28 @@ impl Shared {
         entry.started = true;
 
         let sink: Arc<dyn Sink> = self.clone();
+        let positions = entry
+            .positions
+            .clone()
+            .unwrap_or_else(|| Arc::new(journal::positions(&entry.start.request)));
         let job = JobCtx::queued(
             entry.id.clone(),
             entry.control.clone(),
             entry.meter.clone(),
             sink,
-        );
+        )
+        .with_positions(positions);
         let request = entry
             .run
             .clone()
             .unwrap_or_else(|| entry.start.request.clone());
-        let work = self.runner.run(job, request, entry.sudo.clone());
+        let work = match (&entry.kept, entry.resuming) {
+            (Some(kept), true) => {
+                self.runner
+                    .resume(job, request, kept.clone(), entry.sudo.clone())
+            }
+            _ => self.runner.run(job, request, entry.sudo.clone()),
+        };
         let mut seen = entry.control.watch();
         let id = entry.id.clone();
         let shared = self.clone();
@@ -492,8 +773,6 @@ impl Shared {
         board.forget_old();
         self.schedule(&mut board);
         self.flush(&mut board);
-        drop(board);
-        self.settled.notify_waiters();
     }
 
     /// Ends the job at `index` with `result`, sending its state with its
@@ -537,6 +816,28 @@ impl Shared {
             own
         };
 
+        // A resume sudo refused the password for changed nothing either: the
+        // job stays interrupted, to be resumed with the right one.
+        let resuming = std::mem::take(&mut entry.resuming);
+        let refusal = error.clone().filter(is_password_problem).or_else(|| {
+            own.as_ref()
+                .and_then(retry::report_of)
+                .and_then(password_refused)
+        });
+        if let (true, Some(refusal)) = (resuming, refusal) {
+            entry.status = JobStatus::Interrupted;
+            entry.phase = Phase::Working;
+            entry.error = Some(refusal);
+            entry.places = Vec::new();
+            entry.finished_at = Some(now());
+            let state = entry.state(false);
+            for waiter in entry.waiters.drain(..) {
+                let _ = waiter.send(state.clone());
+            }
+            return;
+        }
+        let kept = if resuming { entry.kept.take() } else { None };
+
         let cancelled = error
             .as_ref()
             .is_some_and(|error| error.kind == ErrorKind::Cancelled)
@@ -561,6 +862,34 @@ impl Shared {
         entry.status = status;
         entry.phase = Phase::Working;
         entry.finished_at = Some(now());
+
+        // A resumed run cancelled before it reached an item leaves that
+        // item's stage from the crash, so it's cleared up. A batch rename
+        // has put its names back by now, so it has nothing to clear.
+        if let (JobStatus::Cancelled, Some(kept)) = (status, kept) {
+            if !matches!(entry.start.request, JobRequest::Rename(_)) {
+                let work = self
+                    .runner
+                    .discard(entry.id.clone(), entry.start.request.clone(), kept);
+                tauri::async_runtime::spawn(work);
+            }
+        }
+
+        // A batch rename's tags move once every step is done.
+        if let (JobStatus::Completed, JobRequest::Rename(rename)) = (status, &entry.start.request) {
+            let moves = rename.moves();
+            if !moves.is_empty() {
+                self.journal.note(Note::MoveTags { moves });
+            }
+        }
+
+        if entry.journalled {
+            self.journal.note(Note::Status {
+                id: entry.id.clone(),
+                status,
+                error: entry.error.as_ref().map(|error| error.message.clone()),
+            });
+        }
 
         // The finishing event carries what this run did, a retry's own report.
         let state = JobState {
@@ -601,14 +930,24 @@ impl Shared {
         }
     }
 
-    /// Sends the state of each job whose status or phase changed.
+    /// Sends the state of each job whose status or phase changed, and
+    /// writes a changed status to the journal.
     fn flush(&self, board: &mut Board) {
         for entry in &mut board.entries {
             let now = (entry.status, entry.phase);
-            if entry.sent != Some(now) {
-                entry.sent = Some(now);
-                self.emitter.changed(&entry.state(false));
+            if entry.sent == Some(now) {
+                continue;
             }
+            let was = entry.sent.map(|(status, _)| status);
+            entry.sent = Some(now);
+            if entry.journalled && was != Some(entry.status) {
+                self.journal.note(Note::Status {
+                    id: entry.id.clone(),
+                    status: entry.status,
+                    error: None,
+                });
+            }
+            self.emitter.changed(&entry.state(false));
         }
     }
 }
@@ -619,7 +958,16 @@ impl Sink for Shared {
         if let Some(index) = board.position(id) {
             let entry = &board.entries[index];
             if !entry.status.is_finished() {
-                self.emitter.changed(&entry.state(false));
+                let state = entry.state(false);
+                if entry.journalled {
+                    if let Ok(progress) = serde_json::to_value(&state.progress) {
+                        self.journal.note(Note::Progress {
+                            id: entry.id.clone(),
+                            progress,
+                        });
+                    }
+                }
+                self.emitter.changed(&state);
             }
         }
     }
@@ -631,6 +979,66 @@ impl Sink for Shared {
         }
         self.flush(&mut board);
     }
+
+    /// Notes the item's phase, and for a move that put it in place, moves
+    /// its tag along in the same commit. The tag moves even when the job
+    /// isn't in the journal.
+    fn item(&self, id: &str, ended: Ended<'_>) {
+        let (journalled, moves) = {
+            let board = self.lock();
+            let Some(index) = board.position(id) else {
+                return;
+            };
+            let entry = &board.entries[index];
+            (
+                entry.journalled,
+                matches!(entry.start.request, JobRequest::Move(_)),
+            )
+        };
+        if journalled {
+            self.journal.note(Note::Items {
+                id: id.to_string(),
+                phases: vec![(ended.position, ended.phase, ended.error)],
+            });
+        }
+        if let (true, ItemPhase::Done, Some(to)) = (moves, ended.phase, ended.to) {
+            self.journal.note(Note::MoveTags {
+                moves: vec![(ended.from.to_string(), to.to_string())],
+            });
+        }
+    }
+
+    fn placing(&self, id: &str, position: u32, stage_ino: u64, snapshot: String) -> bool {
+        if !self.journalled(id) {
+            return false;
+        }
+        self.journal.write(Note::Placing {
+            id: id.to_string(),
+            position,
+            stage_ino,
+            snapshot,
+        })
+    }
+
+    fn cursor(&self, id: &str, cursor: String) -> bool {
+        if !self.journalled(id) {
+            return false;
+        }
+        self.journal.write(Note::Cursor {
+            id: id.to_string(),
+            cursor,
+        })
+    }
+}
+
+impl Shared {
+    /// Whether job `id` has a row in the journal to write to.
+    fn journalled(&self, id: &str) -> bool {
+        let board = self.lock();
+        board
+            .position(id)
+            .is_some_and(|index| board.entries[index].journalled)
+    }
 }
 
 impl Board {
@@ -638,16 +1046,19 @@ impl Board {
         self.entries.iter().position(|entry| entry.id == id)
     }
 
-    /// Forgets the oldest finished jobs beyond [`KEEP_FINISHED`].
+    /// Forgets the oldest finished jobs beyond [`KEEP_FINISHED`]. An
+    /// interrupted job stays until it's resumed or dismissed.
     fn forget_old(&mut self) {
+        let forgettable =
+            |entry: &Entry| entry.status.is_finished() && entry.status != JobStatus::Interrupted;
         let finished = self
             .entries
             .iter()
-            .filter(|entry| entry.status.is_finished())
+            .filter(|entry| forgettable(entry))
             .count();
         let mut extra = finished.saturating_sub(KEEP_FINISHED);
         self.entries.retain(|entry| {
-            if extra > 0 && entry.status.is_finished() {
+            if extra > 0 && forgettable(entry) {
                 extra -= 1;
                 false
             } else {
@@ -709,8 +1120,17 @@ impl Entry {
                 && retry::can_retry(&self.start.request, self.outcome.as_ref()),
             can_retry_as_root: self.status == JobStatus::Failed
                 && retry::again(&self.start.request, self.outcome.as_ref(), true).is_ok(),
+            can_resume: self.status == JobStatus::Interrupted && self.resumable,
+            as_root: self.as_root,
         }
     }
+}
+
+fn closing() -> Error {
+    Error::new(
+        ErrorKind::Cancelled,
+        "Phyle is closing, so the job wasn't started.",
+    )
 }
 
 fn ended_unsaid() -> Error {

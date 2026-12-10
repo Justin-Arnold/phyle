@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -14,6 +15,9 @@ use crate::backend::scratch::Scratch;
 use crate::drives::storage::Disks;
 use crate::model::{BatchReport, ItemReport, ItemStatus};
 use crate::remote::{RemoteConfig, Remotes};
+
+mod records;
+mod resuming;
 
 /// How long a test waits for the queue to get somewhere.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -29,6 +33,10 @@ struct Gates {
     failing: Mutex<HashMap<String, Error>>,
     /// Paths whose job ends with one item failed.
     partial: Mutex<HashSet<String>>,
+    /// Each job resumed: its id, how many items were kept, and its password.
+    resumed: Mutex<Vec<(String, usize, Option<String>)>>,
+    /// Each job cleared up after.
+    discarded: Mutex<Vec<String>>,
 }
 
 impl Gates {
@@ -87,6 +95,31 @@ impl Runner for Fake {
             })
         })
     }
+
+    fn resume(
+        &self,
+        job: JobCtx,
+        request: JobRequest,
+        kept: Arc<Kept>,
+        sudo: Option<String>,
+    ) -> BoxFuture<'static, Result<Outcome>> {
+        self.0.resumed.lock().unwrap().push((
+            job.id().unwrap_or_default().to_string(),
+            kept.items.len(),
+            sudo.clone(),
+        ));
+        self.run(job, request, sudo)
+    }
+
+    fn discard(
+        &self,
+        id: String,
+        _request: JobRequest,
+        _kept: Arc<Kept>,
+    ) -> BoxFuture<'static, ()> {
+        self.0.discarded.lock().unwrap().push(id);
+        Box::pin(async {})
+    }
 }
 
 /// Every state sent, in order.
@@ -121,23 +154,106 @@ impl Sent {
     }
 }
 
+/// Every note the journal was given, in order.
+#[derive(Default)]
+struct Noted {
+    notes: Mutex<Vec<Note>>,
+    /// Refuses every write, as a journal on a full disk would.
+    refusing: AtomicBool,
+    /// What the UI was sent, to check a job's row was written first.
+    sent: Mutex<Option<Arc<Sent>>>,
+    /// Jobs the UI heard of before their row was written.
+    early: Mutex<Vec<String>>,
+}
+
+impl Journal for Noted {
+    fn note(&self, note: Note) {
+        self.notes.lock().unwrap().push(note);
+    }
+
+    fn write(&self, note: Note) -> bool {
+        if self.refusing.load(Ordering::SeqCst) {
+            return false;
+        }
+        if let Note::Begin(row) = &note {
+            let sent = self.sent.lock().unwrap().clone();
+            if sent.is_some_and(|sent| !sent.of(&row.id).is_empty()) {
+                self.early.lock().unwrap().push(row.id.clone());
+            }
+        }
+        self.notes.lock().unwrap().push(note);
+        true
+    }
+
+    fn flush(&self, _within: Duration) {}
+}
+
+impl Noted {
+    fn watching(sent: &Arc<Sent>) -> Arc<Self> {
+        let noted = Arc::new(Self::default());
+        *noted.sent.lock().unwrap() = Some(sent.clone());
+        noted
+    }
+
+    /// The notes about job `id`.
+    fn of(&self, id: &str) -> Vec<Note> {
+        self.notes
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|note| match note {
+                Note::Begin(row) => row.id == id,
+                Note::Status { id: of, .. }
+                | Note::Progress { id: of, .. }
+                | Note::Requeued { id: of, .. }
+                | Note::Dismissed { id: of }
+                | Note::Items { id: of, .. }
+                | Note::Placing { id: of, .. }
+                | Note::Cursor { id: of, .. }
+                | Note::Forget { id: of } => of == id,
+                Note::MoveTags { .. } => false,
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// The statuses noted for job `id`, in order.
+    fn statuses(&self, id: &str) -> Vec<JobStatus> {
+        self.of(id)
+            .into_iter()
+            .filter_map(|note| match note {
+                Note::Status { status, .. } => Some(status),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
 struct Harness {
     queue: Queue,
     gates: Arc<Gates>,
     sent: Arc<Sent>,
     jobs: Jobs,
+    noted: Arc<Noted>,
 }
 
 fn harness() -> Harness {
     let gates = Arc::new(Gates::default());
     let sent = Arc::new(Sent::default());
     let jobs = Jobs::default();
-    let queue = Queue::new(Arc::new(Fake(gates.clone())), sent.clone(), jobs.clone());
+    let noted = Noted::watching(&sent);
+    let queue = Queue::new(
+        Arc::new(Fake(gates.clone())),
+        sent.clone(),
+        noted.clone(),
+        jobs.clone(),
+    );
     Harness {
         queue,
         gates,
         sent,
         jobs,
+        noted,
     }
 }
 
@@ -474,25 +590,6 @@ fn dismissing_forgets_only_finished_jobs() {
 }
 
 #[test]
-fn shutdown_cancels_everything_and_waits_for_the_work_to_stop() {
-    let h = harness();
-    let running = h.start("a/1");
-    let queued = h.start("a/2");
-    h.have_started(&["a/1"]);
-    assert!(h.queue.is_busy());
-
-    block_on(h.queue.shutdown(PATIENCE));
-
-    assert!(!h.queue.is_busy());
-    assert!(h.queue.is_closing());
-    assert_eq!(h.status(&running), Some(JobStatus::Cancelled));
-    assert_eq!(h.status(&queued), Some(JobStatus::Queued));
-    assert_eq!(h.gates.started(), vec!["a/1"]);
-    let refused = block_on(h.queue.start(deleting("c/1"), None));
-    assert_eq!(refused.unwrap_err().kind, ErrorKind::Cancelled);
-}
-
-#[test]
 fn the_counting_phase_is_sent() {
     let h = harness();
     let id = h.start("a/1");
@@ -518,6 +615,11 @@ fn the_counting_phase_is_sent() {
 #[test]
 fn finished_jobs_beyond_the_keep_are_forgotten_oldest_first() {
     let h = harness();
+    h.queue.restore(vec![stored(
+        "copy-old",
+        Some(r#"{"v":1,"kind":"copy"}"#),
+        &["x/1"],
+    )]);
     let mut ids = Vec::new();
     for number in 0..KEEP_FINISHED + 2 {
         let path = format!("p{number}/1");
@@ -532,7 +634,9 @@ fn finished_jobs_beyond_the_keep_are_forgotten_oldest_first() {
     assert!(h.queue.state(&ids[0]).is_none());
     assert!(h.queue.state(&ids[1]).is_none());
     assert!(h.queue.state(&ids[2]).is_some());
-    assert_eq!(h.queue.list().len(), KEEP_FINISHED);
+    // The interrupted job is older, but stays.
+    assert!(h.queue.state("copy-old").is_some());
+    assert_eq!(h.queue.list().len(), KEEP_FINISHED + 1);
 }
 
 // Places.
@@ -875,6 +979,11 @@ impl Runner for Scripted {
 }
 
 fn scripted(rules: &[(&str, &[End])]) -> (Queue, Arc<Scripted>, Arc<Sent>) {
+    let (queue, runner, sent, _) = scripted_noted(rules);
+    (queue, runner, sent)
+}
+
+fn scripted_noted(rules: &[(&str, &[End])]) -> (Queue, Arc<Scripted>, Arc<Sent>, Arc<Noted>) {
     let runner = Arc::new(Scripted {
         outcomes: Mutex::new(
             rules
@@ -885,8 +994,9 @@ fn scripted(rules: &[(&str, &[End])]) -> (Queue, Arc<Scripted>, Arc<Sent>) {
         runs: Mutex::default(),
     });
     let sent = Arc::new(Sent::default());
-    let queue = Queue::new(runner.clone(), sent.clone(), Jobs::default());
-    (queue, runner, sent)
+    let noted = Noted::watching(&sent);
+    let queue = Queue::new(runner.clone(), sent.clone(), noted.clone(), Jobs::default());
+    (queue, runner, sent, noted)
 }
 
 fn copying(froms: &[&str]) -> JobStart {
@@ -1059,4 +1169,202 @@ fn a_sudo_retry_is_for_items_on_this_computer() {
 
     assert!(retry::again(&request, Some(&outcome), true).is_err());
     assert!(retry::again(&request, Some(&outcome), false).is_ok());
+}
+
+#[test]
+fn a_job_is_in_the_journal_before_anything_is_sent_about_it() {
+    let h = harness();
+    let id = h.start("a/1");
+    h.gates.release("a/1");
+    h.reaches(&id, JobStatus::Completed);
+
+    let notes = h.noted.of(&id);
+    let Some(Note::Begin(row)) = notes.first() else {
+        panic!("the row comes first: {notes:?}");
+    };
+    assert_eq!(row.operation, "delete");
+    assert_eq!(row.items.len(), 1);
+    assert_eq!(row.items[0].source, "a/1");
+    assert!(h.noted.early.lock().unwrap().is_empty());
+    assert_eq!(
+        h.noted.statuses(&id),
+        [JobStatus::Running, JobStatus::Completed]
+    );
+}
+
+#[test]
+fn the_journal_hears_why_a_job_failed() {
+    let h = harness();
+    h.gates
+        .failing
+        .lock()
+        .unwrap()
+        .insert("a/1".into(), Error::new(ErrorKind::Io, "Disk on fire."));
+    let id = h.start("a/1");
+    h.gates.release("a/1");
+    h.reaches(&id, JobStatus::Failed);
+
+    let failed = h.noted.of(&id).into_iter().find_map(|note| match note {
+        Note::Status {
+            status: JobStatus::Failed,
+            error,
+            ..
+        } => Some(error),
+        _ => None,
+    });
+    assert_eq!(failed, Some(Some("Disk on fire.".to_string())));
+}
+
+#[test]
+fn a_paused_and_dismissed_job_is_noted_each_time() {
+    let h = harness();
+    let id = h.start("a/1");
+    h.queue.pause(&id);
+    h.reaches(&id, JobStatus::Paused);
+    h.queue.resume(&id);
+    h.gates.release("a/1");
+    h.reaches(&id, JobStatus::Completed);
+    h.queue.dismiss(&id);
+
+    let statuses = h.noted.statuses(&id);
+    assert!(statuses.contains(&JobStatus::Paused), "{statuses:?}");
+    assert_eq!(statuses.last(), Some(&JobStatus::Completed));
+    assert!(matches!(
+        h.noted.of(&id).last(),
+        Some(Note::Dismissed { .. })
+    ));
+}
+
+#[test]
+fn a_job_the_journal_couldnt_take_still_runs_unwritten() {
+    let h = harness();
+    h.noted.refusing.store(true, Ordering::SeqCst);
+    let id = h.start("a/1");
+    h.gates.release("a/1");
+    h.reaches(&id, JobStatus::Completed);
+
+    assert!(h.noted.of(&id).is_empty());
+}
+
+#[test]
+fn measuring_is_never_journalled() {
+    let h = harness();
+    let state = block_on(h.queue.start(
+        JobStart {
+            request: JobRequest::Measure(Measure {
+                paths: vec!["a/1".into()],
+            }),
+            label: "Measuring".into(),
+            detail: String::new(),
+            immediate: false,
+        },
+        None,
+    ))
+    .expect("started");
+
+    assert!(h.noted.of(&state.id).is_empty());
+}
+
+#[test]
+fn a_retry_writes_the_items_it_runs_again_at_their_places() {
+    let (queue, _, sent, noted) = scripted_noted(&[("/b", &[FAILED]), ("/d", &[FAILED])]);
+    let first = block_on(queue.run(copying(&["/a", "/b", "/c", "/d"]), None)).expect("ran");
+
+    retried(&queue, &sent, &first.id, None);
+
+    let requeued = noted.of(&first.id).into_iter().find_map(|note| match note {
+        Note::Requeued { items, .. } => Some(items),
+        _ => None,
+    });
+    let items = requeued.expect("the retry is noted");
+    let places: Vec<(u32, &str)> = items
+        .iter()
+        .map(|item| (item.position, item.source.as_str()))
+        .collect();
+    assert_eq!(places, [(1, "/b"), (3, "/d")]);
+}
+
+fn stored(id: &str, request: Option<&str>, items: &[&str]) -> crate::db::StoredJob {
+    crate::db::StoredJob {
+        id: id.into(),
+        operation: "copy".into(),
+        label: format!("Copying {id}"),
+        detail: String::new(),
+        status: "interrupted".into(),
+        request: request.map(str::to_string),
+        as_root: false,
+        cursor: None,
+        progress: serde_json::json!({
+            "processedBytes": 30, "totalBytes": 100, "processedEntries": 1, "totalEntries": 2
+        }),
+        created_at: 10,
+        updated_at: 20,
+        items: items
+            .iter()
+            .enumerate()
+            .map(|(position, from)| crate::db::StoredItem {
+                position: position as u32,
+                source: (*from).into(),
+                target: Some(format!("{from}-copy")),
+                options: None,
+                phase: crate::db::ItemPhase::Pending,
+                stage_ino: None,
+                snapshot: None,
+                error: None,
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn interrupted_jobs_come_back_with_how_far_they_got() {
+    let h = harness();
+    h.queue.restore(vec![
+        stored(
+            "copy-1",
+            Some(r#"{"v":1,"kind":"copy","maxConcurrency":null}"#),
+            &["a/1", "a/2"],
+        ),
+        stored("copy-2", None, &["a/3"]),
+    ]);
+
+    let states = h.queue.list();
+    assert_eq!(states.len(), 2);
+    let first = &states[0];
+    assert_eq!(first.status, JobStatus::Interrupted);
+    assert!(first.can_resume);
+    assert_eq!(first.progress.processed_bytes, 30);
+    assert_eq!(first.progress.total_entries, 2);
+    assert_eq!(first.created_at, 10);
+    assert_eq!(first.finished_at, Some(20));
+    // A job whose request wasn't kept shows, but can't resume.
+    assert!(!states[1].can_resume);
+    // Nothing is sent or written: the journal holds them as they are.
+    assert!(h.sent.of("copy-1").is_empty());
+    assert!(h.noted.of("copy-1").is_empty());
+}
+
+#[test]
+fn an_interrupted_job_holds_no_disk_and_ignores_pause_and_cancel() {
+    let h = harness();
+    h.queue.restore(vec![stored(
+        "copy-1",
+        Some(r#"{"v":1,"kind":"copy"}"#),
+        &["a/1"],
+    )]);
+    h.queue.pause("copy-1");
+    h.queue.cancel("copy-1");
+    assert_eq!(h.status("copy-1"), Some(JobStatus::Interrupted));
+
+    let id = h.start("a/2");
+    h.have_started(&["a/2"]);
+    h.gates.release("a/2");
+    h.reaches(&id, JobStatus::Completed);
+
+    h.queue.dismiss("copy-1");
+    assert_eq!(h.status("copy-1"), None);
+    assert!(matches!(
+        h.noted.of("copy-1").as_slice(),
+        [Note::Dismissed { .. }]
+    ));
 }

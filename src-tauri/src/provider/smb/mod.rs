@@ -543,6 +543,7 @@ impl Provider for Smb {
             copy: true,
             copy_if_absent: false,
             write_if_absent: true,
+            rename_if_absent: true,
         }
     }
 
@@ -809,6 +810,36 @@ impl Provider for Smb {
         })
         .await
         .map_err(|failure| self.fault(ErrorKind::RemoteFailed, from, failure))
+    }
+
+    async fn rename_if_absent(&self, from: &str, to: &str) -> Result<()> {
+        let (share, source) = self.place_to_change(from)?;
+        let (target_share, target) = self.place_to_change(to)?;
+        if !share.eq_ignore_ascii_case(&target_share) {
+            return Err(self.unsupported("Renaming between shares", from));
+        }
+        let renamed = self
+            .call(&share, false, |tree, mut connection| {
+                let source = source.clone();
+                let target = target.clone();
+                async move {
+                    tree.rename_with(
+                        &mut connection,
+                        &source,
+                        &target,
+                        RenameOptions::new().replace_if_exists(false),
+                    )
+                    .await
+                }
+            })
+            .await;
+        match renamed {
+            Ok(()) => Ok(()),
+            Err(Failure::Call(error)) if error.kind() == SmbKind::AlreadyExists => {
+                Err(occupied(self.uri(to)))
+            }
+            Err(failure) => Err(self.fault(ErrorKind::RemoteFailed, from, failure)),
+        }
     }
 
     async fn copy_here(&self, from: &str, to: &str, if_absent: bool) -> Result<()> {

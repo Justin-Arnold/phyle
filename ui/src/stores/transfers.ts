@@ -177,12 +177,6 @@ export const useTransfers = defineStore('transfers', () => {
       const report = reportOf(ended.outcome);
       if (report) {
         operations.record({ kind: mode, items: itemsRun(items, report), report: renumbered(report) });
-        if (mode === 'move') {
-          const moved = report.items
-            .filter((item) => item.status === 'completed' && item.to !== null)
-            .map((item) => ({ from: item.from, to: item.to ?? '' }));
-          operations.moveTags(moved);
-        }
       }
       await operations.refreshShowing(folders);
     };

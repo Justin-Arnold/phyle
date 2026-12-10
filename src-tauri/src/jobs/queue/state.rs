@@ -23,11 +23,31 @@ pub enum JobStatus {
     Completed,
     Failed,
     Cancelled,
+    /// Cut short when Phyle last quit or crashed. It may resume.
+    Interrupted,
 }
 
 impl JobStatus {
+    /// Its name, as the journal keeps it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::Pausing => "pausing",
+            Self::Paused => "paused",
+            Self::Cancelling => "cancelling",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Interrupted => "interrupted",
+        }
+    }
+
     pub fn is_finished(self) -> bool {
-        matches!(self, Self::Completed | Self::Failed | Self::Cancelled)
+        matches!(
+            self,
+            Self::Completed | Self::Failed | Self::Cancelled | Self::Interrupted
+        )
     }
 
     /// Whether a job in this status keeps its disks and servers to itself.
@@ -73,6 +93,10 @@ pub struct JobState {
     /// Whether some items were denied access and could be run again as
     /// root: all on this computer, and left untouched.
     pub can_retry_as_root: bool,
+    /// Whether Resume would carry on with a job a quit or crash cut short.
+    pub can_resume: bool,
+    /// Whether it runs as root, so resuming it asks for the password again.
+    pub as_root: bool,
 }
 
 /// An item that didn't complete.

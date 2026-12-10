@@ -44,7 +44,11 @@ pub(super) fn copy_natively(
                         job.report();
                     };
                     let checkpoint = |path: Option<&Path>| job.checkpoint(path);
-                    let copy = [CopyItem::from(item)];
+                    let copy = [CopyItem {
+                        stage: job.stage_name(&item.from, &item.to),
+                        placing: job.placing_for(&item.from, &item.to),
+                        ..CopyItem::from(item)
+                    }];
                     let result = if items.len() == 1 && workers > 1 {
                         copier::copy_parallel(&copy, workers, on_progress, checkpoint)
                     } else {
@@ -59,6 +63,7 @@ pub(super) fn copy_natively(
                         result,
                         affected,
                     );
+                    job.ended(&outcome);
 
                     if stopped {
                         cancelled.store(true, Ordering::Relaxed);
@@ -121,6 +126,7 @@ where
 
         let affected = result.is_err() && before.changed(op, &item);
         let (outcome, stopped) = report::outcome(index, item.from, Some(item.to), result, affected);
+        job.ended(&outcome);
         outcomes.push(outcome);
 
         if stopped {

@@ -10,11 +10,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use super::file::carry_metadata;
+use super::left;
 use super::plan::{enter, refuse_folder_at, resolve_source, Planned, Source};
 use super::progress::{Tally, STEP};
+use super::stage::{unstaged, StagedReplace};
 use super::symlink::copy_link;
 use super::walk::{make_folder, Walk};
-use super::{is_cancel, settle, CopyItem, Symlinks};
+use super::{is_cancel, settle, CopyItem, Placing, Symlinks};
 use crate::error::{Error, ErrorKind, Result};
 use crate::model::Progress;
 use crate::paths;
@@ -24,6 +26,8 @@ struct Step {
     from: PathBuf,
     to: PathBuf,
     overwrite: bool,
+    /// A folder already there, in a stage an earlier run left.
+    kept: bool,
 }
 
 /// A batch walked into the folders to make and files to copy, each with its
@@ -35,52 +39,70 @@ struct FlatPlan {
     links: Vec<Step>,
     total_bytes: u64,
     total_entries: u64,
+    /// What an earlier run already copied, in a stage it left.
+    kept_bytes: u64,
+    kept_entries: u64,
     failures: Vec<Error>,
 }
 
 impl FlatPlan {
     /// Adds `from` and everything below it. A child that can't be planned
     /// joins the failures, and the rest of the tree is still planned.
+    /// With `continuing`, it goes into a stage an earlier run left, and
+    /// what's there is kept or removed as [`left`] says.
     fn add(
         &mut self,
         from: &Path,
         to: &Path,
         overwrite: bool,
         symlinks: Symlinks,
+        continuing: bool,
         entered: &mut HashSet<PathBuf>,
     ) -> Result<()> {
-        let step = || Step {
+        let step = |kept: bool| Step {
             from: from.to_path_buf(),
             to: to.to_path_buf(),
             overwrite,
+            kept,
         };
 
         let metadata = match resolve_source(from, symlinks)? {
             Source::Link => {
+                if continuing {
+                    left::keep(from, to, None)?;
+                }
                 paths::ensure_free(to, overwrite)?;
-                self.links.push(step());
+                self.links.push(step(false));
                 self.total_entries = self.total_entries.saturating_add(1);
                 return Ok(());
             }
             Source::Item(metadata) => metadata,
         };
 
-        paths::ensure_free(to, overwrite)?;
+        let kept = continuing && left::keep(from, to, Some(&metadata))?;
+        if !kept {
+            paths::ensure_free(to, overwrite)?;
+        }
 
         if !metadata.is_dir() {
-            refuse_folder_at(to, overwrite)?;
             self.total_bytes = self.total_bytes.saturating_add(metadata.len());
             self.total_entries = self.total_entries.saturating_add(1);
-            self.files.push((step(), metadata));
+            if kept {
+                self.kept_bytes = self.kept_bytes.saturating_add(metadata.len());
+                self.kept_entries = self.kept_entries.saturating_add(1);
+                return Ok(());
+            }
+            refuse_folder_at(to, overwrite)?;
+            self.files.push((step(false), metadata));
             return Ok(());
         }
 
-        if overwrite && paths::exists(to)? {
+        if !kept && overwrite && paths::exists(to)? {
             return Err(paths::wrong_type(to));
         }
 
         enter(from, entered)?;
-        self.folders.push((step(), metadata));
+        self.folders.push((step(kept), metadata));
         self.total_entries = self.total_entries.saturating_add(1);
 
         let children = fs::read_dir(from)
@@ -104,6 +126,7 @@ impl FlatPlan {
                 &to.join(child.file_name()),
                 overwrite,
                 symlinks,
+                continuing,
                 entered,
             ) {
                 self.failures.push(error);
@@ -124,10 +147,57 @@ impl Blocked {
     }
 }
 
-/// Copies a batch with `workers` threads copying files at once, each file
-/// copied as [`super::copy_all`] copies it. Failures are collected as there;
-/// a cancel stops everything. For solid-state or remote storage: on a
-/// spinning disk the threads fight over the head, so use `copy_all`.
+/// An item copied into its stage, to be placed once its contents are.
+struct Staged {
+    item: Planned,
+    stage: StagedReplace,
+    folder: bool,
+}
+
+impl Staged {
+    /// Whether `error` is about this item: it names its source or a path in
+    /// its stage.
+    fn owns(&self, error: &Error) -> bool {
+        error.path.as_deref().is_some_and(|path| {
+            Path::new(path).starts_with(&self.item.from)
+                || Path::new(path).starts_with(self.stage.path())
+        })
+    }
+
+    /// Puts the stage in place, after `failed` said whether some of it
+    /// failed: a file that failed is thrown away, a folder placed with what
+    /// copied.
+    fn place(self, failed: bool) -> Result<()> {
+        let Self {
+            item,
+            stage,
+            folder,
+        } = self;
+        if failed && !folder {
+            return Ok(());
+        }
+        // A folder that couldn't be made has nothing to place.
+        if folder && failed && !stage.path().is_dir() {
+            return Ok(());
+        }
+        let replacing = item.overwrite && !folder;
+        if replacing {
+            stage.flush(&item.to)?;
+        }
+        Placing::before(item.placing.as_ref(), stage.path());
+        if replacing {
+            stage.finish(&item.to)
+        } else {
+            stage.place_new(&item.to)
+        }
+    }
+}
+
+/// Copies a batch with `workers` threads copying files at once, each item
+/// into its stage and then into place, as [`super::copy_all`] does.
+/// Failures are collected as there; a cancel stops everything and throws
+/// the stages away. For solid-state or remote storage: on a spinning disk
+/// the threads fight over the head, so use `copy_all`.
 pub fn copy_parallel<F, C>(
     items: &[CopyItem],
     workers: usize,
@@ -140,22 +210,16 @@ where
 {
     let mut plan = FlatPlan::default();
     let mut entered = HashSet::new();
+    let mut staged = Vec::new();
 
     for item in Planned::resolve_all(items)? {
         checkpoint(Some(&item.from))?;
 
-        if let Err(error) = plan.add(
-            &item.from,
-            &item.to,
-            item.overwrite,
-            item.symlinks,
-            &mut entered,
-        ) {
-            if is_cancel(&error) {
-                return Err(error);
-            }
-
-            plan.failures.push(error);
+        match stage_item(&mut plan, item, &mut entered) {
+            Ok(Some(item)) => staged.push(item),
+            Ok(None) => {}
+            Err(error) if is_cancel(&error) => return Err(error),
+            Err(error) => plan.failures.push(error),
         }
     }
 
@@ -172,18 +236,23 @@ where
         });
     };
 
-    report(0, 0, Current::none());
+    report(plan.kept_bytes, plan.kept_entries, Current::none());
 
     let mut failures = std::mem::take(&mut plan.failures);
     let mut blocked = Blocked::default();
-    let mut entries = 0_u64;
 
     // Folders first, outermost first. Each is made fresh, so a copy never
-    // merges into a folder that appeared after planning.
+    // merges into a folder that appeared after planning; only one an
+    // earlier run of the job left in its stage is carried on in.
+    let mut entries = plan.kept_entries;
     for (folder, _) in &plan.folders {
         checkpoint(Some(&folder.from))?;
 
         if blocked.covers(&folder.to) {
+            continue;
+        }
+        if folder.kept {
+            entries += 1;
             continue;
         }
 
@@ -200,7 +269,7 @@ where
         files: &plan.files,
         blocked: &blocked,
         next: AtomicUsize::new(0),
-        bytes: AtomicU64::new(0),
+        bytes: AtomicU64::new(plan.kept_bytes),
         entries: AtomicU64::new(entries),
         reported: AtomicU64::new(0),
         cancelled: AtomicBool::new(false),
@@ -247,8 +316,62 @@ where
         }
     }
 
+    // Each stage goes in place, its failures named at its destination.
+    let mut placed = Vec::new();
+    for item in staged {
+        let mut failed = false;
+        for failure in &mut failures {
+            if item.owns(failure) {
+                failed = true;
+                *failure = unstaged(failure.clone(), item.stage.path(), &item.item.to);
+            }
+        }
+        checkpoint(Some(&item.item.from))?;
+        if let Err(error) = item.place(failed) {
+            placed.push(error);
+        }
+    }
+    failures.append(&mut placed);
+
     report(total_bytes, total_entries, Current::none());
     settle(failures)
+}
+
+/// Plans `item` into `plan`, bound for its stage. What's in the way at its
+/// destination is refused here, before anything copies. A link is planned
+/// in place, since making one is a single step: `None`.
+fn stage_item(
+    plan: &mut FlatPlan,
+    item: Planned,
+    entered: &mut HashSet<PathBuf>,
+) -> Result<Option<Staged>> {
+    let (from, to, overwrite) = (item.from.as_path(), item.to.as_path(), item.overwrite);
+    let metadata = match resolve_source(from, item.symlinks)? {
+        Source::Link => {
+            plan.add(from, to, overwrite, item.symlinks, false, entered)?;
+            return Ok(None);
+        }
+        Source::Item(metadata) => metadata,
+    };
+
+    paths::ensure_free(to, overwrite)?;
+    if metadata.is_dir() {
+        if overwrite && paths::exists(to)? {
+            return Err(paths::wrong_type(to));
+        }
+    } else {
+        refuse_folder_at(to, overwrite)?;
+    }
+
+    let (stage, left) =
+        StagedReplace::continued(to, item.stage.as_deref(), "copy", metadata.is_dir())?;
+    plan.add(from, stage.path(), false, item.symlinks, left, entered)
+        .map_err(|error| unstaged(error, stage.path(), to))?;
+    Ok(Some(Staged {
+        folder: metadata.is_dir(),
+        item,
+        stage,
+    }))
 }
 
 /// The file a report names, with how far into it the copy is.
