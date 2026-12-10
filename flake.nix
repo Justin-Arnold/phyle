@@ -34,6 +34,12 @@
           # why package.json pins playwright to nixpkgs' version.
           PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}";
           PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "1";
+          # Where the SMB tests find Samba, as in the Nix build.
+          inherit (self.packages.${pkgs.stdenv.hostPlatform.system}.phyle.passthru.smbTests)
+            PHYLE_TEST_SAMBA
+            PHYLE_TEST_UID_WRAPPER
+            PHYLE_TEST_NSS_WRAPPER
+            ;
         };
       });
 

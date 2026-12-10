@@ -21,9 +21,11 @@ pub mod dal;
 pub mod disk;
 pub mod listing;
 pub mod object;
+pub mod read_ahead;
 pub mod recent;
 pub mod registry;
 pub mod sftp;
+pub mod smb;
 pub mod stage;
 pub mod transfer;
 

@@ -10,8 +10,9 @@ rest of Linux is best effort.
 
 - Two panes with tabs, list/grid/column views, and keyboard shortcuts for
   copy, move, rename and delete between them.
-- Saved connections to remote storage (SFTP, FTP, WebDAV and S3-compatible),
-  plus SMB shares, shown in the sidebar alongside local folders.
+- Saved connections to remote storage (SFTP, SMB, FTP, WebDAV and
+  S3-compatible), shown in the sidebar alongside local folders. An SMB
+  server can be added alone, its shares the folders at its top.
 - Quick Look–style previews for images, video, audio, PDF and text.
 - Browsing into zip, tar and 7z archives as if they were folders.
 - Folder compare, fast file and content search, tags and favorites.

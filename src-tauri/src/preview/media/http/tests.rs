@@ -1,7 +1,11 @@
 //! Tests of range parsing, response heads, and a live server's answers to
 //! every kind of request, byte for byte.
 
-use super::super::tests::{exchange, live_server};
+use std::collections::HashSet;
+use std::time::Duration;
+
+use super::super::remote::KEEP;
+use super::super::tests::{exchange, live_fake, live_remote, live_server, local_and_remote, Fake};
 use super::*;
 
 const NOT_FOUND_RESPONSE: &str = "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 9\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\nNot found";
@@ -171,9 +175,12 @@ fn the_server_answers_400_for_an_unparseable_request() {
 
 #[test]
 fn the_server_serves_whole_files_and_head_requests_and_ignores_the_path_tail() {
-    let Some(server) = live_server(b"0123456789abcdef", "mp4") else {
-        return;
-    };
+    for server in local_and_remote(b"0123456789abcdef", "mp4") {
+        serves_whole_files_and_head_requests(&server);
+    }
+}
+
+fn serves_whole_files_and_head_requests(server: &super::super::tests::LiveServer) {
     let head = media_head(StatusCode::OK, "video/mp4", 16, None);
     let full = format!("{head}0123456789abcdef");
     let token = &server.token;
@@ -218,9 +225,12 @@ fn the_server_serves_whole_files_and_head_requests_and_ignores_the_path_tail() {
 
 #[test]
 fn the_server_answers_ranges_and_416_for_unsatisfiable_ones() {
-    let Some(server) = live_server(b"0123456789abcdef", "mp3") else {
-        return;
-    };
+    for server in local_and_remote(b"0123456789abcdef", "mp3") {
+        answers_ranges(&server);
+    }
+}
+
+fn answers_ranges(server: &super::super::tests::LiveServer) {
     let request = |range: &str| {
         exchange(
             server.port,
@@ -274,18 +284,141 @@ fn the_server_answers_ranges_and_416_for_unsatisfiable_ones() {
 
 #[test]
 fn the_server_answers_an_empty_file_with_200_even_for_a_range() {
-    let Some(server) = live_server(b"", "png") else {
+    for server in local_and_remote(b"", "png") {
+        assert_eq!(
+            exchange(
+                server.port,
+                &format!(
+                    "GET {} HTTP/1.1\r\nRange: bytes=0-10\r\n\r\n",
+                    server.preview_path
+                )
+            ),
+            media_head(StatusCode::OK, "image/png", 0, None)
+        );
+    }
+}
+
+fn get(server: &super::super::tests::LiveServer, range: &str) -> String {
+    exchange(
+        server.port,
+        &format!(
+            "GET {} HTTP/1.1\r\nRange: bytes={range}\r\n\r\n",
+            server.preview_path
+        ),
+    )
+}
+
+/// Sends `request` and returns the response's head and body as bytes.
+fn exchange_bytes(port: u16, request: &str) -> (String, Vec<u8>) {
+    use std::io::Read;
+
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect to stream server");
+    stream
+        .write_all(request.as_bytes())
+        .expect("write stream request");
+    let mut response = Vec::new();
+    stream
+        .read_to_end(&mut response)
+        .expect("read stream response");
+    let split = response
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .expect("a head")
+        + 4;
+    let body = response.split_off(split);
+    (String::from_utf8(response).expect("a text head"), body)
+}
+
+#[test]
+fn a_remote_file_is_read_in_pieces_and_whole() {
+    let contents = (0..700_000_u32)
+        .map(|index| (index % 251) as u8)
+        .collect::<Vec<_>>();
+    let Some(server) = live_remote(&contents, "mkv") else {
         return;
     };
 
-    assert_eq!(
-        exchange(
-            server.port,
-            &format!(
-                "GET {} HTTP/1.1\r\nRange: bytes=0-10\r\n\r\n",
-                server.preview_path
-            )
-        ),
-        media_head(StatusCode::OK, "image/png", 0, None)
+    let (head, body) = exchange_bytes(
+        server.port,
+        &format!("GET {} HTTP/1.1\r\n\r\n", server.preview_path),
     );
+    assert_eq!(
+        head,
+        media_head(StatusCode::OK, "video/x-matroska", 700_000, None)
+    );
+    assert!(body == contents, "the bytes arrive whole and in order");
+
+    let (head, body) = exchange_bytes(
+        server.port,
+        &format!(
+            "GET {} HTTP/1.1\r\nRange: bytes=262000-263999\r\n\r\n",
+            server.preview_path
+        ),
+    );
+    assert!(head.starts_with("HTTP/1.1 206"), "{head}");
+    assert!(
+        body == contents[262_000..264_000],
+        "a range across two pieces"
+    );
+}
+
+#[test]
+fn one_reader_serves_a_remote_file_s_requests_and_closes_when_left() {
+    let Some(server) = live_remote(b"0123456789abcdef", "mp4") else {
+        return;
+    };
+    let fake = server.fake.clone().expect("a remote file");
+
+    assert!(get(&server, "0-3").ends_with("0123"));
+    assert!(get(&server, "4-7").ends_with("4567"));
+    assert!(get(&server, "12-").ends_with("cdef"));
+    assert_eq!(fake.opened(), 1, "the reader is kept between requests");
+    assert_eq!(fake.closed(), 0);
+
+    std::thread::sleep(KEEP * 3);
+    assert_eq!(fake.closed(), 1, "an unused reader is closed");
+
+    assert!(get(&server, "8-9").ends_with("89"));
+    assert_eq!(
+        fake.opened(),
+        2,
+        "a request after that opens the file again"
+    );
+}
+
+#[test]
+fn releasing_a_remote_closes_its_kept_reader() {
+    let Some(server) = live_remote(b"0123456789abcdef", "mp4") else {
+        return;
+    };
+    let fake = server.fake.clone().expect("a remote file");
+    assert!(get(&server, "0-3").ends_with("0123"));
+
+    let released = server
+        .state
+        .release_remotes(&HashSet::from(["fake".to_string()]))
+        .expect("release the remote");
+
+    assert_eq!(released, 1);
+    assert_eq!(fake.closed(), 1, "closed at once, not after a while");
+    assert_eq!(get(&server, "0-3"), NOT_FOUND_RESPONSE);
+    std::thread::sleep(KEEP + Duration::from_millis(100));
+    assert_eq!(fake.opened(), 1);
+}
+
+#[test]
+fn a_remote_file_that_cannot_be_opened_gets_502_before_anything_else() {
+    let mut fake = Fake::new(b"0123456789abcdef");
+    fake.refuse = true;
+    let Some(server) = live_fake(fake, "mp4") else {
+        return;
+    };
+
+    let response = get(&server, "0-3");
+
+    assert!(
+        response.starts_with("HTTP/1.1 502 Bad Gateway\r\n"),
+        "{response}"
+    );
+    assert!(response.ends_with("The server went away."), "{response}");
 }

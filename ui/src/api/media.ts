@@ -1,7 +1,8 @@
 // URLs the webview loads images, video and audio from: the backend serves
-// each file through its media server on 127.0.0.1. A remote file is
-// downloaded first, so asking costs a transfer: at most four are asked for at
-// once, and each URL is kept for a while instead of asked for again.
+// each file through its media server on 127.0.0.1, reading a remote file
+// from its server as it's played. Asking for a remote file's URL costs a
+// round trip to the server: at most four are asked for at once, and each URL
+// is kept for a while instead of asked for again.
 
 import { commands } from './bindings';
 import { call } from './call';

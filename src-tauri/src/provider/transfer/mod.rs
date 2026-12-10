@@ -93,7 +93,8 @@ where
 }
 
 /// Moves `from` to `to`: a rename on one remote, a copy and a delete between
-/// two.
+/// two, or on one whose service can't rename between the two places, such
+/// as two shares on an SMB server.
 pub async fn move_across<T, Fut>(
     source: &dyn Provider,
     from: &RemoteRef,
@@ -112,7 +113,13 @@ where
 
     check_folder_not_inside(source, from, to).await?;
     check_target(source, from, to, overwrite).await?;
-    source.rename(&from.inner, &to.inner).await
+    match source.rename(&from.inner, &to.inner).await {
+        Err(error) if error.kind == ErrorKind::Unsupported => {
+            copy_across(source, from, to, target, overwrite).await?;
+            source.delete(&from.inner).await
+        }
+        result => result,
+    }
 }
 
 /// Renames `from` to `to` on one remote, refusing to put a folder inside

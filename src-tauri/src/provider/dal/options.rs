@@ -1,12 +1,11 @@
 //! Turning a saved remote into an OpenDAL operator: which service it uses,
-//! the options passed to it, and, for SMB, the GVFS mount it's rooted at.
+//! the options passed to it, and, for a local folder, where it is.
 
 use std::path::PathBuf;
 
 use opendal::Operator;
 
 use crate::error::{Error, ErrorKind, Result};
-use crate::remote::smb::{is_smb_scheme, smb_fs_operator_options};
 use crate::remote::{remote_root_uri, RemoteConfig};
 
 /// An operator for a remote, and the local folder it reaches the remote
@@ -16,9 +15,7 @@ pub struct Built {
     pub mount: Option<PathBuf>,
 }
 
-/// Builds the operator for `config`. For SMB this mounts the share with GVFS
-/// first if it isn't mounted, which can take a while, so it belongs on the
-/// blocking pool.
+/// Builds the operator for `config`.
 pub fn build(config: &RemoteConfig) -> Result<Built> {
     config.validate()?;
     let scheme = config.scheme.to_ascii_lowercase();
@@ -34,20 +31,8 @@ pub fn build(config: &RemoteConfig) -> Result<Built> {
     Ok(Built { op, mount: None })
 }
 
-/// The local folder `config` would be rooted at, mounting it if it has to.
-/// `None` for a remote OpenDAL reaches over the network.
-pub fn mount_root(config: &RemoteConfig) -> Result<Option<PathBuf>> {
-    let scheme = config.scheme.to_ascii_lowercase();
-    Ok(local_options(config, &scheme)?.and_then(|options| local_root(&options)))
-}
-
-/// The `fs` service options for a remote reached through a local folder,
-/// mounting SMB as a side effect.
+/// The `fs` service options for a remote reached through a local folder.
 fn local_options(config: &RemoteConfig, scheme: &str) -> Result<Option<Vec<(String, String)>>> {
-    if is_smb_scheme(scheme) {
-        return smb_fs_operator_options(config).map(Some);
-    }
-
     if scheme == "fs" {
         return Ok(Some(service_options(config)));
     }

@@ -1,20 +1,20 @@
 //! Tests of the media server's registry: dropping the oldest files, releasing
 //! remotes, and the URLs it hands out.
 
-use super::super::tests::{live_server, temp_root};
+use super::super::tests::live_server;
 use super::*;
 
-fn file(id: &str, remote: Option<&str>, scratch: Option<PathBuf>) -> MediaFile {
-    MediaFile {
-        path: PathBuf::from(format!("/tmp/{id}.mp4")),
-        remote: remote.map(str::to_string),
-        scratch,
+fn file(id: &str, remote: Option<&str>) -> MediaFile {
+    let path = PathBuf::from(format!("/tmp/{id}.mp4"));
+    match remote {
+        Some(remote) => MediaFile::on_disk(remote.to_string(), path),
+        None => MediaFile::local(path),
     }
 }
 
-fn register(state: &MediaServer, id: &str, remote: Option<&str>, scratch: Option<PathBuf>) {
+fn register(state: &MediaServer, id: &str, remote: Option<&str>) {
     state
-        .register(id.to_string(), file(id, remote, scratch))
+        .register(id.to_string(), file(id, remote))
         .expect("register media file");
 }
 
@@ -23,84 +23,34 @@ fn registry(state: &MediaServer) -> std::sync::MutexGuard<'_, Registry> {
 }
 
 #[test]
-fn releasing_a_remote_deletes_its_downloaded_files() {
-    let root = scratch_base().join(format!("test-{}", paths::nonce(10)));
-    let movie = root.join("movie.mp4");
-    fs::create_dir_all(&root).expect("create remote media cache root");
-    fs::write(&movie, b"media").expect("write cached media");
-
-    let state = MediaServer::default();
-    state
-        .register(
-            "entry".to_string(),
-            MediaFile {
-                path: movie,
-                remote: Some("server".to_string()),
-                scratch: Some(root.clone()),
-            },
-        )
-        .expect("register media file");
-
-    let remote_ids = HashSet::from(["server".to_string()]);
-
-    assert_eq!(
-        state.release_remotes(&remote_ids).expect("release entries"),
-        1
-    );
-    assert!(!root.exists());
-    assert!(registry(&state).files.is_empty());
-    assert!(registry(&state).order.is_empty());
-}
-
-#[test]
 fn the_oldest_files_are_dropped_beyond_the_limit() {
-    let remote_root = scratch_base().join(format!("test-prune-{}", paths::nonce(10)));
-    fs::create_dir_all(&remote_root).expect("create remote cache root");
-    fs::write(remote_root.join("movie.mp4"), b"media").expect("write cached media");
-    let outside_root = temp_root("prune-outside");
-
     let state = MediaServer::default();
-    register(&state, "remote", Some("server"), Some(remote_root.clone()));
-    register(
-        &state,
-        "outside",
-        Some("server"),
-        Some(outside_root.clone()),
-    );
-    for index in 0..MAX_FILES - 2 {
-        register(&state, &format!("local{index}"), None, None);
+    register(&state, "first", Some("server"));
+    for index in 0..MAX_FILES - 1 {
+        register(&state, &format!("local{index}"), None);
     }
 
     assert_eq!(registry(&state).files.len(), MAX_FILES);
-    assert!(remote_root.exists());
 
-    register(&state, "newest", None, None);
-    assert!(!registry(&state).files.contains_key("remote"));
-    assert!(!remote_root.exists(), "a dropped remote copy is deleted");
+    register(&state, "newest", None);
+    assert!(!registry(&state).files.contains_key("first"));
 
-    register(&state, "newer", None, None);
-    assert!(!registry(&state).files.contains_key("outside"));
-    assert!(
-        outside_root.exists(),
-        "folders outside the remote cache are never deleted"
-    );
+    register(&state, "newer", None);
+    assert!(!registry(&state).files.contains_key("local0"));
 
     let registry = registry(&state);
     assert_eq!(registry.files.len(), MAX_FILES);
     assert_eq!(registry.order.len(), MAX_FILES);
-    assert_eq!(registry.order.front().map(String::as_str), Some("local0"));
+    assert_eq!(registry.order.front().map(String::as_str), Some("local1"));
     assert_eq!(registry.order.back().map(String::as_str), Some("newer"));
-    drop(registry);
-
-    let _ = fs::remove_dir_all(&outside_root);
 }
 
 #[test]
 fn releasing_a_remote_keeps_other_remotes_and_local_files() {
     let state = MediaServer::default();
-    register(&state, "a", Some("alpha"), None);
-    register(&state, "b", Some("beta"), None);
-    register(&state, "c", None, None);
+    register(&state, "a", Some("alpha"));
+    register(&state, "b", Some("beta"));
+    register(&state, "c", None);
 
     assert_eq!(
         state

@@ -1,6 +1,5 @@
 //! The OpenDAL provider: one operator per remote, for every service Phyle
-//! reaches through OpenDAL, and for SMB through its GVFS mount until it gets
-//! a provider of its own.
+//! reaches through OpenDAL, local folders included.
 
 pub mod options;
 
@@ -62,8 +61,8 @@ pub struct Dal {
 }
 
 impl Dal {
-    /// The provider for `config`. For SMB this mounts the share first if it
-    /// isn't mounted, so it belongs on the blocking pool.
+    /// The provider for `config`. Building an operator can read files, so it
+    /// belongs on the blocking pool.
     pub fn open(config: &RemoteConfig) -> Result<Self> {
         let built = options::build(config)?;
 
@@ -73,11 +72,6 @@ impl Dal {
             op: built.op,
             mount: built.mount,
         })
-    }
-
-    /// The local folder this remote is reached through, if any.
-    pub fn mount(&self) -> Option<&Path> {
-        self.mount.as_deref()
     }
 
     fn fault(&self, kind: ErrorKind, inner: &str, error: opendal::Error) -> Error {

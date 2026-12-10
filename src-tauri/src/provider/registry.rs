@@ -1,15 +1,15 @@
 //! Live connections: one per remote, kept between calls.
 //!
-//! The first call for a remote builds its connection: an SFTP one connects
-//! and logs in, and an OpenDAL one is built on the blocking pool, since
-//! building can mount a share. Callers that arrive while it's being built
-//! wait for the same build and share its result, a failure included, and a
-//! failure isn't kept: the next call tries again.
+//! The first call for a remote builds its connection: an SFTP or SMB one
+//! connects and logs in, and an OpenDAL one is built on the blocking pool.
+//! Callers that arrive while it's being built wait for the same build and
+//! share its result, a failure included, and a failure isn't kept: the next
+//! call tries again.
 //!
 //! A connection lasts until its remote's settings change, the remote is
 //! removed or released, or nothing has used it for [`IDLE`]. Calls already
-//! holding it carry on with it. Dropping one can unmount a share, so it's
-//! done on the blocking pool.
+//! holding it carry on with it. Dropping one can block, so it's done on the
+//! blocking pool.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -19,9 +19,10 @@ use std::time::{Duration, Instant};
 
 use futures::future::{BoxFuture, FutureExt, Shared};
 
-use super::dal::{options, Dal};
+use super::dal::Dal;
 use super::sftp::known_hosts::HostKeys;
 use super::sftp::Sftp;
+use super::smb::{is_smb_scheme, Smb};
 use super::{Provider, Role};
 use crate::error::{Error, ErrorKind, Result};
 use crate::remote::RemoteConfig;
@@ -39,6 +40,8 @@ pub enum Conn {
     Dal(Arc<Dal>),
     /// Gives each role an SSH connection of its own.
     Sftp(Sftp),
+    /// Gives each role an SMB connection of its own.
+    Smb(Smb),
 }
 
 impl Conn {
@@ -47,6 +50,7 @@ impl Conn {
         match self {
             Conn::Dal(dal) => dal.clone(),
             Conn::Sftp(sftp) => Arc::new(sftp.for_role(role)),
+            Conn::Smb(smb) => Arc::new(smb.for_role(role)),
         }
     }
 
@@ -55,21 +59,7 @@ impl Conn {
         match self {
             Conn::Dal(dal) => Arc::strong_count(dal) > 1,
             Conn::Sftp(sftp) => Arc::strong_count(sftp.shared()) > 1,
-        }
-    }
-
-    fn mount(&self) -> Option<&std::path::Path> {
-        match self {
-            Conn::Dal(dal) => dal.mount(),
-            Conn::Sftp(_) => None,
-        }
-    }
-
-    fn same(&self, other: &Conn) -> bool {
-        match (self, other) {
-            (Conn::Dal(a), Conn::Dal(b)) => Arc::ptr_eq(a, b),
-            (Conn::Sftp(a), Conn::Sftp(b)) => Arc::ptr_eq(a.shared(), b.shared()),
-            _ => false,
+            Conn::Smb(smb) => Arc::strong_count(smb.shared()) > 1,
         }
     }
 }
@@ -79,6 +69,10 @@ pub async fn open(config: &RemoteConfig, host_keys: Arc<HostKeys>) -> Result<Con
     if config.scheme.eq_ignore_ascii_case("sftp") {
         config.validate()?;
         return Sftp::open(config, host_keys).await.map(Conn::Sftp);
+    }
+    if is_smb_scheme(&config.scheme) {
+        config.validate()?;
+        return Smb::open(config).await.map(Conn::Smb);
     }
     let config = config.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -101,13 +95,10 @@ struct Live {
     build: u64,
     slot: Slot,
     used: Instant,
-    /// Held while the mount behind the connection is checked, so one remote
-    /// is never mounted twice at once.
-    mounting: Arc<tokio::sync::Mutex<()>>,
 }
 
 enum Found {
-    Ready(Conn, Arc<tokio::sync::Mutex<()>>),
+    Ready(Conn),
     Building(Build, u64),
 }
 
@@ -148,9 +139,7 @@ impl Connections {
     /// The connection for `config`, built if there's none for these settings.
     pub async fn connection(&self, config: &RemoteConfig) -> Result<Conn> {
         let (build, id) = match self.find(config)? {
-            Found::Ready(conn, mounting) => {
-                return self.checked(config, conn, mounting).await;
-            }
+            Found::Ready(conn) => return Ok(conn),
             Found::Building(build, id) => (build, id),
         };
 
@@ -192,7 +181,6 @@ impl Connections {
                 build: self.builds.fetch_add(1, Ordering::Relaxed),
                 slot: Slot::Ready(conn),
                 used: Instant::now(),
-                mounting: Arc::new(tokio::sync::Mutex::new(())),
             },
         );
         drop(live);
@@ -208,7 +196,7 @@ impl Connections {
             if entry.config == *config {
                 entry.used = Instant::now();
                 return Ok(match &entry.slot {
-                    Slot::Ready(conn) => Found::Ready(conn.clone(), entry.mounting.clone()),
+                    Slot::Ready(conn) => Found::Ready(conn.clone()),
                     Slot::Building(build) => Found::Building(build.clone(), entry.build),
                 });
             }
@@ -224,50 +212,12 @@ impl Connections {
                 build: id,
                 slot: Slot::Building(build.clone()),
                 used: Instant::now(),
-                mounting: Arc::new(tokio::sync::Mutex::new(())),
             },
         );
         drop(live);
         drop_later(stale);
 
         Ok(Found::Building(build, id))
-    }
-
-    /// `conn` for `config` after the check every use of a mounted remote
-    /// gets: mounted again if someone unmounted it, and rebuilt if it came
-    /// back somewhere else.
-    async fn checked(
-        &self,
-        config: &RemoteConfig,
-        conn: Conn,
-        mounting: Arc<tokio::sync::Mutex<()>>,
-    ) -> Result<Conn> {
-        if !config.capabilities().needs_mount {
-            return Ok(conn);
-        }
-
-        let root = {
-            let _mounting = mounting.lock().await;
-            let config = config.clone();
-            tauri::async_runtime::spawn_blocking(move || options::mount_root(&config))
-                .await
-                .map_err(join_error)??
-        };
-
-        if root.as_deref() == conn.mount() {
-            return Ok(conn);
-        }
-
-        // Another caller may have rebuilt it already; only this one goes.
-        let old = self.live.lock().ok().and_then(|mut live| {
-            let same = live
-                .get(&config.id)
-                .is_some_and(|entry| matches!(&entry.slot, Slot::Ready(live) if live.same(&conn)));
-            same.then(|| live.remove(&config.id)).flatten()
-        });
-        drop_later(old);
-        drop_later(Some(conn));
-        Box::pin(self.connection(config)).await
     }
 
     /// Drops the connection to the remote `id`, if there is one.

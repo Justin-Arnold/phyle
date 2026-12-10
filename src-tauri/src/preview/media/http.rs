@@ -1,6 +1,7 @@
 //! The media server's HTTP side: one request per connection, answered with the
 //! whole file, a byte range, a CORS preflight, or a plain-text error. Every
-//! response closes the connection.
+//! response closes the connection. A remote file is read through its
+//! provider, from the request's own thread.
 
 use std::fmt::Display;
 use std::fs::File;
@@ -14,7 +15,8 @@ use std::thread;
 use tauri::http::StatusCode;
 
 use super::mime;
-use super::server::Registry;
+use super::remote::{self, RemoteFile};
+use super::server::{Registry, Source};
 
 /// Requests bigger than this are read no further.
 const REQUEST_MAX: usize = 64 * 1024;
@@ -131,24 +133,78 @@ fn answer(mut stream: TcpStream, token: &str, registry: &Mutex<Registry>) {
         return;
     };
 
-    if let Err(error) = send_file(&mut stream, &request, &file.path) {
-        eprintln!(
+    let sent = match &file.source {
+        Source::Local(path) => send_local(&mut stream, &request, path),
+        Source::Remote(remote) => send_remote(&mut stream, &request, remote),
+    };
+
+    match sent {
+        // The player stopped listening, as it does when it seeks.
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+            ) => {}
+        Err(error) => eprintln!(
             "Unable to stream media preview {}: {error}",
-            file.path.display()
-        );
+            file.describe()
+        ),
+        Ok(()) => {}
     }
 }
 
-/// Sends the file at `path`, whole or the range asked for; a `HEAD` request
-/// gets the headers only. An empty file is sent whole whatever range was
-/// asked for; a range that can't be met gets 416.
-fn send_file(stream: &mut TcpStream, request: &Request, path: &Path) -> io::Result<()> {
+/// Sends the file at `path`, as [`send_head`] says.
+fn send_local(stream: &mut TcpStream, request: &Request, path: &Path) -> io::Result<()> {
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
-    let content_type = mime::content_type(path);
 
+    let Some(span) = send_head(stream, request, len, mime::content_type(path))? else {
+        return Ok(());
+    };
+
+    file.seek(SeekFrom::Start(*span.start()))?;
+    io::copy(&mut file.take(span.end() - span.start() + 1), stream).map(drop)
+}
+
+/// Sends a remote file through its provider, as [`send_head`] says. The file
+/// is opened before anything is sent, so a failure gets a 502 rather than a
+/// response cut short.
+fn send_remote(
+    stream: &mut TcpStream,
+    request: &Request,
+    file: &Arc<RemoteFile>,
+) -> io::Result<()> {
+    tauri::async_runtime::block_on(async {
+        let reader = match file.reader().await {
+            Ok(reader) => reader,
+            Err(error) => {
+                send_error(stream, StatusCode::BAD_GATEWAY, &error.message)?;
+                return Err(io::Error::other(error.message));
+            }
+        };
+
+        let sent = match send_head(stream, request, file.size, mime::content_type(file.name())) {
+            Ok(Some(span)) => remote::copy(reader.as_ref(), span, stream).await,
+            other => other.map(drop),
+        };
+        file.keep(reader);
+        sent
+    })
+}
+
+/// Sends the head for a file of `len` bytes and returns the bytes to send
+/// after it: the whole file, or the range asked for. A `HEAD` request gets
+/// the head only, an empty file is sent whole whatever range was asked for,
+/// and a range that can't be met gets 416.
+fn send_head(
+    stream: &mut TcpStream,
+    request: &Request,
+    len: u64,
+    content_type: &str,
+) -> io::Result<Option<RangeInclusive<u64>>> {
     if len == 0 {
-        return stream.write_all(media_head(StatusCode::OK, content_type, 0, None).as_bytes());
+        stream.write_all(media_head(StatusCode::OK, content_type, 0, None).as_bytes())?;
+        return Ok(None);
     }
 
     let (status, span, content_range) = match request.range.as_deref() {
@@ -158,7 +214,10 @@ fn send_file(stream: &mut TcpStream, request: &Request, path: &Path) -> io::Resu
                 let content_range = format!("bytes {}-{}/{len}", span.start(), span.end());
                 (StatusCode::PARTIAL_CONTENT, span, Some(content_range))
             }
-            None => return stream.write_all(unsatisfiable(len).as_bytes()),
+            None => {
+                stream.write_all(unsatisfiable(len).as_bytes())?;
+                return Ok(None);
+            }
         },
     };
     let length = span.end() - span.start() + 1;
@@ -166,16 +225,7 @@ fn send_file(stream: &mut TcpStream, request: &Request, path: &Path) -> io::Resu
     stream
         .write_all(media_head(status, content_type, length, content_range.as_deref()).as_bytes())?;
 
-    if request.method == "HEAD" {
-        return Ok(());
-    }
-
-    file.seek(SeekFrom::Start(*span.start()))?;
-
-    match io::copy(&mut file.take(length), stream) {
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-        copied => copied.map(drop),
-    }
+    Ok((request.method != "HEAD").then_some(span))
 }
 
 /// The first byte range of a `Range` header, clamped to a file of `len`

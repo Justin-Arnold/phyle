@@ -124,7 +124,7 @@ describe('readAddress', () => {
 
 describe('checking the fields', () => {
   it('asks for the required fields', () => {
-    expect(serviceProblems('smb', form({}))).toEqual({ host: 'Server is needed.', share: 'Share is needed.' });
+    expect(serviceProblems('smb', form({}))).toEqual({ host: 'Server is needed.' });
     expect(Object.keys(serviceProblems('b2', form({})))).toEqual(['bucket', 'bucketId', 'keyId', 'applicationKey']);
     expect(Object.keys(serviceProblems('s3', form({})))).toEqual(['bucket', 'region']);
     expect(Object.keys(serviceProblems('swift', form({})))).toEqual(['endpoint', 'container']);
@@ -180,13 +180,18 @@ describe('checking the fields', () => {
     expect(serviceProblems('sftp', form({ host: 'host', signIn: 'password', password: 'pw', keyFile: 'id' }))).toEqual({});
   });
 
+  it('takes an SMB server alone, but not a folder without its share', () => {
+    expect(serviceProblems('smb', form({ host: '10.0.0.20' }))).toEqual({});
+    expect(serviceProblems('smb', form({ host: 'nas', folder: 'photos' }))).toEqual({ share: 'Choose a share for the folder.' });
+  });
+
   it('wants both S3 keys or neither', () => {
     expect(serviceProblems('s3', form({ bucket: 'b', region: 'r', accessKeyId: 'id' })).secretAccessKey).toMatch(/secret access key too/);
     expect(serviceProblems('s3', form({ bucket: 'b', region: 'r', secretAccessKey: 's' })).accessKeyId).toMatch(/access key ID too/);
   });
 
   it('puts an address’s missing parts on the address', () => {
-    expect(formProblems('address', form({ address: 'smb://nas' }))).toEqual({ address: 'Share is needed. Write the address as in smb://nas/share.' });
+    expect(formProblems('address', form({ address: 'smb://nas' }))).toEqual({});
     expect(formProblems('address', form({ address: 's3://bucket' }))).toEqual({ address: 'S3 needs more than an address. Choose S3 to fill in the rest.' });
     expect(formProblems('address', form({ address: 'sftp://host', password: 'pw' }))).toEqual({});
     expect(formProblems('address', form({ address: 'smb://nas/media' }))).toEqual({});
@@ -327,7 +332,17 @@ describe('buildRemote', () => {
     expect(built('smb', { host: 'nas', share: 'media' }, '  Music  ', ['music'])).toMatchObject({ id: 'music-2', name: 'Music' });
   });
 
+  it('builds an SMB server alone, named after it', () => {
+    expect(built('smb', { host: '10.0.0.20', username: 'justin', password: 'pw' })).toEqual({
+      id: '10-0-0-20',
+      name: '10.0.0.20',
+      scheme: 'smb',
+      root: null,
+      options: { endpoint: 'smb://10.0.0.20', username: 'justin', password: 'pw' },
+    });
+  });
+
   it('gives the problems instead when there are any', () => {
-    expect(buildRemote('smb', form({ host: 'nas' }), '', new Set())).toEqual({ ok: false, problems: { share: 'Share is needed.' } });
+    expect(buildRemote('smb', form({ host: 'nas', folder: 'photos' }), '', new Set())).toEqual({ ok: false, problems: { share: 'Choose a share for the folder.' } });
   });
 });

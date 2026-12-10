@@ -2,21 +2,19 @@
 //! ahead, and a file being written with its writes in flight together.
 
 use std::collections::VecDeque;
-use std::ops::Range;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use bytes::{Bytes, BytesMut};
+use bytes::Bytes;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::rawsession::PendingWrite;
 use russh_sftp::protocol::{SftpHandle, StatusCode};
-use tokio::sync::Mutex;
-use tokio::task::JoinHandle;
 
 use super::connect::Channel;
 use super::sftp_error;
 use crate::error::{ErrorKind, Result};
-use crate::provider::{ReadFile, WriteFile};
+use crate::provider::read_ahead::{self, ReadAhead};
+use crate::provider::WriteFile;
 
 /// The most reads or writes one file keeps in flight.
 const MOST_IN_FLIGHT: usize = 16;
@@ -69,180 +67,57 @@ impl Drop for OpenDir {
     }
 }
 
-/// A read sent to the server.
-struct Asked {
-    offset: u64,
-    len: u32,
-    reply: JoinHandle<std::result::Result<Vec<u8>, SftpError>>,
-}
-
-impl Asked {
-    /// The bytes it got; empty at the end of the file.
-    async fn bytes(self) -> std::result::Result<Vec<u8>, SftpError> {
-        match self.reply.await {
-            Ok(Ok(data)) => Ok(data),
-            Ok(Err(SftpError::Status(status))) if status.status_code == StatusCode::Eof => {
-                Ok(Vec::new())
-            }
-            Ok(Err(error)) => Err(error),
-            Err(error) => Err(SftpError::IO(error.to_string())),
-        }
-    }
-}
-
-struct ReadState {
-    /// Where the next byte handed out starts.
-    position: u64,
-    /// Bytes already read from `position` on.
-    held: Bytes,
-    /// Reads in flight, in order, starting at `position + held.len()`.
-    asked: VecDeque<Asked>,
-    /// How many reads to keep in flight beyond what's asked for: none for a
-    /// first read, doubling while reads follow on, up to [`MOST_IN_FLIGHT`].
-    ahead: usize,
-    /// The file ended at this offset.
-    end: Option<u64>,
-}
-
-impl ReadState {
-    fn reset(&mut self, position: u64) {
-        for asked in self.asked.drain(..) {
-            asked.reply.abort();
-        }
-        self.position = position;
-        self.held = Bytes::new();
-        self.ahead = 0;
-        self.end = None;
-    }
-
-    /// Where the next read to send starts.
-    fn next_offset(&self) -> u64 {
-        match self.asked.back() {
-            Some(asked) => asked.offset + u64::from(asked.len),
-            None => self.position + self.held.len() as u64,
-        }
-    }
-}
-
-/// A file open for reading, read ahead while reads follow on from each
-/// other. A read anywhere else starts again from there.
-pub struct Reader {
+/// An open file's pieces, read with SFTP reads. The handle is closed when
+/// the last read in flight is done with it.
+pub struct Pieces {
     channel: Arc<Channel>,
     handle: SftpHandle,
     uri: String,
-    state: Mutex<ReadState>,
 }
 
-impl Reader {
-    pub fn new(channel: Arc<Channel>, handle: SftpHandle, uri: String) -> Self {
-        Self {
-            channel,
-            handle,
-            uri,
-            state: Mutex::new(ReadState {
-                position: 0,
-                held: Bytes::new(),
-                asked: VecDeque::new(),
-                ahead: 0,
-                end: None,
-            }),
-        }
-    }
+/// A file open for reading, read ahead while reads follow on.
+pub type Reader = ReadAhead<Pieces>;
 
-    /// Sends reads until `count` are in flight or the file's end is passed.
-    fn ask(&self, state: &mut ReadState, count: usize) {
-        while state.asked.len() < count {
-            let offset = state.next_offset();
-            if state.end.is_some_and(|end| offset >= end) {
-                break;
-            }
-            let len = self.channel.read_len;
-            let channel = self.channel.clone();
-            let handle = self.handle.clone();
-            let reply = tokio::spawn(async move {
-                channel
-                    .raw
-                    .read(handle, offset, len)
-                    .await
-                    .map(|data| data.data)
-            });
-            state.asked.push_back(Asked { offset, len, reply });
-        }
+impl Pieces {
+    /// The reader for the open file `handle`.
+    pub fn reader(channel: Arc<Channel>, handle: SftpHandle, uri: String) -> Reader {
+        let uri_for_reader = uri.clone();
+        ReadAhead::new(
+            Self {
+                channel,
+                handle,
+                uri,
+            },
+            uri_for_reader,
+            MOST_IN_FLIGHT,
+        )
     }
 }
 
 #[async_trait]
-impl ReadFile for Reader {
-    async fn read(&self, range: Range<u64>) -> Result<Bytes> {
-        let mut state = self.state.lock().await;
-        if range.start == state.position {
-            state.ahead = (state.ahead * 2).clamp(1, MOST_IN_FLIGHT);
-        } else {
-            state.reset(range.start);
-        }
-        let wanted = range.end.saturating_sub(range.start) as usize;
-        let mut out = BytesMut::with_capacity(wanted);
+impl read_ahead::Pieces for Pieces {
+    fn piece_len(&self) -> u32 {
+        self.channel.read_len
+    }
 
-        while out.len() < wanted {
-            if !state.held.is_empty() {
-                let take = state.held.len().min(wanted - out.len());
-                out.extend_from_slice(&state.held.split_to(take));
-                state.position += take as u64;
-                continue;
+    async fn read_at(&self, offset: u64, len: u32) -> Result<Bytes> {
+        match self
+            .channel
+            .raw
+            .read(self.handle.clone(), offset, len)
+            .await
+        {
+            Ok(data) => Ok(Bytes::from(data.data)),
+            Err(SftpError::Status(status)) if status.status_code == StatusCode::Eof => {
+                Ok(Bytes::new())
             }
-            if state.end.is_some_and(|end| state.position >= end) {
-                break;
-            }
-
-            // Enough reads for the rest of this one, and the read-ahead.
-            let rest = (wanted - out.len()).div_ceil(self.channel.read_len as usize);
-            let count = (rest + state.ahead).clamp(1, MOST_IN_FLIGHT);
-            self.ask(&mut state, count);
-            let Some(asked) = state.asked.pop_front() else {
-                break;
-            };
-            let (offset, len) = (asked.offset, asked.len);
-            let data = match asked.bytes().await {
-                Ok(data) => data,
-                Err(error) => {
-                    let position = state.position;
-                    state.reset(position);
-                    return Err(sftp_error(ErrorKind::RemoteFailed, &error).at(&self.uri));
-                }
-            };
-            if data.is_empty() {
-                // The end of the file: what's in flight past it is empty too.
-                for asked in state.asked.drain(..) {
-                    asked.reply.abort();
-                }
-                state.end = Some(offset);
-                break;
-            }
-            let got = data.len() as u64;
-            state.held = Bytes::from(data);
-            if got < u64::from(len) {
-                // A short read: the reads after it start in the wrong place.
-                for asked in state.asked.drain(..) {
-                    asked.reply.abort();
-                }
-            }
+            Err(error) => Err(sftp_error(ErrorKind::RemoteFailed, &error).at(&self.uri)),
         }
-
-        let ahead = state.ahead;
-        if ahead > 0 {
-            self.ask(&mut state, ahead);
-        }
-        Ok(out.freeze())
     }
 }
 
-impl Drop for Reader {
+impl Drop for Pieces {
     fn drop(&mut self) {
-        if let Ok(mut state) = self.state.try_lock() {
-            for asked in state.asked.drain(..) {
-                asked.reply.abort();
-            }
-        }
         close_later(&self.channel, self.handle.clone());
     }
 }

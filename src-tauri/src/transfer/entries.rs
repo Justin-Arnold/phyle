@@ -8,7 +8,7 @@ use super::archive_side;
 use crate::archive;
 use crate::backend;
 use crate::copier::Symlinks;
-use crate::error::{Error, ErrorKind, Result};
+use crate::error::{Error, Result};
 use crate::jobs;
 use crate::location::Location;
 use crate::model::EntryDetails;
@@ -108,8 +108,8 @@ pub async fn chmod(
         return at.provider().chmod(at.inner(), mode, recursive).await;
     }
 
-    // A mounted remote (fs, SMB) has a real local path,
-    // changed locally, so recursion and sudo work there too.
+    // A local-folder remote has a real local path, changed locally, so
+    // recursion and sudo work there too.
     if let Some(local) = at.provider().local_path(at.inner()) {
         let local = local.to_string_lossy().into_owned();
         let result = backend::run(sudo_password, move |fs| fs.chmod(&local, mode, recursive)).await;
@@ -122,16 +122,9 @@ pub async fn chmod(
         return result;
     }
 
-    // SFTP has no mount, and its SETSTAT changes one item only.
-    if recursive {
-        return Err(Error::new(
-            ErrorKind::Unsupported,
-            "Recursive permission changes aren't available over SFTP.",
-        )
-        .at(path));
-    }
-
-    at.provider().chmod(at.inner(), mode, false).await?;
+    // Other remotes change permissions themselves if they can: SFTP one
+    // item at a time, SMB not at all.
+    at.provider().chmod(at.inner(), mode, recursive).await?;
     at.forget();
     Ok(())
 }

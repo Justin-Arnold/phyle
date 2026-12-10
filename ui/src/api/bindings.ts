@@ -1161,7 +1161,6 @@ export type RemoteCaps = {
 	hasOwnerGroup: boolean,
 	hasSymlinks: boolean,
 	isMountBacked: boolean,
-	needsMount: boolean,
 };
 
 export type RemoteConfig = RemoteConfig_Serialize | RemoteConfig_Deserialize;
@@ -1225,12 +1224,14 @@ export type RemoteRelease = RemoteRelease_Serialize | RemoteRelease_Deserialize;
 
 export type RemoteRelease_Deserialize = {
 	id: string,
+	/**  Whether its connection was let go. */
 	released: boolean,
 	message?: string | null,
 };
 
 export type RemoteRelease_Serialize = {
 	id: string,
+	/**  Whether its connection was let go. */
 	released: boolean,
 	message: string | null,
 };

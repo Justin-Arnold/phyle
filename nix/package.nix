@@ -13,10 +13,21 @@
   sqlite,
   zstd,
   cacert,
+  samba,
+  uid_wrapper,
+  nss_wrapper,
 }:
 
 let
   root = ../.;
+
+  # The SMB provider's tests run a Samba server of their own, as the test's
+  # own user under uid_wrapper and nss_wrapper. The dev shell sets these too.
+  smbTests = {
+    PHYLE_TEST_SAMBA = "${samba}";
+    PHYLE_TEST_UID_WRAPPER = "${uid_wrapper}/lib/libuid_wrapper.so";
+    PHYLE_TEST_NSS_WRAPPER = "${nss_wrapper}/lib/libnss_wrapper.so";
+  };
 in
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "phyle";
@@ -76,7 +87,10 @@ rustPlatform.buildRustPackage (finalAttrs: {
   # the build sandbox has none.
   preCheck = ''
     export SSL_CERT_FILE=${cacert}/etc/ssl/certs/ca-bundle.crt
-  '';
+  ''
+  + lib.concatStrings (lib.mapAttrsToList (name: value: "export ${name}=${value}\n") smbTests);
+
+  passthru = { inherit smbTests; };
 
   meta = {
     description = "A dual-pane file manager for Linux";

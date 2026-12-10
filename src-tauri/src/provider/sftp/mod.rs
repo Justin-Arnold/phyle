@@ -31,7 +31,7 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::model::{Entry, EntryDetails, EntryKind};
 use crate::remote::{remote_root_uri, uri_for, RemoteConfig};
 use connect::{Channel, Connection};
-use files::{OpenDir, Reader, Writer};
+use files::{OpenDir, Pieces, Writer};
 use known_hosts::HostKeys;
 use target::{Settings, Target};
 
@@ -654,7 +654,7 @@ impl Provider for Sftp {
             })
             .await
             .map_err(|failure| self.fault(ErrorKind::RemoteFailed, inner, failure))?;
-        Ok(Box::new(Reader::new(channel, handle, self.uri(inner))))
+        Ok(Box::new(Pieces::reader(channel, handle, self.uri(inner))))
     }
 
     async fn open_write(&self, inner: &str, if_absent: bool) -> Result<Box<dyn WriteFile>> {

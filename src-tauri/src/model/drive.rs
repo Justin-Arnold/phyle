@@ -34,7 +34,6 @@ pub struct RemoteCaps {
     pub has_owner_group: bool,
     pub has_symlinks: bool,
     pub is_mount_backed: bool,
-    pub needs_mount: bool,
 }
 
 /// The last known connection state of a remote.

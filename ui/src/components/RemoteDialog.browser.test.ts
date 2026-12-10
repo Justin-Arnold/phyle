@@ -31,7 +31,6 @@ const CAPS: RemoteCaps = {
   hasOwnerGroup: true,
   hasSymlinks: true,
   isMountBacked: true,
-  needsMount: true,
 };
 
 let calls: Call[];
@@ -168,6 +167,27 @@ describe('Connect to Server', () => {
     expect(order.lastIndexOf('drives_list')).toBeGreaterThan(order.indexOf('remote_save'));
   });
 
+  it('connects to an SMB server alone, named after it', async () => {
+    useRemoteDialog().open();
+    await pick('SMB');
+    await fill('remote-smb-host', '10.0.0.20');
+    await fill('remote-smb-username', 'justin');
+    await fill('remote-smb-password', 'hunter2');
+    expect(field('remote-name')?.placeholder).toBe('10.0.0.20');
+    expect(dialog()?.textContent).toContain('Leave empty for all the server’s shares.');
+
+    await click(buttonNamed('Connect'));
+    await expect.poll(() => callsOf('remote_save').length).toBe(1);
+    expect(callsOf('remote_save')[0]?.config).toEqual({
+      id: '10-0-0-20',
+      name: '10.0.0.20',
+      scheme: 'smb',
+      root: null,
+      options: { endpoint: 'smb://10.0.0.20', username: 'justin', password: 'hunter2' },
+    });
+    await expect.poll(() => usePane('left').location).toBe('remote://10-0-0-20/');
+  });
+
   it('reads a typed address into its provider', async () => {
     useRemoteDialog().open();
     await fill('remote-address-address', 'smb://justin@nas/media/photos');
@@ -197,8 +217,9 @@ describe('Connect to Server', () => {
     useRemoteDialog().open();
     await pick('SMB');
     await fill('remote-smb-host', 'nas');
+    await fill('remote-smb-folder', 'photos');
     await click(buttonNamed('Connect'));
-    await expect.poll(() => dialog()?.textContent ?? '').toContain('Share is needed.');
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('Choose a share for the folder.');
     expect(document.activeElement?.id).toBe('remote-smb-share');
     expect(field('remote-smb-share')?.getAttribute('aria-invalid')).toBe('true');
     expect(callsOf('remote_save')).toEqual([]);

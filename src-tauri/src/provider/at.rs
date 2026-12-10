@@ -364,7 +364,7 @@ impl<'a> At<'a> {
             .at(self.uri()));
         }
 
-        // Under `phyle-remote-open`, where the media server clears up.
+        // Under `phyle-remote-open`. Nothing clears these up yet.
         let folder = std::env::temp_dir().join("phyle-remote-open").join(format!(
             "{}-{}",
             std::process::id(),

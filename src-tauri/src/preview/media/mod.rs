@@ -3,6 +3,7 @@
 
 mod http;
 mod mime;
+mod remote;
 mod server;
 
 use std::fs;
@@ -16,6 +17,7 @@ use crate::remote::{RemoteRef, Remotes};
 
 pub use server::MediaServer;
 
+use remote::RemoteFile;
 use server::MediaFile;
 
 /// The most a media preview reads.
@@ -42,17 +44,26 @@ pub async fn bytes(remotes: &Remotes, path: String, max_bytes: Option<u64>) -> R
 }
 
 /// A `http://127.0.0.1` URL the webview can stream `path` from. A file on a
-/// remote mounted on this machine, such as an SMB share, is read where it
-/// is; one on any other remote is downloaded first.
+/// remote is read through the remote's provider as it's played, or in place
+/// when the remote is a folder on this machine.
 pub async fn stream_url(server: &MediaServer, remotes: &Remotes, path: String) -> Result<String> {
     if let Some(remote) = RemoteRef::parse(&path) {
         let remote_id = remote.remote.clone();
-        let at = provider::open_remote(remotes, remote, Role::Browse).await?;
-        if let Some(mounted) = at.provider().local_path(at.inner()) {
-            return server.publish(MediaFile::mounted(remote_id, mounted));
+        let at = provider::open_remote(remotes, remote.clone(), Role::Browse).await?;
+        if let Some(local) = at.provider().local_path(at.inner()) {
+            return server.publish(MediaFile::on_disk(remote_id, local));
         }
-        let download = at.materialize().await?;
-        return server.publish(MediaFile::downloaded(remote_id, download));
+
+        let stat = at
+            .provider()
+            .stat(at.inner())
+            .await
+            .map_err(|error| error.at(remote.uri()))?;
+        if !stat.is_file() {
+            return Err(not_a_file_at(remote.uri()));
+        }
+        let file = RemoteFile::new(remotes.opener(&remote_id)?, remote, stat.size);
+        return server.publish(MediaFile::remote(remote_id, file));
     }
 
     server.publish(MediaFile::local(paths::expand(&path)?))
@@ -81,11 +92,15 @@ fn read_whole(path: &str, max_bytes: u64) -> Result<Vec<u8>> {
 }
 
 fn not_a_file(path: &Path) -> Error {
+    not_a_file_at(path.to_string_lossy().into_owned())
+}
+
+fn not_a_file_at(path: String) -> Error {
     Error::new(
         ErrorKind::NotAFile,
         "Media preview is available for files only.",
     )
-    .at(path.to_string_lossy().into_owned())
+    .at(path)
 }
 
 fn too_large(path: String) -> Error {

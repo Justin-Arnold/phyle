@@ -212,7 +212,7 @@ export class FakeBackend {
       isMounted: true,
       isEncrypted: false,
       needsUnlock: false,
-      capabilities: { canRead: true, canWrite: true, canCreateFolders: true, canRename: true, canDelete: true, canRecursiveDelete: true, canServerSideCopy: false, canStreamMedia: false, canSearchFilenames: false, canSearchContent: false, hasPosixPermissions: false, hasOwnerGroup: false, hasSymlinks: false, isMountBacked: true },
+      capabilities: { canRead: true, canWrite: true, canCreateFolders: true, canRename: true, canDelete: true, canRecursiveDelete: true, canServerSideCopy: false, canStreamMedia: false, canSearchFilenames: false, canSearchContent: false, hasPosixPermissions: false, hasOwnerGroup: false, hasSymlinks: false, isMountBacked: false },
       health: { status: 'unknown', message: null, checkedAt: null },
     };
   }

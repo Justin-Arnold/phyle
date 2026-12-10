@@ -49,6 +49,8 @@ tokio = { version = "1", features = ["sync", "time", "process", "net", "io-util"
 # Native SFTP: the client, and the server for its tests.
 russh = "0.66"
 russh-sftp = "4.0"
+# Native SMB. Pinned exactly: its releases change the API often.
+smb2 = "=0.44.0"
 # Hashed names in known_hosts.
 hmac = "0.12"
 sha1 = "0.10"

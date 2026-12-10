@@ -5,9 +5,9 @@
 //
 // What the backend reads from a remote's options (src-tauri/src/remote/):
 //
-// - SMB, scheme `smb`: `endpoint` (smb://server[:port]/share), `username`,
-//   `password` and `domain`. `root` is a folder inside the share. gio mounts
-//   the share.
+// - SMB, scheme `smb`: `endpoint` (smb://server[:port][/share]), `username`,
+//   `password` and `domain`. Without a share the remote is the whole server,
+//   its shares the folders at its top. `root` is a folder inside the share.
 // - SFTP, scheme `sftp`: `endpoint` (ssh://host), `port`, `user`, and `auth`,
 //   how it signs in: `ssh` as `ssh` would with ~/.ssh/config, `password`
 //   with `password`, `key` with the key file `key` and its `passphrase`, or
@@ -165,7 +165,7 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     detail: 'Windows and NAS shares',
     fields: [
       field('host', 'Server', { required: true, placeholder: 'nas.local' }),
-      field('share', 'Share', { required: true, placeholder: 'media' }),
+      field('share', 'Share', { placeholder: 'media', hint: 'Leave empty for all the server’s shares.' }),
       field('folder', 'Folder', { placeholder: 'photos/2024', hint: 'A folder inside the share to open at.' }),
       field('username', 'Username', { hint: 'Leave empty to connect as a guest.' }),
       password,
@@ -456,7 +456,7 @@ export function readAddress(text: string): AddressReading {
     case 'smb':
     case 'cifs': {
       const values: Partial<FormValues> = { host, share: parts[0] ?? '', folder: parts.slice(1).join('/'), ...login(url) };
-      // GVFS writes a domain into the user as DOMAIN;user.
+      // Some programs write a domain into the user as DOMAIN;user.
       const [domain, user] = (values.username ?? '').split(';', 2);
       if (user !== undefined && domain !== undefined) {
         values.domain = domain;
@@ -616,6 +616,10 @@ export function serviceProblems(provider: ServiceId, values: FormValues): Proble
   const typedPort = splitServer(values.host)?.port ?? '';
   if (typedPort !== '' && filled('port') && Number(typedPort) !== Number(values.port.trim()) && !problems.host) {
     problems.host = `The port here is ${typedPort}, but Port says ${values.port.trim()}.`;
+  }
+  // A folder opens inside a share, so a server alone has none.
+  if (provider === 'smb' && filled('folder') && !filled('share')) {
+    problems.share ??= 'Choose a share for the folder.';
   }
   if (provider === 's3' && filled('accessKeyId') !== filled('secretAccessKey')) {
     if (filled('accessKeyId')) {
@@ -785,7 +789,7 @@ function serviceConfig(provider: ServiceId, values: FormValues): Pick<RemoteConf
         scheme: 'smb',
         root: innerFolder(v.folder),
         options: options([
-          ['endpoint', `smb://${hostPort(v)}/${encodeURIComponent(v.share)}`],
+          ['endpoint', v.share === '' ? `smb://${hostPort(v)}` : `smb://${hostPort(v)}/${encodeURIComponent(v.share)}`],
           ['username', user],
           ['password', secret(v.password)],
           ['domain', domain],

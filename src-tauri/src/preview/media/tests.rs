@@ -4,8 +4,15 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use bytes::Bytes;
 
 use super::*;
+use crate::model::EntryDetails;
+use crate::provider::{Listing, Provider, ReadFile};
 
 pub(super) fn temp_root(label: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("phyle-preview-{label}-{}", paths::nonce(10)));
@@ -17,35 +24,78 @@ fn path_str(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// A started media server serving one temporary file.
+/// A started media server serving one file.
 pub(super) struct LiveServer {
     pub state: MediaServer,
     pub port: u16,
     pub token: String,
     /// The path part of the file's URL.
     pub preview_path: String,
-    file: PathBuf,
+    /// The temporary file served, for a local one.
+    file: Option<PathBuf>,
+    /// The remote file served, for a remote one.
+    pub fake: Option<Arc<Fake>>,
 }
 
 impl Drop for LiveServer {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.file);
+        if let Some(file) = &self.file {
+            let _ = fs::remove_file(file);
+        }
     }
 }
 
-/// Serves `contents` as a file with `extension`, or `None` where the sandbox
-/// forbids listening.
+/// Serves `contents` as a local file with `extension`, or `None` where the
+/// sandbox forbids listening.
 pub(super) fn live_server(contents: &[u8], extension: &str) -> Option<LiveServer> {
     let file = std::env::temp_dir().join(format!("phyle-media-{}.{extension}", paths::nonce(10)));
     fs::write(&file, contents).expect("write test media file");
+    serve(MediaFile::local(file.clone()), Some(file), None)
+}
+
+/// Serves `contents` as a file with `extension` on the remote `fake`, read
+/// through its provider.
+pub(super) fn live_remote(contents: &[u8], extension: &str) -> Option<LiveServer> {
+    live_fake(Fake::new(contents), extension)
+}
+
+pub(super) fn live_fake(fake: Fake, extension: &str) -> Option<LiveServer> {
+    let fake = Arc::new(fake);
+    let at = RemoteRef {
+        remote: "fake".to_string(),
+        inner: format!("media/movie.{extension}"),
+    };
+    let size = fake.contents.len() as u64;
+    let file = RemoteFile::new(fake.clone(), at, size);
+    serve(
+        MediaFile::remote("fake".to_string(), file),
+        None,
+        Some(fake),
+    )
+}
+
+/// The same `contents` served from a local file and from a remote one.
+pub(super) fn local_and_remote(contents: &[u8], extension: &str) -> Vec<LiveServer> {
+    [
+        live_server(contents, extension),
+        live_remote(contents, extension),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn serve(media: MediaFile, file: Option<PathBuf>, fake: Option<Arc<Fake>>) -> Option<LiveServer> {
     let state = MediaServer::default();
-    let url = match state.publish(MediaFile::local(file.clone())) {
+    let url = match state.publish(media) {
         Ok(url) => url,
         Err(error)
             if error.kind == ErrorKind::MediaServer
                 && error.message.contains("Operation not permitted") =>
         {
-            let _ = fs::remove_file(&file);
+            if let Some(file) = &file {
+                let _ = fs::remove_file(file);
+            }
             return None;
         }
         Err(error) => panic!("create stream URL: {error:?}"),
@@ -66,7 +116,109 @@ pub(super) fn live_server(contents: &[u8], extension: &str) -> Option<LiveServer
         token,
         preview_path: parsed.path().to_string(),
         file,
+        fake,
     })
+}
+
+/// A remote file held in memory, counting the readers opened and closed.
+pub(super) struct Fake {
+    pub contents: Bytes,
+    pub opened: AtomicUsize,
+    pub closed: Arc<AtomicUsize>,
+    /// Refuse to open the file.
+    pub refuse: bool,
+}
+
+impl Fake {
+    pub fn new(contents: &[u8]) -> Self {
+        Self {
+            contents: Bytes::copy_from_slice(contents),
+            opened: AtomicUsize::new(0),
+            closed: Arc::new(AtomicUsize::new(0)),
+            refuse: false,
+        }
+    }
+
+    pub fn opened(&self) -> usize {
+        self.opened.load(Ordering::SeqCst)
+    }
+
+    pub fn closed(&self) -> usize {
+        self.closed.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl remote::Reach for Arc<Fake> {
+    async fn provider(&self) -> Result<Arc<dyn Provider>> {
+        Ok(self.clone())
+    }
+}
+
+#[async_trait]
+impl Provider for Fake {
+    fn uri(&self, inner: &str) -> String {
+        format!("remote://fake/{inner}")
+    }
+
+    async fn list(&self, inner: &str) -> Result<Listing<'_>> {
+        Err(self.unsupported("Listing", inner))
+    }
+
+    async fn details(&self, inner: &str) -> Result<EntryDetails> {
+        Err(self.unsupported("Reading an item's details", inner))
+    }
+
+    async fn create_folder(&self, inner: &str) -> Result<()> {
+        Err(self.unsupported("Making a folder", inner))
+    }
+
+    async fn create_file(&self, inner: &str) -> Result<()> {
+        Err(self.unsupported("Making a file", inner))
+    }
+
+    async fn rename(&self, from: &str, _to: &str) -> Result<()> {
+        Err(self.unsupported("Renaming", from))
+    }
+
+    async fn delete(&self, inner: &str) -> Result<()> {
+        Err(self.unsupported("Deleting", inner))
+    }
+
+    async fn open_read(&self, inner: &str) -> Result<Box<dyn ReadFile>> {
+        if self.refuse {
+            return Err(
+                Error::new(ErrorKind::RemoteUnreachable, "The server went away.")
+                    .at(self.uri(inner)),
+            );
+        }
+        self.opened.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(FakeReader {
+            contents: self.contents.clone(),
+            closed: self.closed.clone(),
+        }))
+    }
+}
+
+struct FakeReader {
+    contents: Bytes,
+    closed: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl ReadFile for FakeReader {
+    async fn read(&self, range: std::ops::Range<u64>) -> Result<Bytes> {
+        let len = self.contents.len();
+        let start = (range.start as usize).min(len);
+        let end = (range.end as usize).min(len);
+        Ok(self.contents.slice(start..end))
+    }
+}
+
+impl Drop for FakeReader {
+    fn drop(&mut self) {
+        self.closed.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 /// Sends `request`, closes the writing side and returns the whole response.
@@ -126,7 +278,7 @@ fn media_preview_reads_whole_files_up_to_a_clamped_limit() {
 }
 
 #[test]
-fn a_file_on_a_mounted_remote_is_served_in_place_until_the_remote_goes() {
+fn a_file_on_a_local_folder_remote_is_served_in_place_until_the_remote_goes() {
     let root = temp_root("mounted-remote");
     let photo = root.join("photo.png");
     fs::write(&photo, b"\x89PNG").expect("write photo");
@@ -164,9 +316,12 @@ fn a_file_on_a_mounted_remote_is_served_in_place_until_the_remote_goes() {
             .lock()
             .expect("registry")
             .get(id)
-            .map(|file| file.path.clone()),
-        Some(photo.clone()),
-        "served from the mount, not from a download"
+            .map(|file| match &file.source {
+                server::Source::Local(path) => Some(path.clone()),
+                server::Source::Remote(_) => None,
+            }),
+        Some(Some(photo.clone())),
+        "served from the folder, not through the provider"
     );
 
     let released = server
@@ -174,10 +329,86 @@ fn a_file_on_a_mounted_remote_is_served_in_place_until_the_remote_goes() {
         .expect("release the remote");
     assert_eq!(released, 1);
     assert!(server.registry.lock().expect("registry").get(id).is_none());
-    assert!(
-        photo.exists(),
-        "releasing never deletes a file on the mount"
-    );
+    assert!(photo.exists(), "releasing never deletes the file");
 
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_video_on_an_smb_share_streams_through_one_open_handle() {
+    use crate::provider::smb::tests::server::{Server, PASSWORD, USER};
+
+    // Its own server: the handles counted are this test's alone.
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let folder = server.folder("one", "media");
+    let contents = (0..3_000_000_u32)
+        .map(|index| (index % 253) as u8)
+        .collect::<Vec<_>>();
+    fs::write(
+        server.share("one").join(&folder).join("clip.mp4"),
+        &contents,
+    )
+    .expect("write the clip");
+    let remotes = Remotes::default();
+    remotes
+        .register(crate::remote::RemoteConfig {
+            id: "nas".to_string(),
+            name: "NAS".to_string(),
+            scheme: "smb".to_string(),
+            root: None,
+            options: [
+                ("endpoint", format!("smb://{}/one", server.address())),
+                ("username", USER.to_string()),
+                ("password", PASSWORD.to_string()),
+            ]
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value))
+            .collect(),
+        })
+        .expect("register the remote");
+    let media = MediaServer::default();
+
+    let url = tauri::async_runtime::block_on(stream_url(
+        &media,
+        &remotes,
+        format!("remote://nas/{folder}/clip.mp4"),
+    ))
+    .expect("a stream URL");
+    let url = url::Url::parse(&url).expect("parse the URL");
+    let port = url.port().expect("a port");
+    let get = |range: &str| {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        stream
+            .write_all(
+                format!(
+                    "GET {} HTTP/1.1\r\nRange: bytes={range}\r\n\r\n",
+                    url.path()
+                )
+                .as_bytes(),
+            )
+            .expect("send the request");
+        let mut response = Vec::new();
+        stream
+            .read_to_end(&mut response)
+            .expect("read the response");
+        let split = response
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .expect("a head")
+            + 4;
+        response.split_off(split)
+    };
+
+    assert!(get("0-") == contents, "the whole clip arrives");
+    assert!(get("2000000-2099999") == contents[2_000_000..2_100_000]);
+    assert!(get("100-199") == contents[100..200]);
+    assert_eq!(server.open_files(), 1, "one handle serves every request");
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while server.open_files() > 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(server.open_files(), 0, "the handle closes once it's left");
 }

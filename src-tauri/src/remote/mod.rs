@@ -1,9 +1,7 @@
 //! Remotes: their registry and settings, and reading and writing their files
-//! through OpenDAL, native SFTP, or a local mount.
+//! through OpenDAL, or natively over SFTP and SMB.
 
-pub(crate) mod gio_mount;
 pub mod manage;
-pub mod smb;
 pub mod staging;
 
 use std::collections::{HashMap, HashSet};
@@ -19,9 +17,9 @@ use crate::model::{Drive, RemoteCaps, RemoteHealth};
 use crate::provider::recent::Recent;
 use crate::provider::registry::{self, Conn, Connections};
 use crate::provider::sftp::known_hosts::HostKeys;
+use crate::provider::smb::is_smb_scheme;
 use crate::provider::Role;
 use crate::provider::{transfer, Provider};
-use crate::remote::smb::{is_smb_scheme, unmount_smb};
 
 const REMOTE_PATH_PREFIX: &str = "remote://";
 #[derive(Debug, Default)]
@@ -30,7 +28,22 @@ pub struct Remotes {
     health: Mutex<HashMap<String, RemoteHealth>>,
     active_ids: Mutex<HashSet<String>>,
     recent: Recent,
-    connections: Connections,
+    connections: Arc<Connections>,
+}
+
+/// One remote's connection, reached when it's needed rather than held, so it
+/// still closes when it goes unused.
+#[derive(Clone)]
+pub struct Opener {
+    connections: Arc<Connections>,
+    config: RemoteConfig,
+}
+
+impl Opener {
+    /// The live provider for the remote, connecting if it has to.
+    pub async fn connect(&self, role: Role) -> Result<Arc<dyn Provider>> {
+        self.connections.connect(&self.config, role).await
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, specta::Type)]
@@ -61,6 +74,7 @@ pub struct RemoteInfo {
 #[serde(rename_all = "camelCase")]
 pub struct RemoteRelease {
     pub id: String,
+    /// Whether its connection was let go.
     pub released: bool,
     pub message: Option<String>,
 }
@@ -246,7 +260,9 @@ impl RemoteConfig {
 
     pub fn capabilities(&self) -> RemoteCaps {
         let scheme = self.scheme.to_ascii_lowercase();
-        let is_mount_backed = scheme == "fs" || is_smb_scheme(&scheme);
+        // A local folder, reached through OpenDAL's `fs` service.
+        let is_local = scheme == "fs";
+        let is_smb = is_smb_scheme(&scheme);
         let is_object_store = matches!(
             scheme.as_str(),
             "b2" | "dropbox" | "gdrive" | "memory" | "onedrive" | "s3" | "swift"
@@ -261,7 +277,8 @@ impl RemoteConfig {
             can_rename: !is_object_store,
             can_delete: true,
             can_recursive_delete: true,
-            can_server_side_copy: is_mount_backed
+            can_server_side_copy: is_local
+                || is_smb
                 || scheme == "s3"
                 || (is_webdav
                     && !self
@@ -272,11 +289,10 @@ impl RemoteConfig {
             can_stream_media: true,
             can_search_filenames: true,
             can_search_content: true,
-            has_posix_permissions: is_mount_backed || is_sftp,
-            has_owner_group: is_mount_backed || is_sftp,
-            has_symlinks: is_mount_backed || is_sftp,
-            is_mount_backed,
-            needs_mount: is_smb_scheme(&scheme),
+            has_posix_permissions: is_local || is_sftp,
+            has_owner_group: is_local || is_sftp,
+            has_symlinks: is_local || is_sftp,
+            is_mount_backed: is_local,
         }
     }
 }
@@ -382,32 +398,19 @@ pub fn remote_root_uri(id: &str) -> String {
     format!("{REMOTE_PATH_PREFIX}{id}/")
 }
 
-pub fn release_remote_volume_resources(config: &RemoteConfig) -> RemoteRelease {
-    let result = if is_smb_scheme(&config.scheme) {
-        unmount_smb(config)
-    } else {
-        Ok(false)
-    };
-
-    match result {
-        Ok(released) => RemoteRelease {
-            id: config.id.clone(),
-            released,
-            message: None,
-        },
-        Err(error) => RemoteRelease {
-            id: config.id.clone(),
-            released: false,
-            message: Some(error.message),
-        },
-    }
-}
-
 impl Remotes {
     /// The live provider for the remote `id`.
     pub(crate) async fn provider(&self, id: &str, role: Role) -> Result<Arc<dyn Provider>> {
         let config = self.config(id)?;
         self.connections.connect(&config, role).await
+    }
+
+    /// A way to reach the remote `id` later, as it's set up now.
+    pub(crate) fn opener(&self, id: &str) -> Result<Opener> {
+        Ok(Opener {
+            connections: self.connections.clone(),
+            config: self.config(id)?,
+        })
     }
 
     /// Where the remote `id` opens: an SFTP remote without a folder opens at
@@ -682,7 +685,23 @@ mod tests {
         let caps = config.capabilities();
 
         assert!(caps.has_posix_permissions && caps.has_owner_group && caps.has_symlinks);
-        assert!(!caps.needs_mount && !caps.is_mount_backed && !caps.can_server_side_copy);
+        assert!(!caps.is_mount_backed && !caps.can_server_side_copy);
+    }
+
+    #[test]
+    fn smb_copies_on_the_server_but_has_no_permissions_or_mount() {
+        let config = RemoteConfig {
+            id: "nas".to_string(),
+            name: "NAS".to_string(),
+            scheme: "smb".to_string(),
+            root: None,
+            options: HashMap::from([("endpoint".to_string(), "smb://nas".to_string())]),
+        };
+        let caps = config.capabilities();
+
+        assert!(caps.can_server_side_copy && caps.can_stream_media && caps.can_rename);
+        assert!(!caps.has_posix_permissions && !caps.has_owner_group && !caps.has_symlinks);
+        assert!(!caps.is_mount_backed);
     }
 
     #[test]

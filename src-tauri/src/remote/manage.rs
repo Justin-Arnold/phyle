@@ -5,15 +5,14 @@ use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::db::Db;
-use crate::error::{Error, ErrorKind, Result};
+use crate::error::Result;
 use crate::model::RemoteHealth;
 use crate::preview::MediaServer;
-use crate::remote::{
-    release_remote_volume_resources, RemoteConfig, RemoteInfo, RemoteRelease, Remotes,
-};
+use crate::provider::smb::is_smb_scheme;
+use crate::remote::{RemoteConfig, RemoteInfo, RemoteRelease, Remotes};
 
 /// Checks the connection to a new or changed remote, registers it and saves
-/// it, keeping the connection the check made. A mounted remote no open tab
+/// it, keeping the connection the check made. An OpenDAL remote no open tab
 /// uses is released again after the check.
 pub async fn save(remotes: &Remotes, store: &Db, config: RemoteConfig) -> Result<RemoteInfo> {
     let checked = remotes.check_new(&config).await?;
@@ -54,7 +53,7 @@ pub async fn save(remotes: &Remotes, store: &Db, config: RemoteConfig) -> Result
         .unwrap_or(info))
 }
 
-/// Releases a remote's resources and forgets it, live and saved. True when
+/// Drops a remote's connection and forgets it, live and saved. True when
 /// either knew it.
 pub async fn delete(
     remotes: &Remotes,
@@ -62,15 +61,9 @@ pub async fn delete(
     store: &Db,
     id: String,
 ) -> Result<bool> {
-    let config = remotes.config(&id).ok();
     remotes.drop_connection(&id);
     let remote_ids = HashSet::from([id.clone()]);
     let _ = media_state.release_remotes(&remote_ids);
-    if let Some(config) = config {
-        let _ =
-            tauri::async_runtime::spawn_blocking(move || release_remote_volume_resources(&config))
-                .await;
-    }
 
     let removed_live = remotes.remove(&id)?;
     let removed_saved = store.delete_remote(&id)?;
@@ -118,7 +111,7 @@ fn retain_live_remote_options(config: &mut RemoteConfig, current: RemoteConfig) 
     }
 }
 
-/// Marks the remotes open tabs use, and releases the resources of the ones
+/// Marks the remotes open tabs use, and drops the connections of the ones
 /// that are no longer used.
 pub async fn set_open(
     remotes: &Remotes,
@@ -161,38 +154,18 @@ pub async fn set_open(
         .collect::<HashSet<_>>();
     media_state.release_remotes(&released_ids)?;
 
-    let results = tauri::async_runtime::spawn_blocking(move || {
-        released_configs
-            .into_iter()
-            .map(|config| release_remote_volume_resources(&config))
-            .collect::<Vec<_>>()
-    })
-    .await
-    .map_err(|error| {
-        Error::new(
-            ErrorKind::RemoteFailed,
-            format!("Unable to release remote volume resources: {error}"),
-        )
-    })?;
-
-    for result in &results {
-        if let Some(message) = result.message.clone() {
-            remotes.set_health(
-                &result.id,
-                RemoteHealth {
-                    status: "connected".to_string(),
-                    message: Some(message),
-                    checked_at: Some(current_unix_seconds()),
-                },
-            )?;
-        } else {
-            remotes.mark_idle(
-                &result.id,
-                "No open tabs are using this remote volume.".to_string(),
-            )?;
-        }
+    let mut results = Vec::new();
+    for config in released_configs {
+        remotes.mark_idle(
+            &config.id,
+            "No open tabs are using this remote volume.".to_string(),
+        )?;
+        results.push(RemoteRelease {
+            id: config.id,
+            released: true,
+            message: None,
+        });
     }
-
     Ok(results)
 }
 
@@ -202,45 +175,17 @@ async fn release_inactive_remote_after_check(remotes: &Remotes, id: &str) -> Res
     }
 
     let config = remotes.config(id)?;
-    // An SFTP connection holds no mount, and keeping it spares a second
-    // login, and a second approval in the SSH agent, when the remote is
-    // opened. Unused, it's dropped after a few minutes.
-    if config.scheme.eq_ignore_ascii_case("sftp") {
+    // Keeping an SFTP or SMB connection spares a second login, and for SFTP a
+    // second approval in the SSH agent, when the remote is opened. Unused,
+    // it's dropped after a few minutes.
+    if config.scheme.eq_ignore_ascii_case("sftp") || is_smb_scheme(&config.scheme) {
         return Ok(());
     }
     remotes.drop_connection(id);
-    let result =
-        tauri::async_runtime::spawn_blocking(move || release_remote_volume_resources(&config))
-            .await
-            .map_err(|error| {
-                Error::new(
-                    ErrorKind::RemoteFailed,
-                    format!("Unable to release remote volume resources: {error}"),
-                )
-            })?;
-
-    if let Some(message) = result.message {
-        remotes.set_health(
-            id,
-            RemoteHealth {
-                status: "connected".to_string(),
-                message: Some(message),
-                checked_at: Some(current_unix_seconds()),
-            },
-        )
-    } else {
-        remotes.mark_idle(
-            id,
-            "Connection checked and released because no open tabs are using this remote volume.",
-        )
-    }
-}
-
-fn current_unix_seconds() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
+    remotes.mark_idle(
+        id,
+        "Connection checked and released because no open tabs are using this remote volume.",
+    )
 }
 
 #[cfg(test)]
