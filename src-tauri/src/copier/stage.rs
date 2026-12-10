@@ -206,6 +206,50 @@ pub(super) fn commit(staged: &Path, to: &Path, overwrite: bool) -> io::Result<()
     }
 }
 
+/// Renames `from` to `to`, never replacing anything at `to`: the failure is
+/// [`io::ErrorKind::AlreadyExists`]. Where the filesystem can't refuse a
+/// replace within the rename, it checks first. A rename that only changes
+/// the case of a name, on a filesystem that ignores case, goes ahead.
+pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    match commit(from, to, false) {
+        Ok(()) => Ok(()),
+        Err(error)
+            if error.kind() == io::ErrorKind::AlreadyExists && only_case_differs(from, to) =>
+        {
+            fs::rename(from, to)
+        }
+        Err(error) if matches!(error.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS)) => {
+            if fs::symlink_metadata(to).is_ok() {
+                return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+            }
+            fs::rename(from, to)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether `from` and `to` are one item whose names differ only in case:
+/// the same folder, names equal ignoring case, and the same file on disk.
+fn only_case_differs(from: &Path, to: &Path) -> bool {
+    let same_folder = from.parent() == to.parent();
+    let same_name = match (from.file_name(), to.file_name()) {
+        (Some(from), Some(to)) => {
+            from != to
+                && from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase()
+        }
+        _ => false,
+    };
+    let same_item = match (fs::symlink_metadata(from), fs::symlink_metadata(to)) {
+        (Ok(from), Ok(to)) => {
+            use std::os::unix::fs::MetadataExt;
+            from.dev() == to.dev() && from.ino() == to.ino()
+        }
+        _ => false,
+    };
+
+    same_folder && same_name && same_item
+}
+
 fn c_path(path: &Path, refusal: &'static str) -> io::Result<CString> {
     CString::new(path.as_os_str().as_bytes())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, refusal))

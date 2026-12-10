@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::copier::Symlinks;
 use crate::error::{Error, ErrorKind, Result};
+use crate::jobs::TransferControl;
 use crate::model::{Drive, RemoteCaps, RemoteHealth};
 use crate::provider::recent::Recent;
 use crate::provider::registry::{self, Conn, Connections};
@@ -509,17 +510,43 @@ impl Remotes {
     }
 
     pub async fn copy(&self, from: RemoteRef, to: RemoteRef, overwrite: bool) -> Result<()> {
+        self.copy_with(from, to, overwrite, &TransferControl::default())
+            .await
+    }
+
+    /// [`Remotes::copy`] under a job's control.
+    pub async fn copy_with(
+        &self,
+        from: RemoteRef,
+        to: RemoteRef,
+        overwrite: bool,
+        ctl: &TransferControl,
+    ) -> Result<()> {
         let source = self.provider(&from.remote, Role::Transfer).await?;
         let target = || self.provider(&to.remote, Role::Transfer);
-        let result = transfer::copy_across(source.as_ref(), &from, &to, target, overwrite).await;
+        let result =
+            transfer::copy_across(source.as_ref(), &from, &to, target, overwrite, ctl).await;
         self.forget(&to);
         result
     }
 
     pub async fn relocate(&self, from: RemoteRef, to: RemoteRef, overwrite: bool) -> Result<()> {
+        self.relocate_with(from, to, overwrite, &TransferControl::default())
+            .await
+    }
+
+    /// [`Remotes::relocate`] under a job's control.
+    pub async fn relocate_with(
+        &self,
+        from: RemoteRef,
+        to: RemoteRef,
+        overwrite: bool,
+        ctl: &TransferControl,
+    ) -> Result<()> {
         let source = self.provider(&from.remote, Role::Transfer).await?;
         let target = || self.provider(&to.remote, Role::Transfer);
-        let result = transfer::move_across(source.as_ref(), &from, &to, target, overwrite).await;
+        let result =
+            transfer::move_across(source.as_ref(), &from, &to, target, overwrite, ctl).await;
         self.forget(&from);
         self.forget(&to);
         result
@@ -532,8 +559,28 @@ impl Remotes {
         overwrite: bool,
         symlink_mode: Symlinks,
     ) -> Result<()> {
+        self.upload_with(
+            from,
+            to,
+            overwrite,
+            symlink_mode,
+            &TransferControl::default(),
+        )
+        .await
+    }
+
+    /// [`Remotes::upload`] under a job's control.
+    pub async fn upload_with(
+        &self,
+        from: &Path,
+        to: RemoteRef,
+        overwrite: bool,
+        symlink_mode: Symlinks,
+        ctl: &TransferControl,
+    ) -> Result<()> {
         let target = self.provider(&to.remote, Role::Transfer).await?;
-        let result = transfer::copy_up(target.as_ref(), from, &to, overwrite, symlink_mode).await;
+        let result =
+            transfer::copy_up(target.as_ref(), from, &to, overwrite, symlink_mode, ctl).await;
         self.forget(&to);
         result
     }
@@ -545,20 +592,64 @@ impl Remotes {
         overwrite: bool,
         symlink_mode: Symlinks,
     ) -> Result<()> {
+        self.move_upload_with(
+            from,
+            to,
+            overwrite,
+            symlink_mode,
+            &TransferControl::default(),
+        )
+        .await
+    }
+
+    /// [`Remotes::move_upload`] under a job's control.
+    pub async fn move_upload_with(
+        &self,
+        from: &Path,
+        to: RemoteRef,
+        overwrite: bool,
+        symlink_mode: Symlinks,
+        ctl: &TransferControl,
+    ) -> Result<()> {
         let target = self.provider(&to.remote, Role::Transfer).await?;
-        let result = transfer::move_up(target.as_ref(), from, &to, overwrite, symlink_mode).await;
+        let result =
+            transfer::move_up(target.as_ref(), from, &to, overwrite, symlink_mode, ctl).await;
         self.forget(&to);
         result
     }
 
     pub async fn download(&self, from: RemoteRef, to: &Path, overwrite: bool) -> Result<()> {
+        self.download_with(from, to, overwrite, &TransferControl::default())
+            .await
+    }
+
+    /// [`Remotes::download`] under a job's control.
+    pub async fn download_with(
+        &self,
+        from: RemoteRef,
+        to: &Path,
+        overwrite: bool,
+        ctl: &TransferControl,
+    ) -> Result<()> {
         let source = self.provider(&from.remote, Role::Transfer).await?;
-        transfer::copy_down(source.as_ref(), &from, to, overwrite).await
+        transfer::copy_down(source.as_ref(), &from, to, overwrite, ctl).await
     }
 
     pub async fn move_download(&self, from: RemoteRef, to: &Path, overwrite: bool) -> Result<()> {
+        self.move_download_with(from, to, overwrite, &TransferControl::default())
+            .await
+    }
+
+    /// [`Remotes::move_download`] under a job's control.
+    pub async fn move_download_with(
+        &self,
+        from: RemoteRef,
+        to: &Path,
+        overwrite: bool,
+        ctl: &TransferControl,
+    ) -> Result<()> {
         let source = self.provider(&from.remote, Role::Transfer).await?;
-        let result = transfer::move_down(source.as_ref(), &from, to, overwrite).await;
+        let result = transfer::move_down(source.as_ref(), &from, to, overwrite, ctl).await;
         self.forget(&from);
         result
     }

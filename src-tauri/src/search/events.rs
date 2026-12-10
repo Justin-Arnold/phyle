@@ -13,8 +13,6 @@ use super::unified::Hit;
 
 /// The shortest time between two unforced reports.
 const INTERVAL: Duration = Duration::from_millis(100);
-/// The operation named in job progress.
-const OPERATION: &str = "unified-search";
 
 /// How far a search has got.
 #[derive(Debug, Default)]
@@ -95,15 +93,12 @@ impl<'a> Reporter<'a> {
             return;
         }
 
-        self.job.progress(
-            OPERATION,
-            Progress {
-                processed_entries: counts.scanned,
-                current_path: counts.current.clone(),
-                current_bytes: counts.matched,
-                ..Progress::default()
-            },
-        );
+        self.job.progress(Progress {
+            processed_entries: counts.scanned,
+            current_path: counts.current.clone(),
+            current_bytes: counts.matched,
+            ..Progress::default()
+        });
 
         let (Some(app), Some(job_id)) = (self.job.app(), self.job.id()) else {
             return;

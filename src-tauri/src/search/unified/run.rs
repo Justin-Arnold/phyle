@@ -103,8 +103,10 @@ impl<'a> Sweep<'a> {
     fn replay(mut self, candidates: Vec<Candidate>) -> Result<SearchResults> {
         self.report(true);
 
+        // A replay runs inside the remote walk's async code too, so it only
+        // checks for a cancel: matching stored names is quick.
         for candidate in candidates {
-            self.job.checkpoint(None)?;
+            self.job.check(None)?;
 
             if let Some(category) = self.admit(&candidate) {
                 self.settle(&candidate, category, None);

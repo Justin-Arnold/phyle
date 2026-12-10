@@ -2,8 +2,7 @@ import { defineStore } from 'pinia';
 import { shallowRef } from 'vue';
 import { commands, type BatchItem_Deserialize } from '@/api/bindings';
 import { call } from '@/api/call';
-import { runBatchWithSudo } from '@/api/sudo';
-import { itemCount, retryable } from '@/model/batch';
+import { itemCount, itemsRun, renumbered, reportOf } from '@/model/batch';
 import { dropMode, type DropModifiers } from '@/model/drop';
 import type { Entry } from '@/model/entry';
 import { childPath, nameOf, parentOf, parseLocation } from '@/model/paths';
@@ -23,7 +22,7 @@ import {
 } from '@/model/transfer';
 import { folderSource } from '@/sources';
 import { useDialogs, type ConflictItem } from './dialogs';
-import { useJobs } from './jobs';
+import { useJobs, type JobEnding } from './jobs';
 import { useNotices } from './notices';
 import { canChange, nameProblem, stemRange, useOperations } from './operations';
 import type { PaneStore } from './pane';
@@ -162,7 +161,7 @@ export const useTransfers = defineStore('transfers', () => {
     return plan.status === 'ready' ? plan : null;
   }
 
-  /** Runs a batch as a job, and records it for undo. */
+  /** Runs a batch as a job, recording each run of it for undo. */
   async function runBatch(mode: TransferMode, items: readonly BatchItem_Deserialize[], destination: string): Promise<void> {
     const verb = mode === 'copy' ? 'Copying' : 'Moving';
     const only = items.length === 1 ? items[0] : undefined;
@@ -171,36 +170,28 @@ export const useTransfers = defineStore('transfers', () => {
     const sources = new Set(items.map((item) => parentOf(item.from)));
     const [from] = sources;
     const detail = sources.size === 1 && from ? `from ${from} to ${destination}` : `from ${sources.size} folders to ${destination}`;
-    const id = jobs.begin({ operation: mode, label, detail });
-    const concurrency = settings.settings.parallelTransfers === 'off' ? 1 : null;
-    const run = (batch: readonly BatchItem_Deserialize[], password: string | null) =>
-      call(
-        mode === 'copy'
-          ? commands.itemsCopy([...batch], id, password, concurrency)
-          : commands.itemsMove([...batch], id, password, concurrency),
-      );
-    try {
-      const result = await runBatchWithSudo(items, label, (item) => [item.from, item.to], run);
-      const again = retryable(result.report)
-        .map((position) => items[position])
-        .filter((item): item is BatchItem_Deserialize => item !== undefined);
-      operations.finishBatch(
-        id,
-        result.report,
-        result.error,
-        again.length > 0 ? () => void runBatch(mode, again, destination) : undefined,
-      );
-      operations.record({ kind: mode, items, report: result.report });
-      if (mode === 'move') {
-        const moved = result.report.items
-          .filter((item) => item.status === 'completed' && item.to !== null)
-          .map((item) => ({ from: item.from, to: item.to ?? '' }));
-        operations.moveTags(moved);
+    const maxConcurrency = settings.settings.parallelTransfers === 'off' ? 1 : null;
+    const folders = [destination, ...items.map((item) => parentOf(item.from))];
+
+    const settle = async (ended: JobEnding): Promise<void> => {
+      const report = reportOf(ended.outcome);
+      if (report) {
+        operations.record({ kind: mode, items: itemsRun(items, report), report: renumbered(report) });
+        if (mode === 'move') {
+          const moved = report.items
+            .filter((item) => item.status === 'completed' && item.to !== null)
+            .map((item) => ({ from: item.from, to: item.to ?? '' }));
+          operations.moveTags(moved);
+        }
       }
+      await operations.refreshShowing(folders);
+    };
+
+    try {
+      await jobs.run({ request: { kind: mode, items: [...items], maxConcurrency }, label, detail }, { settle, asRoot: label });
     } catch (failure) {
-      jobs.end(id, { status: 'failed', error: failure instanceof Error ? failure.message : String(failure) });
+      notices.failed(`Couldn’t start ${label}`, failure);
     }
-    await operations.refreshShowing([destination, ...items.map((item) => parentOf(item.from))]);
   }
 
   /**

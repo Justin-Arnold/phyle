@@ -13,32 +13,6 @@ use crate::error::Result;
 use crate::jobs::JobCtx;
 use crate::model::{ItemReport, Progress};
 
-/// The latest progress of each item copying at once, summed into one.
-pub(super) struct Combined(Mutex<Vec<Progress>>);
-
-impl Combined {
-    pub(super) fn new(items: usize) -> Self {
-        Self(Mutex::new(vec![Progress::default(); items]))
-    }
-
-    /// Records `progress` for item `slot` and returns the batch's: every
-    /// item's counts summed, and the current file of the item reporting.
-    pub(super) fn update(&self, slot: usize, progress: Progress) -> Progress {
-        let mut slots = self.0.lock().expect("copy progress lock poisoned");
-        slots[slot] = progress.clone();
-
-        Progress {
-            processed_bytes: slots.iter().map(|item| item.processed_bytes).sum(),
-            total_bytes: slots.iter().map(|item| item.total_bytes).sum(),
-            processed_entries: slots.iter().map(|item| item.processed_entries).sum(),
-            total_entries: slots.iter().map(|item| item.total_entries).sum(),
-            current_path: progress.current_path,
-            current_bytes: progress.current_bytes,
-            current_total_bytes: progress.current_total_bytes,
-        }
-    }
-}
-
 /// Copies local items with the copier, up to `workers` items at once. A lone
 /// item instead gets the workers for its own files.
 pub(super) fn copy_natively(
@@ -51,7 +25,6 @@ pub(super) fn copy_natively(
     }
 
     let results = Mutex::new(vec![None; items.len()]);
-    let combined = Combined::new(items.len());
     let next = AtomicUsize::new(0);
     let cancelled = AtomicBool::new(false);
     let threads = workers.max(1).min(items.len());
@@ -66,8 +39,10 @@ pub(super) fn copy_natively(
                     };
 
                     let before = Before::take(item);
-                    let on_progress =
-                        |progress| job.progress("copy", combined.update(slot, progress));
+                    let on_progress = |progress: Progress| {
+                        job.meter().feed(slot, &progress);
+                        job.report();
+                    };
                     let checkpoint = |path: Option<&Path>| job.checkpoint(path);
                     let copy = [CopyItem::from(item)];
                     let result = if items.len() == 1 && workers > 1 {
@@ -136,15 +111,12 @@ where
 
         if result.is_ok() {
             completed = completed.saturating_add(1);
-            job.progress(
-                op.name(),
-                Progress {
-                    processed_entries: completed,
-                    total_entries: total,
-                    current_path: Some(item.to.clone()),
-                    ..Progress::default()
-                },
-            );
+            job.progress(Progress {
+                processed_entries: completed,
+                total_entries: total,
+                current_path: Some(item.to.clone()),
+                ..Progress::default()
+            });
         }
 
         let affected = result.is_err() && before.changed(op, &item);

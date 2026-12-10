@@ -3,11 +3,10 @@ import { computed } from 'vue';
 import { formatSize, formatSpeed, formatTimeLeft } from '@/model/format';
 import { canRetry, isFinished, jobFraction, jobSecondsLeft, type Job } from '@/model/jobs';
 import { nameOf } from '@/model/paths';
-import { useJobs, type JobExtras } from '@/stores/jobs';
+import { useJobs } from '@/stores/jobs';
 
 const props = defineProps<{
   job: Job;
-  extras?: JobExtras | undefined;
   /** In the jobs list: room for the current file and the failed items. */
   full?: boolean;
 }>();
@@ -35,9 +34,13 @@ const status = computed(() => {
   const job = props.job;
   switch (job.status) {
     case 'queued':
+      return 'Queued';
     case 'pending':
       return 'Waiting';
     case 'running':
+      if (job.counting) {
+        return 'Counting…';
+      }
       return [counts.value, formatSpeed(job.progress.bytesPerSecond), formatTimeLeft(jobSecondsLeft(job))]
         .filter(Boolean)
         .join(' · ');
@@ -64,8 +67,8 @@ const current = computed(() => {
   return path && !finished.value ? nameOf(path) || path : '';
 });
 
-const failures = computed(() => props.extras?.failed ?? []);
-const retryable = computed(() => canRetry(props.job) && Boolean(props.extras?.retry));
+const failures = computed(() => props.job.failed);
+const retryable = computed(() => canRetry(props.job));
 
 const button =
   'h-5 shrink-0 rounded-sm border border-line px-1.5 text-xs text-fg outline-none hover:bg-elevated focus-visible:border-accent';
@@ -104,7 +107,15 @@ const button =
       <span class="ml-auto flex shrink-0 gap-1">
         <template v-if="!finished">
           <button
-            v-if="job.status === 'paused' || job.status === 'pausing'"
+            v-if="job.status === 'queued'"
+            type="button"
+            :class="button"
+            @click="jobs.startNow(job.id)"
+          >
+            Start now
+          </button>
+          <button
+            v-else-if="job.status === 'paused' || job.status === 'pausing'"
             type="button"
             :class="button"
             @click="jobs.resume(job.id)"
@@ -115,7 +126,7 @@ const button =
             v-else
             type="button"
             :class="button"
-            :disabled="job.status === 'cancelling'"
+            :disabled="job.status === 'cancelling' || job.status === 'pending'"
             @click="jobs.pause(job.id)"
           >
             Pause

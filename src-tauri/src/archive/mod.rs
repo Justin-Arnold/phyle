@@ -74,7 +74,16 @@ impl ArchiveRef {
 
     /// Extracts the entry, file or folder, to `destination`.
     pub fn extract_to(&self, destination: &Path, overwrite: bool) -> Result<()> {
-        copy_out::extract(self, destination, overwrite)
+        copy_out::extract(self, destination, overwrite, |_| Ok(()))
+    }
+
+    /// [`ArchiveRef::extract_to`], running `before` ahead of each entry it
+    /// writes, with where the entry goes; an error from it stops there.
+    pub fn extract_each<B>(&self, destination: &Path, overwrite: bool, before: B) -> Result<()>
+    where
+        B: FnMut(&Path) -> Result<()>,
+    {
+        copy_out::extract(self, destination, overwrite, before)
     }
 
     /// The entry's own `archive://` URI.

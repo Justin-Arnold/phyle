@@ -29,6 +29,7 @@ use super::stage::{self, Point};
 use super::{object, occupied, Provider, Stat};
 use crate::copier::Symlinks;
 use crate::error::{Error, ErrorKind, Result};
+use crate::jobs::TransferControl;
 use crate::model::EntryKind;
 use crate::paths;
 use crate::remote::{uri_for, RemoteRef};
@@ -46,6 +47,7 @@ pub async fn copy_across<T, Fut>(
     to: &RemoteRef,
     target: T,
     overwrite: bool,
+    ctl: &TransferControl,
 ) -> Result<()>
 where
     T: FnOnce() -> Fut,
@@ -63,13 +65,27 @@ where
         let existed = check_target(source, from, to, overwrite).await?;
 
         if stat.is_dir() {
-            return copy_folder_across(source, source, from, to).await;
+            return copy_folder_across(source, source, from, to, ctl).await;
         }
 
+        ctl.wait(&from.uri()).await?;
         return match source.copy_here(&from.inner, &to.inner, !existed).await {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                ctl.bytes(stat.size);
+                ctl.entry();
+                Ok(())
+            }
             Err(error) if error.kind == ErrorKind::Unsupported => {
-                copy_file_across(source, source, from, &from.inner, to, existed && overwrite).await
+                copy_file_across(
+                    source,
+                    source,
+                    from,
+                    &from.inner,
+                    to,
+                    existed && overwrite,
+                    ctl,
+                )
+                .await
             }
             Err(error) => Err(error),
         };
@@ -80,9 +96,18 @@ where
     let existed = check_target_for(target, stat.is_dir(), to, overwrite).await?;
 
     let result = if stat.is_dir() {
-        copy_folder_across(source, target, from, to).await
+        copy_folder_across(source, target, from, to, ctl).await
     } else {
-        copy_file_across(source, target, from, &from.inner, to, existed && overwrite).await
+        copy_file_across(
+            source,
+            target,
+            from,
+            &from.inner,
+            to,
+            existed && overwrite,
+            ctl,
+        )
+        .await
     };
 
     if result.is_err() && !overwrite && !existed {
@@ -101,13 +126,14 @@ pub async fn move_across<T, Fut>(
     to: &RemoteRef,
     target: T,
     overwrite: bool,
+    ctl: &TransferControl,
 ) -> Result<()>
 where
     T: FnOnce() -> Fut,
     Fut: Future<Output = Result<Arc<dyn Provider>>>,
 {
     if from.remote != to.remote {
-        copy_across(source, from, to, target, overwrite).await?;
+        copy_across(source, from, to, target, overwrite, ctl).await?;
         return source.delete(&from.inner).await;
     }
 
@@ -115,11 +141,58 @@ where
     check_target(source, from, to, overwrite).await?;
     match source.rename(&from.inner, &to.inner).await {
         Err(error) if error.kind == ErrorKind::Unsupported => {
-            copy_across(source, from, to, target, overwrite).await?;
+            copy_across(source, from, to, target, overwrite, ctl).await?;
             source.delete(&from.inner).await
         }
         result => result,
     }
+}
+
+/// What a transfer of `inner` will move, counted before it starts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counted {
+    pub bytes: u64,
+    /// Files and folders, the item itself included.
+    pub entries: u64,
+}
+
+/// Counts what is at `inner`: one stat, then one listing per folder, with
+/// the sizes the listings give. A folder that can't be listed counts as
+/// itself alone. Waits out a pause and stops at a cancel between folders.
+pub async fn count(provider: &dyn Provider, inner: &str, ctl: &TransferControl) -> Result<Counted> {
+    let uri = provider.uri(inner);
+    ctl.wait(&uri).await?;
+    let stat = provider.stat(inner).await.map_err(|error| error.at(&uri))?;
+    let mut counted = Counted {
+        bytes: if stat.is_dir() { 0 } else { stat.size },
+        entries: 1,
+    };
+
+    if !stat.is_dir() {
+        return Ok(counted);
+    }
+
+    let mut pending = vec![object::clean(inner)];
+    while let Some(folder) = pending.pop() {
+        ctl.wait(&provider.uri(&folder)).await?;
+        let listing = match provider.list(&folder).await {
+            Ok(listing) => futures::TryStreamExt::try_concat(listing).await,
+            Err(error) => Err(error),
+        };
+        let Ok(entries) = listing else {
+            continue;
+        };
+
+        for entry in entries {
+            counted.entries = counted.entries.saturating_add(1);
+            match entry.kind {
+                EntryKind::Directory => pending.push(object::join(&folder, &entry.name)),
+                _ => counted.bytes = counted.bytes.saturating_add(entry.size.unwrap_or(0)),
+            }
+        }
+    }
+
+    Ok(counted)
 }
 
 /// Renames `from` to `to` on one remote, refusing to put a folder inside
@@ -144,6 +217,7 @@ pub async fn copy_up(
     to: &RemoteRef,
     overwrite: bool,
     symlinks: Symlinks,
+    ctl: &TransferControl,
 ) -> Result<()> {
     let existed = target
         .lookup(&to.inner)
@@ -151,7 +225,7 @@ pub async fn copy_up(
         .map_err(|error| error.at(to.uri()))?
         .is_some();
 
-    let result = upload(target, from, to, overwrite, symlinks).await;
+    let result = upload(target, from, to, overwrite, symlinks, ctl).await;
 
     if result.is_err() && !overwrite && !existed {
         clean_up(target, to).await;
@@ -167,8 +241,9 @@ pub async fn move_up(
     to: &RemoteRef,
     overwrite: bool,
     symlinks: Symlinks,
+    ctl: &TransferControl,
 ) -> Result<()> {
-    copy_up(target, from, to, overwrite, symlinks).await?;
+    copy_up(target, from, to, overwrite, symlinks, ctl).await?;
     local::delete(from)
 }
 
@@ -178,6 +253,7 @@ pub async fn copy_down(
     from: &RemoteRef,
     to: &Path,
     overwrite: bool,
+    ctl: &TransferControl,
 ) -> Result<()> {
     let stat = source
         .stat(&from.inner)
@@ -187,9 +263,9 @@ pub async fn copy_down(
     let existed = paths::exists(to)?;
 
     let result = if stat.is_dir() {
-        copy_folder_down(source, from, to).await
+        copy_folder_down(source, from, to, ctl).await
     } else {
-        copy_file_down(source, from, &from.inner, to, overwrite).await
+        copy_file_down(source, from, &from.inner, to, overwrite, ctl).await
     };
 
     if result.is_err() && !overwrite && !existed {
@@ -205,8 +281,9 @@ pub async fn move_down(
     from: &RemoteRef,
     to: &Path,
     overwrite: bool,
+    ctl: &TransferControl,
 ) -> Result<()> {
-    copy_down(source, from, to, overwrite).await?;
+    copy_down(source, from, to, overwrite, ctl).await?;
     source.delete(&from.inner).await
 }
 
@@ -318,30 +395,36 @@ async fn copy_folder_across(
     target: &dyn Provider,
     from: &RemoteRef,
     to: &RemoteRef,
+    ctl: &TransferControl,
 ) -> Result<()> {
     target
         .create_folder(&to.inner)
         .await
         .map_err(|error| error.at(to.uri()))?;
 
+    ctl.entry();
     let prefix = object::folder(&from.inner);
     for item in source.walk(&from.inner).await? {
+        ctl.wait(&uri_for(&from.remote, &item.inner)).await?;
         let Some(relative) = item.inner.strip_prefix(&prefix) else {
             continue;
         };
         let inner = object::join(&to.inner, relative);
 
         match item.kind {
-            EntryKind::Directory => target
-                .create_folder(&inner)
-                .await
-                .map_err(|error| error.at(to.uri()))?,
+            EntryKind::Directory => {
+                target
+                    .create_folder(&inner)
+                    .await
+                    .map_err(|error| error.at(to.uri()))?;
+                ctl.entry();
+            }
             EntryKind::File => {
                 let child = RemoteRef {
                     remote: to.remote.clone(),
                     inner,
                 };
-                copy_file_across(source, target, from, &item.inner, &child, false).await?;
+                copy_file_across(source, target, from, &item.inner, &child, false, ctl).await?;
             }
             _ => return Err(unknown_kind(&from.remote, &item.inner)),
         }
@@ -357,12 +440,32 @@ async fn copy_file_across(
     inner: &str,
     to: &RemoteRef,
     replace: bool,
+    ctl: &TransferControl,
 ) -> Result<()> {
-    copy_file_across_with(source, target, from, inner, to, replace, |_| Ok(())).await
+    let mut run = FileRun::new(ctl, uri_for(&from.remote, inner));
+
+    loop {
+        let result =
+            copy_file_across_with(source, target, from, inner, to, replace, &mut run, |_| {
+                Ok(())
+            })
+            .await;
+
+        match result {
+            Err(error) if run.again_after(&error) => {
+                if !replace {
+                    let _ = target.remove_file(&to.inner).await;
+                }
+            }
+            result => return result.inspect(|()| ctl.entry()),
+        }
+    }
 }
 
-/// Copies the file `inner` (part of `from`) to `to` in chunks, asking `hook`
-/// before each write, before close and before commit.
+/// Copies the file `inner` (part of `from`) to `to` in chunks, waiting on
+/// `run` and asking `hook` before each write, and `hook` again before close
+/// and before commit.
+#[allow(clippy::too_many_arguments)]
 async fn copy_file_across_with<H>(
     source: &dyn Provider,
     target: &dyn Provider,
@@ -370,6 +473,7 @@ async fn copy_file_across_with<H>(
     inner: &str,
     to: &RemoteRef,
     replace: bool,
+    run: &mut FileRun<'_>,
     mut hook: H,
 ) -> Result<()>
 where
@@ -385,8 +489,14 @@ where
         .map_err(|error| error.at(from.uri()))?;
     let mut staged = stage::open(target, &to.inner, replace).await?;
     let mut offset = 0;
+    run.start(stat.size);
 
     while offset < stat.size {
+        if let Err(error) = run.before_chunk().await {
+            staged.abort(target).await;
+            return Err(error);
+        }
+
         let end = offset.saturating_add(CHUNK).min(stat.size);
         let bytes = match reader.read(offset..end).await {
             Ok(bytes) => bytes,
@@ -411,6 +521,7 @@ where
             return Err(error);
         }
 
+        run.wrote(end - offset);
         offset = end;
     }
 
@@ -424,14 +535,15 @@ async fn upload(
     to: &RemoteRef,
     overwrite: bool,
     symlinks: Symlinks,
+    ctl: &TransferControl,
 ) -> Result<()> {
     let source = local::source(from, symlinks)?;
     let existed = check_target_for(target, source.is_dir(), to, overwrite).await?;
 
     if source.is_dir() {
-        copy_folder_up(target, from, to, overwrite, symlinks).await
+        copy_folder_up(target, from, to, overwrite, symlinks, ctl).await
     } else {
-        copy_file_up(target, from, to, existed && overwrite).await
+        copy_file_up(target, from, to, existed && overwrite, ctl).await
     }
 }
 
@@ -441,6 +553,7 @@ async fn copy_folder_up(
     to: &RemoteRef,
     overwrite: bool,
     symlinks: Symlinks,
+    ctl: &TransferControl,
 ) -> Result<()> {
     let mut visited = HashSet::new();
     local::visit(from, &mut visited)?;
@@ -450,6 +563,7 @@ async fn copy_folder_up(
         .await
         .map_err(|error| error.at(to.uri()))?;
 
+    ctl.entry();
     let mut pending = vec![(from.to_path_buf(), object::clean(&to.inner))];
 
     while let Some((folder, inner)) = pending.pop() {
@@ -460,6 +574,7 @@ async fn copy_folder_up(
                 Error::io("Unable to read source directory entry", &folder, error)
             })?;
             let child_path = child.path();
+            ctl.wait(&child_path.to_string_lossy()).await?;
             let child_ref = RemoteRef {
                 remote: to.remote.clone(),
                 inner: object::child(&inner, &child.file_name())?,
@@ -471,9 +586,10 @@ async fn copy_folder_up(
             if child_source.is_dir() {
                 local::visit(&child_path, &mut visited)?;
                 target.create_folder(&child_ref.inner).await?;
+                ctl.entry();
                 pending.push((child_path, child_ref.inner));
             } else {
-                copy_file_up(target, &child_path, &child_ref, false).await?;
+                copy_file_up(target, &child_path, &child_ref, false, ctl).await?;
             }
         }
     }
@@ -486,17 +602,31 @@ async fn copy_file_up(
     from: &Path,
     to: &RemoteRef,
     replace: bool,
+    ctl: &TransferControl,
 ) -> Result<()> {
-    copy_file_up_with(target, from, to, replace, |_| Ok(())).await
+    let mut run = FileRun::new(ctl, from.to_string_lossy().into_owned());
+
+    loop {
+        match copy_file_up_with(target, from, to, replace, &mut run, |_| Ok(())).await {
+            Err(error) if run.again_after(&error) => {
+                if !replace {
+                    let _ = target.remove_file(&to.inner).await;
+                }
+            }
+            result => return result.inspect(|()| ctl.entry()),
+        }
+    }
 }
 
-/// Uploads the local file `from` to `to` in chunks, asking `hook` before
-/// each write, before close and before commit.
+/// Uploads the local file `from` to `to` in chunks, waiting on `run` and
+/// asking `hook` before each write, and `hook` again before close and before
+/// commit.
 async fn copy_file_up_with<H>(
     target: &dyn Provider,
     from: &Path,
     to: &RemoteRef,
     replace: bool,
+    run: &mut FileRun<'_>,
     mut hook: H,
 ) -> Result<()>
 where
@@ -509,8 +639,14 @@ where
         File::open(from).map_err(|error| Error::io("Unable to open source file", from, error))?;
     let mut staged = stage::open(target, &to.inner, replace).await?;
     let mut written = 0_u64;
+    run.start(expected);
 
     loop {
+        if let Err(error) = run.before_chunk().await {
+            staged.abort(target).await;
+            return Err(error);
+        }
+
         let bytes = match read_chunk(file).await {
             Ok((returned, bytes)) => {
                 file = returned;
@@ -537,6 +673,7 @@ where
             return Err(error);
         }
 
+        run.wrote(length);
         written = written.saturating_add(length);
     }
 
@@ -561,28 +698,38 @@ async fn read_chunk(mut file: File) -> std::io::Result<(File, Bytes)> {
     .map_err(std::io::Error::other)?
 }
 
-async fn copy_folder_down(source: &dyn Provider, from: &RemoteRef, to: &Path) -> Result<()> {
+async fn copy_folder_down(
+    source: &dyn Provider,
+    from: &RemoteRef,
+    to: &Path,
+    ctl: &TransferControl,
+) -> Result<()> {
     fs::create_dir_all(to)
         .map_err(|error| Error::io("Unable to create destination directory", to, error))?;
+    ctl.entry();
 
     let prefix = object::folder(&from.inner);
     for item in source.walk(&from.inner).await? {
+        ctl.wait(&uri_for(&from.remote, &item.inner)).await?;
         let Some(relative) = item.inner.strip_prefix(&prefix) else {
             continue;
         };
         let target = to.join(relative);
 
         match item.kind {
-            EntryKind::Directory => fs::create_dir_all(&target).map_err(|error| {
-                Error::io("Unable to create destination directory", &target, error)
-            })?,
+            EntryKind::Directory => {
+                fs::create_dir_all(&target).map_err(|error| {
+                    Error::io("Unable to create destination directory", &target, error)
+                })?;
+                ctl.entry();
+            }
             EntryKind::File => {
                 if let Some(parent) = target.parent() {
                     fs::create_dir_all(parent).map_err(|error| {
                         Error::io("Unable to create destination directory", parent, error)
                     })?;
                 }
-                copy_file_down(source, from, &item.inner, &target, false).await?;
+                copy_file_down(source, from, &item.inner, &target, false, ctl).await?;
             }
             _ => return Err(unknown_kind(&from.remote, &item.inner)),
         }
@@ -597,8 +744,20 @@ async fn copy_file_down(
     inner: &str,
     to: &Path,
     overwrite: bool,
+    ctl: &TransferControl,
 ) -> Result<()> {
-    copy_file_down_with(source, from, inner, to, overwrite, || Ok(())).await
+    let mut run = FileRun::new(ctl, uri_for(&from.remote, inner));
+
+    loop {
+        match copy_file_down_with(source, from, inner, to, overwrite, &mut run, || Ok(())).await {
+            Err(error) if run.again_after(&error) => {
+                if !overwrite {
+                    local::clean_up(to);
+                }
+            }
+            result => return result.inspect(|()| ctl.entry()),
+        }
+    }
 }
 
 /// One chunk for the writing side of a download, or the word to finish.
@@ -607,16 +766,17 @@ enum Chunk {
     Done,
 }
 
-/// Downloads the file `inner` (part of `from`) to `to` in chunks, asking
-/// `before_read` before each one. The local file is written by one task on
-/// the blocking pool, two chunks behind the reads at most, so the disk and
-/// the network work at the same time.
+/// Downloads the file `inner` (part of `from`) to `to` in chunks, waiting
+/// on `run` and asking `before_read` before each one. The local file is
+/// written by one task on the blocking pool, two chunks behind the reads at
+/// most, so the disk and the network work at the same time.
 async fn copy_file_down_with<H>(
     source: &dyn Provider,
     from: &RemoteRef,
     inner: &str,
     to: &Path,
     overwrite: bool,
+    run: &mut FileRun<'_>,
     mut before_read: H,
 ) -> Result<()>
 where
@@ -645,9 +805,11 @@ where
         Ok(())
     });
 
+    run.start(stat.size);
     let read = async {
         let mut offset = 0;
         while offset < stat.size {
+            run.before_chunk().await?;
             before_read()?;
             let end = offset.saturating_add(CHUNK).min(stat.size);
             let bytes = reader
@@ -660,6 +822,7 @@ where
                 // The writer stopped; its error says why.
                 return Ok(false);
             }
+            run.wrote(end - offset);
             offset = end;
         }
         Ok(sender.send(Chunk::Done).await.is_ok())
@@ -677,6 +840,69 @@ where
 
     read?;
     written
+}
+
+/// One file's copy under a transfer's control: its progress, and whether
+/// it waited out a pause, so a write a long pause broke (a server letting
+/// the stream time out) starts the file again, once.
+struct FileRun<'a> {
+    ctl: &'a TransferControl,
+    at: String,
+    size: u64,
+    done: u64,
+    paused: bool,
+    retried: bool,
+}
+
+impl<'a> FileRun<'a> {
+    fn new(ctl: &'a TransferControl, at: String) -> Self {
+        Self {
+            ctl,
+            at,
+            size: 0,
+            done: 0,
+            paused: false,
+            retried: false,
+        }
+    }
+
+    /// The copy of a file of `size` bytes begins.
+    fn start(&mut self, size: u64) {
+        self.size = size;
+        self.done = 0;
+        self.ctl.current(&self.at, 0, size);
+    }
+
+    /// Waits out a pause, then fails if the job was cancelled.
+    async fn before_chunk(&mut self) -> Result<()> {
+        if self.ctl.is_pausing() {
+            self.paused = true;
+        }
+        self.ctl.wait(&self.at).await
+    }
+
+    /// `bytes` more of the file moved.
+    fn wrote(&mut self, bytes: u64) {
+        self.done = self.done.saturating_add(bytes);
+        self.ctl.current(&self.at, self.done, self.size);
+        self.ctl.bytes(bytes);
+    }
+
+    /// Whether to copy the file again after `error`: only once, and only
+    /// when it waited out a pause and wasn't cancelled. Saying yes takes
+    /// back the bytes it counted.
+    fn again_after(&mut self, error: &Error) -> bool {
+        let again = self.paused && !self.retried && error.kind != ErrorKind::Cancelled;
+
+        if again {
+            self.ctl.take_back(self.done);
+            self.done = 0;
+            self.paused = false;
+            self.retried = true;
+        }
+
+        again
+    }
 }
 
 async fn on_blocking_pool<T, F>(path: &Path, task: F) -> Result<T>

@@ -2,9 +2,8 @@
 // asked for in a dialog, handed to the one command, and never kept. sudo is
 // offered for local paths only, and a rejected password gets one more try.
 
-import type { BatchReport_Serialize } from './bindings';
+import type { JobState_Serialize } from './bindings';
 import { PhyleError } from './call';
-import { deniedUntouched, mergeRetry } from '@/model/batch';
 import { parseLocation } from '@/model/paths';
 import { useDialogs } from '@/stores/dialogs';
 
@@ -70,52 +69,83 @@ export async function withSudo<T>(
   }
 }
 
-/** How a batch went: its report, and the error it ended with, if it didn't fully complete. */
-export interface BatchRun {
-  readonly report: BatchReport_Serialize;
-  readonly error: PhyleError | null;
-}
+const passwordCode = (code: string | undefined): boolean => code === 'sudo_rejected' || code === 'sudo_needs_password';
 
-/** The report of a batch command, from its result or from the error it failed with. */
-export async function reportOf(pending: Promise<BatchReport_Serialize>): Promise<BatchRun> {
-  try {
-    return { report: await pending, error: null };
-  } catch (failure) {
-    if (failure instanceof PhyleError && failure.batch && !passwordProblem(failure)) {
-      return { report: failure.batch, error: failure };
+/**
+ * When a job ended with items denied access that can run again as root,
+ * asks for the administrator password and runs just those again with it,
+ * through `again`. sudo refusing the password gets one more try. `what`
+ * names the work, as in "Copying 3 items". Null when the user declines, or
+ * sudo refuses twice.
+ */
+export async function offerRoot(
+  ended: JobState_Serialize,
+  what: string,
+  again: (password: string) => Promise<JobState_Serialize>,
+): Promise<JobState_Serialize | null> {
+  const dialogs = useDialogs();
+  const reason = ended.failed[0]?.reason ?? ended.error?.message ?? 'Access was denied.';
+  let problem: string | undefined;
+  for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+    const password = await dialogs.password({
+      title: 'Administrator password',
+      description: `${what} needs administrator rights: ${reason}`,
+      confirmLabel: 'Try with sudo',
+      ...(problem === undefined ? {} : { problem }),
+    });
+    if (password === null) {
+      return null;
     }
-    throw failure;
+    let next: JobState_Serialize;
+    try {
+      next = await again(password);
+    } catch {
+      return null;
+    }
+    if (!passwordCode(next.error?.code)) {
+      return next;
+    }
+    problem = 'sudo didn’t accept that password.';
   }
+  return null;
 }
 
 /**
- * Runs a copy, move or delete batch. When some items were denied access and
- * left untouched, and they're all local, asks for the password and runs just
- * those again with it, merging their results back in order. `pathsOf` gives
- * the paths an item touches, for the local-only check.
+ * Runs a job that works as a whole, such as packing an archive, with
+ * `start`. When access to the local `paths` was denied, asks for the
+ * administrator password and runs it again as root, as a new job in place
+ * of the failed one, which `dismiss` takes away. sudo refusing the password
+ * gets one more try. `what` names the work, as in "Packing “a.zip”".
  */
-export async function runBatchWithSudo<Item>(
-  items: readonly Item[],
+export async function runAsRootWhenDenied(
+  paths: readonly string[],
   what: string,
-  pathsOf: (item: Item) => readonly string[],
-  run: (items: readonly Item[], password: string | null) => Promise<BatchReport_Serialize>,
-): Promise<BatchRun> {
-  const first = await reportOf(run(items, null));
-  const positions = deniedUntouched(first.report);
-  const denied = positions.map((position) => items[position]).filter((item): item is Item => item !== undefined);
-  if (first.error === null || denied.length === 0 || first.report.cancelled || !sudoAllowed(denied.flatMap(pathsOf))) {
+  start: (password: string | null) => Promise<JobState_Serialize>,
+  dismiss: (id: string) => void,
+): Promise<JobState_Serialize> {
+  const first = await start(null);
+  if (first.status !== 'failed' || first.error?.code !== 'denied' || !sudoAllowed(paths)) {
     return first;
   }
-  try {
-    const again = await withPassword(what, first.error, (password) => reportOf(run(denied, password)));
-    const report = mergeRetry(first.report, positions, again.report);
-    const done = report.items.every((item) => item.status === 'completed');
-    return { report, error: done ? null : (again.error ?? first.error) };
-  } catch (failure) {
-    // A cancelled password, or sudo refusing it twice, leaves the first batch's results.
-    if (failure === first.error || passwordProblem(failure)) {
-      return first;
+  const dialogs = useDialogs();
+  let last = first;
+  let problem: string | undefined;
+  for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+    const password = await dialogs.password({
+      title: 'Administrator password',
+      description: `${what} needs administrator rights: ${first.error.message}`,
+      confirmLabel: 'Try with sudo',
+      ...(problem === undefined ? {} : { problem }),
+    });
+    if (password === null) {
+      return last;
     }
-    throw failure;
+    dismiss(last.id);
+    last = await start(password);
+    if (!passwordCode(last.error?.code)) {
+      return last;
+    }
+    problem = 'sudo didn’t accept that password.';
   }
+  return last;
 }

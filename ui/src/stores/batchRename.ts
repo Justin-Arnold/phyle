@@ -1,23 +1,17 @@
 import { defineStore } from 'pinia';
 import { computed, ref, shallowRef } from 'vue';
-import { commands } from '@/api/bindings';
-import { call } from '@/api/call';
-import { itemCount, type FailedItem } from '@/model/batch';
+import { itemCount } from '@/model/batch';
 import {
   allDirectlyIn,
   defaultRules,
-  leftOver,
   planRenames,
   previewRenames,
-  undoSteps,
   type RenameItem,
   type RenamePlan,
   type RenameRules,
-  type RenameStep,
 } from '@/model/batchRename';
 import type { Entry } from '@/model/entry';
-import { findJob } from '@/model/jobs';
-import { nameOf, parseLocation } from '@/model/paths';
+import { parseLocation } from '@/model/paths';
 import { folderSource } from '@/sources';
 import { useJobs } from './jobs';
 import { useNotices } from './notices';
@@ -28,20 +22,6 @@ interface BatchRenameRequest {
   readonly items: readonly RenameItem[];
   readonly folder: string;
 }
-
-/** How often a paused rename looks whether it may go on. */
-const PAUSE_CHECK_MS = 150;
-
-/** An undo that failed while putting a batch back, and where each item not yet put back is. */
-interface StuckUndo {
-  readonly step: RenameStep;
-  readonly reason: string;
-  readonly left: readonly { readonly item: string; readonly at: string }[];
-}
-
-const quoted = (path: string) => `“${nameOf(path)}”`;
-const reasonOf = (failure: unknown) => (failure instanceof Error ? failure.message : String(failure));
-const withoutStop = (text: string) => text.replace(/\.$/, '');
 
 /**
  * Batch rename: renames many items of one folder at once by rules, with a
@@ -142,88 +122,23 @@ export const useBatchRename = defineStore('batchRename', () => {
     }
   }
 
-  /** Waits while the job is paused; true once it's asked to cancel. */
-  async function stopAsked(id: string): Promise<boolean> {
-    for (;;) {
-      const status = findJob(jobs.state, id)?.status;
-      if (status !== 'pausing' && status !== 'paused') {
-        return status === 'cancelling';
-      }
-      await new Promise((resume) => setTimeout(resume, PAUSE_CHECK_MS));
-    }
-  }
-
   /**
-   * Undoes `done`, newest first, so the folder ends as it began. Stops at the
-   * first undo that fails, since going on could rename onto an item still
-   * there, and says which failed and where each item was left.
+   * Runs the plan's renames as a job, which puts everything back if one
+   * fails or it's cancelled. Tags move once every rename is done.
    */
-  async function putBack(done: readonly RenameStep[]): Promise<StuckUndo | null> {
-    const undo = undoSteps(done);
-    for (const [index, step] of undo.entries()) {
-      try {
-        await call(commands.entryRename(step.from, step.to, null));
-      } catch (failure) {
-        return { step, reason: reasonOf(failure), left: leftOver(undo.slice(index)) };
-      }
-    }
-    return null;
-  }
-
-  /** Runs the plan's renames as a job, putting everything back if one fails or it's cancelled. */
   async function run(folder: string, plan: RenamePlan): Promise<void> {
     const count = plan.moves.length;
-    const id = jobs.begin({ operation: 'batch-rename', label: `Renaming ${itemCount(count)}`, detail: folder });
-    const done: RenameStep[] = [];
-    let failure: { readonly step: RenameStep; readonly reason: string } | null = null;
-    let cancelled = false;
-    for (const step of plan.steps) {
-      if (await stopAsked(id)) {
-        cancelled = true;
-        break;
+    const label = `Renaming ${itemCount(count)}`;
+    try {
+      const ended = await jobs.run({ request: { kind: 'rename', steps: [...plan.steps] }, label, detail: folder });
+      if (ended.status === 'completed') {
+        operations.moveTags(plan.moves);
+        notices.show(`Renamed ${itemCount(count)}`);
       }
-      try {
-        await call(commands.entryRename(step.from, step.to, null));
-      } catch (error) {
-        failure = { step, reason: reasonOf(error) };
-        break;
-      }
-      done.push(step);
-    }
-
-    if (failure === null && !cancelled) {
-      operations.moveTags(plan.moves);
       await operations.refreshShowing([folder]);
-      jobs.end(id, { status: 'completed' });
-      notices.show(`Renamed ${itemCount(count)}`);
-      return;
+    } catch (failure) {
+      notices.failed(`Couldn’t start ${label}`, failure);
     }
-
-    const stuck = await putBack(done);
-    await operations.refreshShowing([folder]);
-    if (failure === null && stuck === null) {
-      jobs.end(id, { status: 'cancelled' });
-      return;
-    }
-    const failed: FailedItem[] =
-      failure === null ? [] : [{ path: failure.step.item, name: nameOf(failure.step.item), reason: failure.reason }];
-    const what = failure === null ? 'Cancelled' : `Couldn’t rename ${quoted(failure.step.item)}`;
-    if (stuck === null) {
-      jobs.end(id, { status: 'failed', error: `${what}, so nothing was renamed: ${failure?.reason ?? ''}`, failed });
-      return;
-    }
-    // Some items couldn't be put back: say where each one is.
-    for (const { item, at } of stuck.left) {
-      if (!failed.some((each) => each.path === at)) {
-        failed.push({ path: at, name: nameOf(item), reason: `Left as ${quoted(at)}` });
-      }
-    }
-    const because = failure === null ? '' : ` (${withoutStop(failure.reason)})`;
-    jobs.end(id, {
-      status: 'failed',
-      error: `${what}${because}, and couldn’t put ${quoted(stuck.step.item)} back: ${stuck.reason}`,
-      failed,
-    });
   }
 
   return {

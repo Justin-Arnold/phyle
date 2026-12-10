@@ -1,6 +1,7 @@
 mod pack;
 mod parse;
 mod runner;
+mod runner_cancel;
 mod script;
 
 /// Each field followed by a NUL, the way `find -printf` and `stat -c` print

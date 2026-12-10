@@ -3,8 +3,10 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::runner::Call;
+use super::runner::{tool_result, Call};
+use super::script::{DESTINATION_TAKEN, PACK_SCRIPT};
 use super::Sudo;
 use crate::archive::{PackFormat, PackLevel, PackOptions};
 use crate::error::{Error, ErrorKind, Result};
@@ -51,7 +53,9 @@ pub(super) fn zip_level(level: PackLevel) -> &'static str {
 
 impl Sudo {
     /// Writes `paths`, which must share one folder, into a new archive at
-    /// `destination`.
+    /// `destination`. The archive is written beside it under a hidden name
+    /// and put in place once complete, so a cancel or failure leaves the
+    /// destination as it was.
     pub fn pack(
         &self,
         paths: &[String],
@@ -122,13 +126,6 @@ impl Sudo {
                     "A file already exists with that archive name.",
                 )));
             }
-
-            self.exec(
-                &Call::new("rm")
-                    .args(["-f", "--"])
-                    .arg(&destination)
-                    .about(&destination),
-            )?;
         }
 
         self.exec(&Call::new("mkdir").args(["-p", "--"]).arg(into).about(into))?;
@@ -149,14 +146,25 @@ impl Sudo {
             PackFormat::SevenZ => return Err(at(seven_z_unsupported())),
         };
         let (within, members) = self.members(&sources, &folder, options)?;
-        let call = Call::new(program)
-            .args(flags)
+        let stage = into.join(stage_name(&destination));
+        let call = Call::new("sh")
+            .args(["-c", PACK_SCRIPT, "phyle-pack"])
             .arg(&destination)
+            .arg(if overwrite { "1" } else { "0" })
+            .arg(&stage)
+            .args(["--", program])
+            .args(flags)
+            .arg(&stage)
             .args(members)
+            .shown(program)
             .about(&destination)
             .within(&within);
 
-        self.exec_tool(&call)?;
+        let output = self.run_watched(&call)?;
+        if output.status.code() == Some(DESTINATION_TAKEN) {
+            return Err(paths::occupied(&destination));
+        }
+        tool_result(&call, output)?;
 
         if destination.exists() {
             Ok(())
@@ -206,7 +214,7 @@ impl Sudo {
             let folder = extraction_folder(&into, &archive)?;
             self.exec(&Call::new("mkdir").arg("--").arg(&folder).about(&folder))?;
 
-            let unzip = Call::new("unzip")
+            let unzip = Call::watched("unzip")
                 .arg("-q")
                 .arg(&archive)
                 .arg("-d")
@@ -261,6 +269,17 @@ impl Sudo {
 
         Ok((folder.to_path_buf(), members))
     }
+}
+
+/// The hidden name an archive bound for `destination` is written under,
+/// ending in the destination's own name so the tools keep its suffix.
+fn stage_name(destination: &Path) -> OsString {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let mut name = OsString::from(format!(".phyle-pack-{}-{unique}-", std::process::id()));
+    name.push(destination.file_name().unwrap_or_default());
+    name
 }
 
 /// The trimmed ZIP password, when one was given.

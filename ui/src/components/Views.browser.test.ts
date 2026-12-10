@@ -325,7 +325,7 @@ describe('the preview panel', () => {
     expect(panel()?.querySelector('[data-icon]')?.getAttribute('data-icon')).toBe('folder');
     button('Measure size', panel())?.click();
     await expect.poll(() => panel()?.textContent ?? '').toContain('2 files, 2 folders');
-    expect(backend.callsOf('items_measure')[0]?.jobId).toEqual(expect.any(String));
+    expect(backend.started('measure')).toEqual([{ kind: 'measure', paths: [`${HOME}/docs`] }]);
   });
 
   it('sums up several items', async () => {

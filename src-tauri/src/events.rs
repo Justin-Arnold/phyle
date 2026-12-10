@@ -10,13 +10,13 @@ use tauri::{AppHandle, Emitter, Runtime};
 use tauri_specta::{collect_events, Event, Events};
 
 use crate::desktop::{ButtonLayoutChanged, FolderChanged};
-use crate::jobs::JobProgress;
+use crate::jobs::queue::JobChanged;
 use crate::launch::{EditSyncDone, EditSyncFailed};
 use crate::network::NetworkChanged;
 use crate::search::SearchBatch;
 
-/// A job's progress: [`JobProgress`].
-pub const JOB_PROGRESS: &str = "job:progress";
+/// A job's state changed: [`JobChanged`].
+pub const JOB_CHANGED: &str = "job:changed";
 /// A watched folder changed: [`FolderChanged`].
 pub const WATCH_CHANGED: &str = "watch:changed";
 /// A file opened from a remote was saved back to it: [`EditSyncDone`].
@@ -30,8 +30,8 @@ pub const BUTTON_LAYOUT_CHANGED: &str = "button-layout:changed";
 /// The servers found on the network changed: [`NetworkChanged`].
 pub const NETWORK_CHANGED: &str = "network:changed";
 
-impl Event for JobProgress {
-    const NAME: &'static str = JOB_PROGRESS;
+impl Event for JobChanged {
+    const NAME: &'static str = JOB_CHANGED;
 }
 
 impl Event for FolderChanged {
@@ -61,7 +61,7 @@ impl Event for NetworkChanged {
 /// Every event, for the bindings and for mounting at start.
 pub fn all() -> Events {
     collect_events![
-        JobProgress,
+        JobChanged,
         FolderChanged,
         EditSyncDone,
         EditSyncFailed,

@@ -139,3 +139,68 @@ fn one_bad_file_in_a_tree_leaves_the_rest_copied_in_parallel() {
     assert!(result.is_err(), "the broken link should be reported");
     assert_good_files_copied(&dst);
 }
+
+/// Whether files on `path`'s filesystem can be copied by reflink, all at
+/// once, so a copy reports no bytes partway.
+fn shares_blocks(path: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    const BTRFS: i64 = 0x9123_683E;
+    const XFS: i64 = 0x5846_5342;
+
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).expect("path without NUL");
+    // SAFETY: `path` is NUL-terminated and `stats` is written by the call.
+    let mut stats: libc::statfs = unsafe { std::mem::zeroed() };
+    let found = unsafe { libc::statfs(path.as_ptr(), &mut stats) } == 0;
+    #[allow(clippy::useless_conversion)]
+    let kind = i64::from(stats.f_type);
+    found && (kind == BTRFS || kind == XFS)
+}
+
+#[test]
+fn a_parallel_copy_reports_bytes_partway_through_a_big_file() {
+    let root = Scratch::new("parallel-partway");
+    if shares_blocks(&root) {
+        return;
+    }
+    let src = root.join("src");
+    let dst = root.join("dst");
+    fs::create_dir(&src).expect("make source");
+    let size = 40 * 1024 * 1024;
+    fs::write(src.join("big.bin"), vec![7_u8; size]).expect("write big file");
+    fs::write(src.join("small.txt"), b"small").expect("write small file");
+    let reports = std::sync::Mutex::new(Vec::new());
+
+    copy_parallel(
+        &[plain(&src, &dst)],
+        2,
+        |progress| reports.lock().expect("reports").push(progress),
+        |_path| Ok(()),
+    )
+    .expect("parallel copy");
+
+    let reports = reports.into_inner().expect("reports");
+    let total = reports.last().expect("a last report").total_bytes;
+    assert_eq!(total, size as u64 + 5);
+    assert!(
+        reports
+            .iter()
+            .any(|progress| progress.processed_bytes > 5 && progress.processed_bytes < size as u64),
+        "a report lands inside the big file: {:?}",
+        reports
+            .iter()
+            .map(|progress| progress.processed_bytes)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        reports
+            .iter()
+            .any(|progress| progress.current_total_bytes == size as u64
+                && progress.current_bytes > 0
+                && progress.current_bytes < size as u64),
+        "a report says how far into the big file the copy is"
+    );
+    assert_eq!(
+        fs::read(dst.join("big.bin")).expect("read copy").len(),
+        size
+    );
+}

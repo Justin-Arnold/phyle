@@ -24,7 +24,23 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::model::Progress;
 
 pub use parallel::copy_parallel;
-pub(crate) use stage::StagedReplace;
+
+/// What copying `path` moves: its bytes and its entries, the item itself
+/// included. Below the top, what can't be read is skipped, so it's an
+/// estimate. `checkpoint` runs before each entry, so counting can stop.
+pub fn size_of<C>(path: &Path, symlinks: Symlinks, mut checkpoint: C) -> Result<(u64, u64)>
+where
+    C: FnMut(Option<&Path>) -> Result<()>,
+{
+    let size = plan::measure(
+        path,
+        symlinks,
+        &mut std::collections::HashSet::new(),
+        &mut checkpoint,
+    )?;
+    Ok((size.bytes, size.entries))
+}
+pub(crate) use stage::{rename_no_replace, StagedReplace};
 
 /// One item to copy or move, with paths as the UI gives them.
 #[derive(Debug, Clone)]

@@ -23,15 +23,25 @@ export const commands = {
 	entryRename: (from: string, to: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("entry_rename", { from, to, sudoPassword }, options)),
 	entryChmod: (path: string, mode: number, recursive: boolean, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("entry_chmod", { path, mode, recursive, sudoPassword }, options)),
 	pathsSameDevice: (paths: string[], targetDirectory: string, options?: InvokeOptions) => typedError<boolean, CommandError_Serialize>(__TAURI_INVOKE("paths_same_device", { paths, targetDirectory }, options)),
-	itemsCopy: (items: BatchItem_Deserialize[], jobId: string | null, sudoPassword: string | null, maxConcurrency: number | null, options?: InvokeOptions) => typedError<BatchReport_Serialize, CommandError_Serialize>(__TAURI_INVOKE("items_copy", { items, jobId, sudoPassword, maxConcurrency }, options)),
-	itemsMove: (items: BatchItem_Deserialize[], jobId: string | null, sudoPassword: string | null, maxConcurrency: number | null, options?: InvokeOptions) => typedError<BatchReport_Serialize, CommandError_Serialize>(__TAURI_INVOKE("items_move", { items, jobId, sudoPassword, maxConcurrency }, options)),
-	itemsDelete: (paths: string[], deleteMode: Disposal | null, sudoPassword: string | null, options?: InvokeOptions) => typedError<BatchReport_Serialize, CommandError_Serialize>(__TAURI_INVOKE("items_delete", { paths, deleteMode, sudoPassword }, options)),
-	itemsRestore: (paths: string[], options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("items_restore", { paths }, options)),
+	/**
+	 *  Starts a job: running, or queued behind a job on one of its disks or
+	 *  servers. A sudo password is kept in memory for this job only.
+	 */
+	jobStart: (start: JobStart_Deserialize, sudoPassword: string | null, options?: InvokeOptions) => typedError<JobState_Serialize, CommandError_Serialize>(__TAURI_INVOKE("job_start", { start, sudoPassword }, options)),
+	/**  Every job, oldest first. */
+	jobList: (options?: InvokeOptions) => typedError<JobState_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("job_list", undefined, options)),
 	jobCancel: (jobId: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("job_cancel", { jobId }, options)),
 	jobPause: (jobId: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("job_pause", { jobId }, options)),
 	jobResume: (jobId: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("job_resume", { jobId }, options)),
-	archiveCreate: (paths: string[], destination: string, options: PackOptions_Deserialize | null, overwrite: boolean, jobId: string | null, sudoPassword: string | null, _options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("archive_create", { paths, destination, options, overwrite, jobId, sudoPassword }, _options)),
-	archiveExtract: (paths: string[], destinationDirectory: string, jobId: string | null, sudoPassword: string | null, options?: InvokeOptions) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("archive_extract", { paths, destinationDirectory, jobId, sudoPassword }, options)),
+	/**  Starts a queued job without waiting its turn. */
+	jobStartNow: (jobId: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("job_start_now", { jobId }, options)),
+	/**
+	 *  Runs a failed job's items again in the same job: those it left
+	 *  untouched or, with a sudo password, those denied access, as root.
+	 */
+	jobRetry: (jobId: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<JobState_Serialize, CommandError_Serialize>(__TAURI_INVOKE("job_retry", { jobId, sudoPassword }, options)),
+	/**  Forgets a finished job. */
+	jobDismiss: (jobId: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("job_dismiss", { jobId }, options)),
 	searchRun: (root: string, query: string, options: SearchOptions_Deserialize | null, jobId: string | null, _options?: InvokeOptions) => typedError<SearchResults_Serialize, CommandError_Serialize>(__TAURI_INVOKE("search_run", { root, query, options, jobId }, _options)),
 	previewText: (path: string, maxBytes: number | null, options?: InvokeOptions) => typedError<PreviewText, CommandError_Serialize>(__TAURI_INVOKE("preview_text", { path, maxBytes }, options)),
 	previewBytes: (path: string, maxBytes: number | null, options?: InvokeOptions) => typedError<ArrayBuffer, CommandError_Serialize>(__TAURI_INVOKE("preview_bytes", { path, maxBytes }, options)),
@@ -87,7 +97,6 @@ export const commands = {
 	watchFolders: (paths: string[], options?: InvokeOptions) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("watch_folders", { paths }, options)),
 	clipboardPutFiles: (payload: ClipboardRequest, options?: InvokeOptions) => typedError<boolean, CommandError_Serialize>(__TAURI_INVOKE("clipboard_put_files", { payload }, options)),
 	clipboardGetFiles: (options?: InvokeOptions) => typedError<ClipboardFiles | null, CommandError_Serialize>(__TAURI_INVOKE("clipboard_get_files", undefined, options)),
-	itemsMeasure: (paths: string[], jobId: string | null, options?: InvokeOptions) => typedError<Sizes, CommandError_Serialize>(__TAURI_INVOKE("items_measure", { paths, jobId }, options)),
 	/**  The desktop's window-button layout, such as `appmenu:close`. */
 	buttonLayout: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("button_layout", undefined, options),
 	remoteSave: (config: RemoteConfig_Deserialize, options?: InvokeOptions) => typedError<RemoteInfo_Serialize, CommandError_Serialize>(__TAURI_INVOKE("remote_save", { config }, options)),
@@ -122,7 +131,7 @@ export const events = {
 	buttonLayoutChanged: makeEvent<ButtonLayoutChanged_Serialize, ButtonLayoutChanged_Deserialize>("button-layout:changed"),
 	editSyncDone: makeEvent<EditSyncDone_Serialize, EditSyncDone_Deserialize>("edit-sync:done"),
 	editSyncFailed: makeEvent<EditSyncFailed_Serialize, EditSyncFailed_Deserialize>("edit-sync:failed"),
-	jobProgress: makeEvent<JobProgress_Serialize, JobProgress_Deserialize>("job:progress"),
+	jobChanged: makeEvent<JobChanged_Serialize, JobChanged_Deserialize>("job:changed"),
 	networkChanged: makeEvent<NetworkChanged_Serialize, NetworkChanged_Deserialize>("network:changed"),
 	searchResults: makeEvent<SearchBatch_Serialize, SearchBatch_Deserialize>("search:results"),
 	watchChanged: makeEvent<FolderChanged, FolderChanged>("watch:changed"),
@@ -163,6 +172,22 @@ export type AppChoices_Serialize = {
 	apps: AppChoice[],
 	rememberedAppId: string | null,
 	systemDefaultAppId: string | null,
+};
+
+export type Archive = Archive_Serialize | Archive_Deserialize;
+
+export type Archive_Deserialize = {
+	paths: string[],
+	destination: string,
+	options?: PackOptions_Deserialize | null,
+	overwrite?: boolean,
+};
+
+export type Archive_Serialize = {
+	paths: string[],
+	destination: string,
+	options: PackOptions_Serialize | null,
+	overwrite: boolean,
 };
 
 /**  One item of a copy or move batch, as the UI sends it. */
@@ -392,6 +417,15 @@ export type Comparison_Serialize = {
 	identical: number,
 	/**  Whether the listing stopped at its limit. */
 	truncated: boolean,
+};
+
+/**
+ *  Items to delete. Whether they go to the Trash or for good is always
+ *  said: a request without it is refused, never deleted for good.
+ */
+export type Delete = {
+	paths: string[],
+	disposal: Disposal,
 };
 
 /**  An entry that differs between the sides. */
@@ -670,6 +704,17 @@ export type ErrorKind =
 /**  Moving to, listing or restoring from the Trash failed. */
 "trash";
 
+export type Extract = {
+	paths: string[],
+	destinationDirectory: string,
+};
+
+/**  An item that didn't complete. */
+export type FailedItem = {
+	path: string,
+	reason: string,
+};
+
 export type FileType = FileType_Serialize | FileType_Deserialize;
 
 export type FileType_Deserialize = {
@@ -697,6 +742,30 @@ export type FileType_Serialize = {
 /**  The payload of [`events::WATCH_CHANGED`]. */
 export type FolderChanged = {
 	path: string,
+};
+
+export type FolderSync = FolderSync_Serialize | FolderSync_Deserialize;
+
+export type FolderSync_Deserialize = {
+	/**  Paths to move to the Trash first. */
+	trash: string[],
+	/**
+	 *  Then the items to copy. One whose destination was among `trash` and
+	 *  stayed there isn't copied.
+	 */
+	items: BatchItem_Deserialize[],
+	maxConcurrency?: number | null,
+};
+
+export type FolderSync_Serialize = {
+	/**  Paths to move to the Trash first. */
+	trash: string[],
+	/**
+	 *  Then the items to copy. One whose destination was among `trash` and
+	 *  stayed there isn't copied.
+	 */
+	items: BatchItem_Serialize[],
+	maxConcurrency: number | null,
 };
 
 export type GitStatus = GitStatus_Serialize | GitStatus_Deserialize;
@@ -868,22 +937,185 @@ export type ItemReport_Serialize = {
 
 export type ItemStatus = "completed" | "failed" | "partial" | "cancelled" | "notStarted";
 
-/**  The payload of [`events::JOB_PROGRESS`]. */
-export type JobProgress = JobProgress_Serialize | JobProgress_Deserialize;
+/**  The payload of [`events::JOB_CHANGED`]: a job's state. */
+export type JobChanged = JobChanged_Serialize | JobChanged_Deserialize;
 
-/**  The payload of [`events::JOB_PROGRESS`]. */
-export type JobProgress_Deserialize = {
-	jobId: string,
-	operation: string,
-	status: string,
-} & Progress_Deserialize;
+/**  The payload of [`events::JOB_CHANGED`]: a job's state. */
+export type JobChanged_Deserialize = JobState_Deserialize;
 
-/**  The payload of [`events::JOB_PROGRESS`]. */
-export type JobProgress_Serialize = {
-	jobId: string,
-	operation: string,
-	status: string,
-} & Progress_Serialize;
+/**  The payload of [`events::JOB_CHANGED`]: a job's state. */
+export type JobChanged_Serialize = JobState_Serialize;
+
+/**  The kinds of job. */
+export type JobKind = "copy" | "move" | "delete" | "restore" | "sync" | "archive" | "extract" | "rename" | "measure";
+
+/**  What a job does. */
+export type JobRequest = JobRequest_Serialize | JobRequest_Deserialize;
+
+/**  What a job does. */
+export type JobRequest_Deserialize = {
+	kind: "copy",
+} & Transfer_Deserialize | {
+	kind: "move",
+} & Transfer_Deserialize | {
+	kind: "delete",
+} & Delete | 
+/**  Puts items back from the Trash. */
+{
+	kind: "restore",
+} & Restore | 
+/**  Trashes what a folder comparison removes, then copies what it adds. */
+{
+	kind: "sync",
+} & FolderSync_Deserialize | {
+	kind: "archive",
+} & Archive_Deserialize | {
+	kind: "extract",
+} & Extract | 
+/**
+ *  Renames items in one folder, as one: a failure or cancel puts every
+ *  renamed item back.
+ */
+{
+	kind: "rename",
+} & Rename | 
+/**  Measures what items take up. It only reads, so it never waits. */
+{
+	kind: "measure",
+} & Measure;
+
+/**  What a job does. */
+export type JobRequest_Serialize = {
+	kind: "copy",
+} & Transfer_Serialize | {
+	kind: "move",
+} & Transfer_Serialize | {
+	kind: "delete",
+} & Delete | 
+/**  Puts items back from the Trash. */
+{
+	kind: "restore",
+} & Restore | 
+/**  Trashes what a folder comparison removes, then copies what it adds. */
+{
+	kind: "sync",
+} & FolderSync_Serialize | {
+	kind: "archive",
+} & Archive_Serialize | {
+	kind: "extract",
+} & Extract | 
+/**
+ *  Renames items in one folder, as one: a failure or cancel puts every
+ *  renamed item back.
+ */
+{
+	kind: "rename",
+} & Rename | 
+/**  Measures what items take up. It only reads, so it never waits. */
+{
+	kind: "measure",
+} & Measure;
+
+/**  A job to start: what it does, and how the jobs list names it. */
+export type JobStart = JobStart_Serialize | JobStart_Deserialize;
+
+/**  A job to start: what it does, and how the jobs list names it. */
+export type JobStart_Deserialize = {
+	request: JobRequest_Deserialize,
+	/**  A short description for the jobs list, such as "Copying 3 items". */
+	label: string,
+	/**  More about the job, such as where it copies to. */
+	detail?: string,
+	/**
+	 *  Starts at once rather than waiting its turn: for undo and redo, which
+	 *  the user is waiting on.
+	 */
+	immediate?: boolean,
+};
+
+/**  A job to start: what it does, and how the jobs list names it. */
+export type JobStart_Serialize = {
+	request: JobRequest_Serialize,
+	/**  A short description for the jobs list, such as "Copying 3 items". */
+	label: string,
+	/**  More about the job, such as where it copies to. */
+	detail: string,
+	/**
+	 *  Starts at once rather than waiting its turn: for undo and redo, which
+	 *  the user is waiting on.
+	 */
+	immediate: boolean,
+};
+
+/**  A job as the UI shows it. */
+export type JobState = JobState_Serialize | JobState_Deserialize;
+
+/**  A job as the UI shows it. */
+export type JobState_Deserialize = {
+	id: string,
+	kind: JobKind,
+	label: string,
+	detail: string,
+	status: JobStatus,
+	phase: Phase,
+	progress: Progress_Deserialize,
+	/**  How many items failed, once it finished. */
+	failures: number,
+	/**  Why it failed, when it failed as a whole rather than item by item. */
+	error?: CommandError_Deserialize | null,
+	/**  How it ended. Only the event that finishes the job carries it. */
+	outcome?: Outcome_Deserialize | null,
+	/**  Milliseconds since the Unix epoch. */
+	createdAt: number,
+	finishedAt?: number | null,
+	/**  The items that didn't complete, and why, once it finished. */
+	failed: FailedItem[],
+	/**  Whether Retry would run some of its items again. */
+	canRetry: boolean,
+	/**
+	 *  Whether some items were denied access and could be run again as
+	 *  root: all on this computer, and left untouched.
+	 */
+	canRetryAsRoot: boolean,
+};
+
+/**  A job as the UI shows it. */
+export type JobState_Serialize = {
+	id: string,
+	kind: JobKind,
+	label: string,
+	detail: string,
+	status: JobStatus,
+	phase: Phase,
+	progress: Progress_Serialize,
+	/**  How many items failed, once it finished. */
+	failures: number,
+	/**  Why it failed, when it failed as a whole rather than item by item. */
+	error: CommandError_Serialize | null,
+	/**  How it ended. Only the event that finishes the job carries it. */
+	outcome: Outcome_Serialize | null,
+	/**  Milliseconds since the Unix epoch. */
+	createdAt: number,
+	finishedAt: number | null,
+	/**  The items that didn't complete, and why, once it finished. */
+	failed: FailedItem[],
+	/**  Whether Retry would run some of its items again. */
+	canRetry: boolean,
+	/**
+	 *  Whether some items were denied access and could be run again as
+	 *  root: all on this computer, and left untouched.
+	 */
+	canRetryAsRoot: boolean,
+};
+
+/**  Where a job is in its life. */
+export type JobStatus = 
+/**  Waiting its turn on a disk or server another job is using. */
+"queued" | "running" | 
+/**  Asked to pause; its work hasn't reached a point it can stop at yet. */
+"pausing" | "paused" | 
+/**  Asked to cancel; its work is stopping and cleaning up. */
+"cancelling" | "completed" | "failed" | "cancelled";
 
 /**  A job as the journal holds it. */
 export type JournalEntry = JournalEntry_Serialize | JournalEntry_Deserialize;
@@ -974,6 +1206,11 @@ export type KeyFile_Serialize = {
 	publicOnly: boolean,
 };
 
+export type LeftItem = {
+	item: string,
+	at: string,
+};
+
 /**
  *  What the UI receives of a listing: entries in no particular order, and
  *  `done` on the last message.
@@ -1003,6 +1240,10 @@ export type ListingBatch_Serialize = {
  *  strongest, which is how hits are ordered first.
  */
 export type MatchedBy = "content" | "name" | "both";
+
+export type Measure = {
+	paths: string[],
+};
 
 /**  What's found, sent whenever it changes while Phyle is looking. */
 export type NetworkChanged = NetworkChanged_Serialize | NetworkChanged_Deserialize;
@@ -1100,6 +1341,31 @@ export type NewBookmark_Serialize = {
 	sortOrder: number | null,
 };
 
+/**  What a finished job did. */
+export type Outcome = Outcome_Serialize | Outcome_Deserialize;
+
+/**  What a finished job did. */
+export type Outcome_Deserialize = 
+/**  A copy, move, delete or restore, item by item. */
+{ kind: "batch"; report: BatchReport_Deserialize } | 
+/**  A sync: what it moved to the Trash, then what it copied. */
+{ kind: "synced"; trashed: BatchReport_Deserialize; copied: BatchReport_Deserialize } | 
+/**  An archive was made. */
+{ kind: "packed" } | 
+/**  What extracting made, at the top of the destination. */
+{ kind: "extracted"; paths: string[] } | { kind: "renamed"; renamed: Renamed_Deserialize } | { kind: "measured"; sizes: Sizes };
+
+/**  What a finished job did. */
+export type Outcome_Serialize = 
+/**  A copy, move, delete or restore, item by item. */
+{ kind: "batch"; report: BatchReport_Serialize } | 
+/**  A sync: what it moved to the Trash, then what it copied. */
+{ kind: "synced"; trashed: BatchReport_Serialize; copied: BatchReport_Serialize } | 
+/**  An archive was made. */
+{ kind: "packed" } | 
+/**  What extracting made, at the top of the destination. */
+{ kind: "extracted"; paths: string[] } | { kind: "renamed"; renamed: Renamed_Serialize } | { kind: "measured"; sizes: Sizes };
+
 /**  An archive format. Each one can be browsed, unpacked and created. */
 export type PackFormat = "zip" | "tar" | "tarGz" | "tarZst" | "sevenZ";
 
@@ -1166,6 +1432,11 @@ export type Perms_Serialize = {
 	uid: number | null,
 	gid: number | null,
 };
+
+/**  What a running job is doing. */
+export type Phase = 
+/**  Counting what it will do, so its totals stay put. */
+"counting" | "working";
 
 /**
  *  A preference the UI loads and saves whole by its key. Only these keys
@@ -1317,6 +1588,69 @@ export type RemoteRelease_Serialize = {
 	message: string | null,
 };
 
+export type Rename = {
+	/**
+	 *  The renames, in order: each item to a temporary name, then each to
+	 *  its new name.
+	 */
+	steps: RenameStep[],
+};
+
+export type RenameFailure = RenameFailure_Serialize | RenameFailure_Deserialize;
+
+export type RenameFailure_Deserialize = {
+	/**  The item, by the name it had before the job. */
+	item: string,
+	reason: CommandError_Deserialize,
+};
+
+export type RenameFailure_Serialize = {
+	/**  The item, by the name it had before the job. */
+	item: string,
+	reason: CommandError_Serialize,
+};
+
+export type RenameStep = {
+	from: string,
+	to: string,
+	/**  The item as it was named before the job, for reports. */
+	item: string,
+};
+
+/**
+ *  How a batch rename ended. When it stops early, it puts back what it
+ *  renamed, newest first.
+ */
+export type Renamed = Renamed_Serialize | Renamed_Deserialize;
+
+/**
+ *  How a batch rename ended. When it stops early, it puts back what it
+ *  renamed, newest first.
+ */
+export type Renamed_Deserialize = {
+	cancelled: boolean,
+	/**  The rename that failed, which stopped it. */
+	failure?: RenameFailure_Deserialize | null,
+	/**  The rename back that failed, which left items under other names. */
+	stuck?: StuckRename_Deserialize | null,
+};
+
+/**
+ *  How a batch rename ended. When it stops early, it puts back what it
+ *  renamed, newest first.
+ */
+export type Renamed_Serialize = {
+	cancelled: boolean,
+	/**  The rename that failed, which stopped it. */
+	failure: RenameFailure_Serialize | null,
+	/**  The rename back that failed, which left items under other names. */
+	stuck: StuckRename_Serialize | null,
+};
+
+export type Restore = {
+	paths: string[],
+};
+
 /**  Read, write and execute bits for one class of user. */
 export type Rwx = {
 	read: boolean,
@@ -1444,6 +1778,22 @@ export type Sizes = {
 	skipped: number,
 };
 
+export type StuckRename = StuckRename_Serialize | StuckRename_Deserialize;
+
+export type StuckRename_Deserialize = {
+	item: string,
+	reason: CommandError_Deserialize,
+	/**  Each item not put back, and where it was left. */
+	left: LeftItem[],
+};
+
+export type StuckRename_Serialize = {
+	item: string,
+	reason: CommandError_Serialize,
+	/**  Each item not put back, and where it was left. */
+	left: LeftItem[],
+};
+
 /**
  *  What a copy does with a symlink: copy the link itself, or what it points
  *  to.
@@ -1480,6 +1830,23 @@ export type SyncReport_Serialize = {
 export type TagShift = {
 	from: string,
 	to: string,
+};
+
+/**  Items to copy or move. */
+export type Transfer = Transfer_Serialize | Transfer_Deserialize;
+
+/**  Items to copy or move. */
+export type Transfer_Deserialize = {
+	items: BatchItem_Deserialize[],
+	/**  At most this many items or files at once, when the user set it. */
+	maxConcurrency?: number | null,
+};
+
+/**  Items to copy or move. */
+export type Transfer_Serialize = {
+	items: BatchItem_Serialize[],
+	/**  At most this many items or files at once, when the user set it. */
+	maxConcurrency: number | null,
 };
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };

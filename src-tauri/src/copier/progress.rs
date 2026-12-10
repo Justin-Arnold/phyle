@@ -33,6 +33,16 @@ impl Tally {
         }
     }
 
+    /// Counts with no totals to stop at, for a worker whose counts join a
+    /// batch's.
+    pub(super) fn unbounded() -> Self {
+        Self {
+            total_bytes: u64::MAX,
+            total_entries: u64::MAX,
+            ..Self::default()
+        }
+    }
+
     /// A folder or a symlink finished; it has no bytes of its own.
     pub(super) fn entry_done(&mut self) {
         self.current_bytes = 0;

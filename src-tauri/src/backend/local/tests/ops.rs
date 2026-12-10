@@ -2,6 +2,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 use super::set_mode;
+use crate::backend::local::remove_each;
 use crate::backend::scratch::Scratch;
 use crate::backend::{Backend, LocalFs};
 use crate::error::ErrorKind;
@@ -87,22 +88,49 @@ fn rename_moves_an_item_to_its_new_name() {
 }
 
 #[test]
-fn rename_onto_an_existing_file_replaces_it_without_asking() {
-    let root = Scratch::new("rename-replace");
+fn rename_onto_an_existing_item_is_refused_and_keeps_both() {
+    let root = Scratch::new("rename-refuse");
     let from = root.join("incoming.txt");
     let to = root.join("existing.txt");
+    let folder = root.join("folder");
     fs::write(&from, "incoming").expect("write source");
     fs::write(&to, "existing").expect("write destination");
+    fs::create_dir(&folder).expect("make folder");
 
-    LocalFs
+    let onto_file = LocalFs
         .rename(&Scratch::text(&from), &Scratch::text(&to))
-        .expect("rename replaces");
+        .expect_err("a file is in the way");
+    let onto_folder = LocalFs
+        .rename(&Scratch::text(&from), &Scratch::text(&folder))
+        .expect_err("a folder is in the way");
 
-    assert!(!from.exists());
+    assert_eq!(onto_file.kind, ErrorKind::Exists);
+    assert_eq!(onto_file.path, Some(Scratch::text(&to)));
+    assert_eq!(onto_folder.kind, ErrorKind::Exists);
+    assert_eq!(fs::read_to_string(&from).expect("source stays"), "incoming");
     assert_eq!(
-        fs::read_to_string(&to).expect("read destination"),
-        "incoming"
+        fs::read_to_string(&to).expect("destination stays"),
+        "existing"
     );
+}
+
+#[test]
+fn rename_onto_a_dangling_symlink_is_refused_too() {
+    let root = Scratch::new("rename-refuse-link");
+    let from = root.join("incoming.txt");
+    let to = root.join("link");
+    fs::write(&from, "incoming").expect("write source");
+    std::os::unix::fs::symlink(root.join("missing"), &to).expect("make dangling link");
+
+    let error = LocalFs
+        .rename(&Scratch::text(&from), &Scratch::text(&to))
+        .expect_err("the link is in the way");
+
+    assert_eq!(error.kind, ErrorKind::Exists);
+    assert!(fs::symlink_metadata(&to)
+        .expect("link stays")
+        .file_type()
+        .is_symlink());
 }
 
 #[test]
@@ -125,8 +153,12 @@ fn rename_errors_name_the_source_path() {
     let error = LocalFs
         .rename(&Scratch::text(&from), &Scratch::text(&to))
         .expect_err("non-empty folder destination");
-    assert_eq!(error.kind, ErrorKind::Io);
-    assert_eq!(error.path, Some(Scratch::text(&from)));
+    assert_eq!(error.kind, ErrorKind::Exists);
+    assert_eq!(
+        error.path,
+        Some(Scratch::text(&to)),
+        "a taken name names the destination"
+    );
     assert!(to.join("keep.txt").exists());
 }
 
@@ -177,4 +209,86 @@ fn deleting_a_missing_path_is_an_io_error() {
         .message
         .starts_with("Unable to read item before delete: "));
     assert_eq!(error.path, Some(Scratch::text(&missing)));
+}
+
+#[test]
+fn removing_each_entry_deletes_a_whole_tree_and_reports_every_entry() {
+    let root = Scratch::new("remove-each");
+    let tree = root.join("tree");
+    fs::create_dir_all(tree.join("a/b")).expect("make folders");
+    fs::write(tree.join("top.txt"), "1").expect("write file");
+    fs::write(tree.join("a/b/deep.txt"), "2").expect("write file");
+    let mut removed = Vec::new();
+
+    remove_each(&tree, |_| Ok(()), |path| removed.push(path.to_path_buf())).expect("removed");
+
+    assert!(!tree.exists());
+    assert_eq!(removed.len(), 5, "two files and three folders");
+    assert_eq!(removed.last(), Some(&tree), "the folder goes last");
+}
+
+#[test]
+fn removing_each_entry_never_follows_a_symlink() {
+    let root = Scratch::new("remove-each-links");
+    let kept = root.join("kept");
+    let tree = root.join("tree");
+    fs::create_dir_all(&kept).expect("make kept folder");
+    fs::write(kept.join("precious.txt"), "keep").expect("write kept file");
+    fs::create_dir(&tree).expect("make tree");
+    std::os::unix::fs::symlink(&kept, tree.join("link")).expect("link the kept folder");
+
+    remove_each(&tree, |_| Ok(()), |_| {}).expect("removed");
+
+    assert!(!tree.exists());
+    assert_eq!(
+        fs::read_to_string(kept.join("precious.txt")).expect("kept file stays"),
+        "keep"
+    );
+}
+
+#[test]
+fn removing_each_entry_stops_where_the_checkpoint_says_and_leaves_the_rest() {
+    let root = Scratch::new("remove-each-stop");
+    let tree = root.join("tree");
+    fs::create_dir(&tree).expect("make tree");
+    for name in ["1", "2", "3", "4"] {
+        fs::write(tree.join(name), name).expect("write file");
+    }
+    let mut seen = 0;
+
+    let error = remove_each(
+        &tree,
+        |path| {
+            seen += 1;
+            if seen == 3 {
+                Err(crate::jobs::control::cancelled(Some(path)))
+            } else {
+                Ok(())
+            }
+        },
+        |_| {},
+    )
+    .expect_err("stopped");
+
+    assert_eq!(error.kind, ErrorKind::Cancelled);
+    assert!(tree.exists());
+    assert_eq!(
+        fs::read_dir(&tree).expect("list tree").count(),
+        3,
+        "one file went"
+    );
+}
+
+#[test]
+fn removing_each_entry_of_a_file_or_link_removes_just_it() {
+    let root = Scratch::new("remove-each-file");
+    let file = root.join("file.txt");
+    let link = root.join("link");
+    fs::write(&file, "x").expect("write file");
+    std::os::unix::fs::symlink(&file, &link).expect("make link");
+
+    remove_each(&link, |_| Ok(()), |_| {}).expect("link removed");
+    assert!(file.exists());
+    remove_each(&file, |_| Ok(()), |_| {}).expect("file removed");
+    assert!(!file.exists());
 }

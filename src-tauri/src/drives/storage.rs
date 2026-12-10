@@ -62,6 +62,78 @@ impl Medium {
     }
 }
 
+/// The physical disks behind the local `path`, which need not exist yet:
+/// the device its filesystem is mounted from, followed through device-mapper
+/// and RAID (LUKS, LVM, md) to the disks under it, and from a partition to
+/// its disk. A filesystem not on a block device (tmpfs, NFS, FUSE) is named
+/// by its mount source instead, and `None` means the mount can't be found.
+pub fn disks_of(path: &str) -> Option<Disks> {
+    let target = nearest_existing(Path::new(path));
+    let source = MountTable::read().ok().flatten()?.source_under(&target)?;
+
+    if !source.starts_with("/dev/") {
+        return Some(Disks::Mount(source));
+    }
+
+    let name = std::fs::canonicalize(&source).ok().and_then(|real| {
+        real.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    });
+    Some(match name {
+        Some(name) => Disks::Block(whole_disks(Path::new("/sys"), &name)),
+        None => Disks::Mount(source),
+    })
+}
+
+/// What a path's filesystem is stored on: physical disks by name, or the
+/// mount source of a filesystem that isn't on a block device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Disks {
+    Block(Vec<String>),
+    Mount(String),
+}
+
+/// The whole disks under the block device `name`, as `sys` (sysfs) shows
+/// them: a device-mapper or md device's `slaves`, followed down, and a
+/// partition's disk.
+pub(crate) fn whole_disks(sys: &Path, name: &str) -> Vec<String> {
+    fn walk(sys: &Path, name: &str, depth: usize, disks: &mut Vec<String>) {
+        let device = sys.join("class/block").join(name);
+
+        if depth < 8 {
+            if let Ok(slaves) = std::fs::read_dir(device.join("slaves")) {
+                let before = disks.len();
+                for slave in slaves.flatten() {
+                    walk(sys, &slave.file_name().to_string_lossy(), depth + 1, disks);
+                }
+                if disks.len() > before {
+                    return;
+                }
+            }
+        }
+
+        if device.join("partition").exists() {
+            let parent = std::fs::canonicalize(&device).ok().and_then(|real| {
+                real.parent()
+                    .and_then(Path::file_name)
+                    .map(|name| name.to_string_lossy().into_owned())
+            });
+            if let Some(parent) = parent {
+                disks.push(parent);
+                return;
+            }
+        }
+
+        disks.push(name.to_string());
+    }
+
+    let mut disks = Vec::new();
+    walk(sys, name, 0, &mut disks);
+    disks.sort();
+    disks.dedup();
+    disks
+}
+
 /// `path` canonicalized, or its nearest ancestor that exists: a folder not
 /// made yet is placed by the folder it will be made in, and a symlinked
 /// mount point by where it leads.

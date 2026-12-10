@@ -7,11 +7,8 @@ use tauri::{AppHandle, State};
 use crate::desktop::clipboard::{self, ClipboardFiles, ClipboardRequest};
 use crate::desktop::compare::{self, Comparison, Options};
 use crate::desktop::git::{self, GitStatus};
-use crate::desktop::size::{self, Sizes};
 use crate::desktop::{buttons, FolderWatch};
 use crate::error::Result;
-use crate::jobs::{JobCtx, Jobs};
-use crate::remote::Remotes;
 
 #[tauri::command]
 #[specta::specta]
@@ -49,20 +46,6 @@ pub async fn clipboard_put_files(app: AppHandle, payload: ClipboardRequest) -> R
 #[specta::specta]
 pub async fn clipboard_get_files(app: AppHandle) -> Result<Option<ClipboardFiles>> {
     clipboard::get_files(app).await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn items_measure(
-    app: AppHandle,
-    jobs: State<'_, Jobs>,
-    paths: Vec<String>,
-    job_id: Option<String>,
-    remotes: State<'_, Remotes>,
-) -> Result<Sizes> {
-    let job = JobCtx::new(app, jobs.inner().clone(), job_id);
-    let _guard = job.guard();
-    size::measure(&job, &remotes, paths).await
 }
 
 /// The desktop's window-button layout, such as `appmenu:close`.

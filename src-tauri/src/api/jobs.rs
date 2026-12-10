@@ -1,48 +1,85 @@
-//! Commands that cancel, pause and resume a running job.
+//! Commands that start jobs and pause, resume, cancel and dismiss them.
 
 use tauri::State;
 
 use crate::error::{Error, ErrorKind, Result};
-use crate::jobs::Jobs;
+use crate::jobs::queue::{JobStart, JobState};
+use crate::jobs::Queue;
+
+/// Starts a job: running, or queued behind a job on one of its disks or
+/// servers. A sudo password is kept in memory for this job only.
+#[tauri::command]
+#[specta::specta]
+pub async fn job_start(
+    start: JobStart,
+    sudo_password: Option<String>,
+    queue: State<'_, Queue>,
+) -> Result<JobState> {
+    queue.start(start, sudo_password).await
+}
+
+/// Every job, oldest first.
+#[tauri::command]
+#[specta::specta]
+pub async fn job_list(queue: State<'_, Queue>) -> Result<Vec<JobState>> {
+    Ok(queue.list())
+}
 
 #[tauri::command]
 #[specta::specta]
-pub async fn job_cancel(job_id: String, jobs: State<'_, Jobs>) -> Result<()> {
-    if job_id.trim().is_empty() {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            "Unable to cancel an operation without a job id.",
-        ));
-    }
-
-    jobs.cancel(&job_id);
+pub async fn job_cancel(job_id: String, queue: State<'_, Queue>) -> Result<()> {
+    queue.cancel(named(&job_id, "cancel")?);
     Ok(())
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn job_pause(job_id: String, jobs: State<'_, Jobs>) -> Result<()> {
-    if job_id.trim().is_empty() {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            "Unable to pause an operation without a job id.",
-        ));
-    }
-
-    jobs.pause(&job_id);
+pub async fn job_pause(job_id: String, queue: State<'_, Queue>) -> Result<()> {
+    queue.pause(named(&job_id, "pause")?);
     Ok(())
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn job_resume(job_id: String, jobs: State<'_, Jobs>) -> Result<()> {
+pub async fn job_resume(job_id: String, queue: State<'_, Queue>) -> Result<()> {
+    queue.resume(named(&job_id, "resume")?);
+    Ok(())
+}
+
+/// Starts a queued job without waiting its turn.
+#[tauri::command]
+#[specta::specta]
+pub async fn job_start_now(job_id: String, queue: State<'_, Queue>) -> Result<()> {
+    queue.start_now(named(&job_id, "start")?);
+    Ok(())
+}
+
+/// Runs a failed job's items again in the same job: those it left
+/// untouched or, with a sudo password, those denied access, as root.
+#[tauri::command]
+#[specta::specta]
+pub async fn job_retry(
+    job_id: String,
+    sudo_password: Option<String>,
+    queue: State<'_, Queue>,
+) -> Result<JobState> {
+    queue.retry(named(&job_id, "retry")?, sudo_password)
+}
+
+/// Forgets a finished job.
+#[tauri::command]
+#[specta::specta]
+pub async fn job_dismiss(job_id: String, queue: State<'_, Queue>) -> Result<()> {
+    queue.dismiss(named(&job_id, "dismiss")?);
+    Ok(())
+}
+
+fn named<'a>(job_id: &'a str, verb: &str) -> Result<&'a str> {
     if job_id.trim().is_empty() {
         return Err(Error::new(
             ErrorKind::InvalidInput,
-            "Unable to resume an operation without a job id.",
+            format!("Unable to {verb} an operation without a job id."),
         ));
     }
-
-    jobs.resume(&job_id);
-    Ok(())
+    Ok(job_id)
 }

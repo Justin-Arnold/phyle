@@ -15,6 +15,7 @@ use super::disk::Disk;
 use super::{listing, object, transfer, Provider};
 use crate::backend::sort_listing;
 use crate::error::{Error, ErrorKind, Result};
+use crate::jobs::TransferControl;
 use crate::location::Location;
 use crate::model::{Entry, EntryDetails, EntryKind};
 use crate::remote::{RemoteRef, Remotes};
@@ -305,6 +306,11 @@ impl<'a> At<'a> {
         Ok(stat.size)
     }
 
+    /// What a transfer of the item will move: see [`transfer::count`].
+    pub async fn count(&self, ctl: &TransferControl) -> Result<transfer::Counted> {
+        transfer::count(&*self.provider, &self.inner, ctl).await
+    }
+
     /// Adds what's below the item to `measured`, one stat for each item. An
     /// item that can't be read is counted as skipped.
     pub async fn measure(&self, measured: &mut Measured) {
@@ -387,7 +393,14 @@ impl<'a> At<'a> {
         } else {
             name
         });
-        transfer::copy_down(self.provider(), remote, &target, true).await?;
+        transfer::copy_down(
+            self.provider(),
+            remote,
+            &target,
+            true,
+            &TransferControl::default(),
+        )
+        .await?;
         Ok(target)
     }
 }

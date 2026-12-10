@@ -11,6 +11,7 @@
 
 mod affected;
 mod copy_move;
+mod count;
 mod delete;
 mod entries;
 mod local_runner;
@@ -27,6 +28,7 @@ use crate::location::Location;
 pub use copy_move::{copy, relocate};
 pub use delete::{delete, restore};
 pub use entries::{chmod, create_file, create_folder, details, rename, same_device};
+pub(crate) use report::problem;
 
 /// One item of a copy or move batch, as the UI sends it.
 #[derive(Debug, Clone, Deserialize, specta::Type)]
@@ -52,10 +54,9 @@ impl From<&BatchItem> for CopyItem {
 }
 
 /// Where a delete sends local items.
-#[derive(Debug, Clone, Copy, Default, Deserialize, Eq, PartialEq, specta::Type)]
+#[derive(Debug, Clone, Copy, Deserialize, Eq, PartialEq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum Disposal {
-    #[default]
     Permanent,
     Trash,
 }
@@ -65,16 +66,6 @@ pub enum Disposal {
 enum Op {
     Copy,
     Move,
-}
-
-impl Op {
-    /// The operation progress events name.
-    fn name(self) -> &'static str {
-        match self {
-            Self::Copy => "copy",
-            Self::Move => "move",
-        }
-    }
 }
 
 /// A batch item with its place in the batch.

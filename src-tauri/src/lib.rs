@@ -56,7 +56,10 @@ use tauri::Manager;
 
 use db::Db;
 use desktop::FolderWatch;
-use jobs::Jobs;
+use std::sync::Arc;
+
+use jobs::queue::{AppEmitter, AppRunner};
+use jobs::{Jobs, Queue};
 use launch::EditSync;
 use network::Discovery;
 use preview::MediaServer;
@@ -94,13 +97,48 @@ pub fn run() {
             }
 
             app.manage(db);
+            let handle = app.handle().clone();
+            app.manage(Queue::new(
+                Arc::new(AppRunner::new(handle.clone())),
+                Arc::new(AppEmitter::new(handle)),
+                app.state::<Jobs>().inner().clone(),
+            ));
             sweep_connections(app.handle().clone());
             desktop::buttons::watch(app.handle().clone());
             desktop::window::open(app)?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("failed to run Phyle desktop application");
+        .build(tauri::generate_context!())
+        .expect("failed to build Phyle desktop application")
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                stop_jobs_before_exit(app, &api);
+            }
+        });
+}
+
+/// How long closing waits for jobs to stop and clean up.
+const CLOSING_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Holds the exit while jobs are working: they're cancelled, so staged
+/// writes are thrown away and root's scripts stop, then the app exits. The
+/// next start shows them as interrupted.
+fn stop_jobs_before_exit(app: &tauri::AppHandle, api: &tauri::ExitRequestApi) {
+    let Some(queue) = app.try_state::<Queue>() else {
+        return;
+    };
+    // Once closing has waited, the exit goes ahead whatever is left.
+    if queue.is_closing() || !queue.is_busy() {
+        return;
+    }
+
+    api.prevent_exit();
+    let queue = queue.inner().clone();
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        queue.shutdown(CLOSING_GRACE).await;
+        app.exit(0);
+    });
 }
 
 /// Drops remote connections nothing has used for a while, once a minute.

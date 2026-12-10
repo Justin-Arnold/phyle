@@ -1,8 +1,7 @@
 import { defineStore } from 'pinia';
 import { ref, shallowRef } from 'vue';
-import { commands, type PackFormat, type PackLevel } from '@/api/bindings';
-import { call, PhyleError } from '@/api/call';
-import { withSudo } from '@/api/sudo';
+import type { PackFormat, PackLevel } from '@/api/bindings';
+import { runAsRootWhenDenied } from '@/api/sudo';
 import { archiveName, archiveRoot, archiveStem, formatTakesPassword } from '@/model/archives';
 import { itemCount } from '@/model/batch';
 import type { Entry } from '@/model/entry';
@@ -109,27 +108,26 @@ export const useArchives = defineStore('archives', () => {
     }
     request.value = null;
     working.value = true;
-    const id = jobs.begin({ operation: 'archive', label: `Packing ${quoted(destination)}`, detail: `${itemCount(paths.length)} in ${folder}` });
+    const label = `Packing ${quoted(destination)}`;
     const password = formatTakesPassword(choices.format) && choices.password !== '' ? choices.password : null;
+    const options = { format: choices.format, compressionLevel: choices.level, includeTopLevelDirectory: choices.includeTopFolder, password };
     try {
-      await withSudo([destination], `Packing ${quoted(destination)}`, (sudo) =>
-        call(
-          commands.archiveCreate(
-            [...paths],
-            destination,
-            { format: choices.format, compressionLevel: choices.level, includeTopLevelDirectory: choices.includeTopFolder, password },
-            overwrite,
-            id,
-            sudo,
+      const ended = await runAsRootWhenDenied(
+        [destination],
+        label,
+        (sudo) =>
+          jobs.run(
+            { request: { kind: 'archive', paths: [...paths], destination, options, overwrite }, label, detail: `${itemCount(paths.length)} in ${folder}` },
+            { sudo },
           ),
-        ),
+        jobs.dismiss,
       );
-      jobs.end(id, { status: 'completed' });
       await operations.refreshShowing([folder]);
-      pane.focusPath(destination);
+      if (ended.status === 'completed') {
+        pane.focusPath(destination);
+      }
     } catch (failure) {
-      const cancelled = failure instanceof PhyleError && failure.code === 'cancelled';
-      jobs.end(id, cancelled ? { status: 'cancelled' } : { status: 'failed', error: failure instanceof Error ? failure.message : String(failure) });
+      notices.failed(`Couldn’t start ${label}`, failure);
     } finally {
       working.value = false;
     }
@@ -145,18 +143,21 @@ export const useArchives = defineStore('archives', () => {
     const folder = pane.location;
     const [only] = archives;
     const label = archives.length === 1 && only ? `Extracting ${quoted(only)}` : `Extracting ${itemCount(archives.length)}`;
-    const id = jobs.begin({ operation: 'extract', label, detail: `into ${folder}` });
     try {
-      const made = await withSudo([folder], label, (sudo) => call(commands.archiveExtract([...archives], folder, id, sudo)));
-      jobs.end(id, { status: 'completed' });
+      const ended = await runAsRootWhenDenied(
+        [folder],
+        label,
+        (sudo) =>
+          jobs.run({ request: { kind: 'extract', paths: [...archives], destinationDirectory: folder }, label, detail: `into ${folder}` }, { sudo }),
+        jobs.dismiss,
+      );
       await operations.refreshShowing([folder]);
-      const [first] = made;
+      const [first] = ended.outcome?.kind === 'extracted' ? ended.outcome.paths : [];
       if (first) {
         pane.focusPath(first);
       }
     } catch (failure) {
-      const cancelled = failure instanceof PhyleError && failure.code === 'cancelled';
-      jobs.end(id, cancelled ? { status: 'cancelled' } : { status: 'failed', error: failure instanceof Error ? failure.message : String(failure) });
+      notices.failed(`Couldn’t start ${label}`, failure);
     }
   }
 

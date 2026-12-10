@@ -132,7 +132,7 @@ describe('archives', () => {
     await expect.poll(() => dialog()?.textContent ?? '').toContain('Saved as “photos.tar.zst”');
     button('Create', dialog())?.click();
     await expect.poll(() => backend.has(`${HOME}/photos.tar.zst`)).toBe(true);
-    expect(backend.callsOf('archive_create')[0]).toMatchObject({
+    expect(backend.started('archive')[0]).toMatchObject({
       paths: [`${HOME}/photos`],
       destination: `${HOME}/photos.tar.zst`,
       options: { format: 'tarZst', compressionLevel: 'best', includeTopLevelDirectory: true, password: null },
@@ -145,7 +145,7 @@ describe('archives', () => {
     await openMenuOn(`${HOME}/bundle.zip`);
     menuItem('Extract here')?.click();
     await expect.poll(() => backend.has(`${HOME}/bundle/inside.txt`)).toBe(true);
-    expect(backend.callsOf('archive_extract')[0]).toMatchObject({ paths: [`${HOME}/bundle.zip`], destinationDirectory: HOME });
+    expect(backend.started('extract')[0]).toMatchObject({ paths: [`${HOME}/bundle.zip`], destinationDirectory: HOME });
     await expect.poll(() => usePane('left').focused?.name).toBe('bundle');
 
     usePane('left').focusPath(`${HOME}/bundle.zip`);

@@ -153,11 +153,23 @@ pub(super) fn settle(batch: BatchReport) -> Result<BatchReport> {
         );
     }
 
-    let unfinished = batch
-        .items
-        .iter()
+    match problem(&batch.items) {
+        Some(error) => Err(error.with_batch(batch)),
+        None => Ok(batch),
+    }
+}
+
+/// What went wrong with the items not completed, as one error: the one
+/// error as it is, else one [`ErrorKind::Partial`] counting them and naming
+/// the first error. `None` when every item completed.
+pub(crate) fn problem<'a>(items: impl IntoIterator<Item = &'a ItemReport>) -> Option<Error> {
+    let unfinished = items
+        .into_iter()
         .filter(|item| item.status != ItemStatus::Completed)
         .collect::<Vec<_>>();
+    if unfinished.is_empty() {
+        return None;
+    }
     let errors = unfinished
         .iter()
         .flat_map(|item| item.errors.iter())
@@ -180,5 +192,5 @@ pub(super) fn settle(batch: BatchReport) -> Result<BatchReport> {
         ),
     };
 
-    Err(error.with_batch(batch))
+    Some(error)
 }

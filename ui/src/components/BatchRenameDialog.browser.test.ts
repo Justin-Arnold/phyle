@@ -11,14 +11,16 @@ import { useJobs } from '@/stores/jobs';
 import { useNotices } from '@/stores/notices';
 import '@/theme/app.css';
 import BatchRenameDialog from './BatchRenameDialog.vue';
+import type { CommandError_Serialize, JobRequest_Deserialize, RenameStep } from '@/api/bindings';
+import { FakeJobs, type Worked } from '@/testing/jobs';
 import { answerListing } from '@/testing/listing';
 
 const FOLDER = '/home/test/photos';
 
 /**
- * One folder behind the IPC mock. Its renames refuse a taken name, where the
- * real backend would replace a file there, so a rename onto a name in use
- * shows up as a failure.
+ * One folder behind the IPC mock. A rename job runs its steps in order,
+ * each refusing a taken name, and puts back what it renamed when one fails,
+ * as the backend does.
  */
 class FakeFolder {
   readonly names: Set<string>;
@@ -26,8 +28,7 @@ class FakeFolder {
   readonly calls: { cmd: string; args: Record<string, unknown> }[] = [];
   /** Makes a rename fail when it returns true. */
   failWhen: ((from: string, to: string) => boolean) | null = null;
-  /** Holds each rename until it settles. */
-  gate: Promise<void> | null = null;
+  readonly jobs = new FakeJobs((request) => this.work(request));
 
   constructor(names: readonly string[]) {
     this.names = new Set(names);
@@ -47,9 +48,10 @@ class FakeFolder {
 
   private handle(cmd: string, args: Record<string, unknown>): unknown {
     this.calls.push({ cmd, args });
+    if (this.jobs.answers(cmd)) {
+      return this.jobs.answer(cmd, args);
+    }
     switch (cmd) {
-      case 'entry_rename':
-        return this.gate ? this.gate.then(() => this.rename(args)) : this.rename(args);
       case 'folder_list':
         return answerListing(args, [...this.names].map((name) => entryOf(name)));
       case 'tags_list':
@@ -61,9 +63,27 @@ class FakeFolder {
     }
   }
 
-  private rename(args: Record<string, unknown>): null {
-    const from = args.from as string;
-    const to = args.to as string;
+  private work(request: JobRequest_Deserialize): Worked {
+    if (request.kind !== 'rename') {
+      throw { code: 'unsupported', message: 'Only renames here.', path: null };
+    }
+    const done: RenameStep[] = [];
+    for (const step of request.steps) {
+      try {
+        this.rename(step.from, step.to);
+      } catch (error) {
+        for (const back of [...done].reverse()) {
+          this.rename(back.to, back.from);
+        }
+        const failure = { item: step.item, reason: error as CommandError_Serialize };
+        return { outcome: { kind: 'renamed', renamed: { cancelled: false, failure, stuck: null } } };
+      }
+      done.push(step);
+    }
+    return { outcome: { kind: 'renamed', renamed: { cancelled: false, failure: null, stuck: null } } };
+  }
+
+  private rename(from: string, to: string): void {
     if (this.failWhen?.(from, to)) {
       throw { code: 'io', message: 'Unable to rename item: Input/output error (os error 5)', path: from };
     }
@@ -76,7 +96,6 @@ class FakeFolder {
     this.names.delete(nameOf(from));
     this.names.add(nameOf(to));
     this.renames.push({ from, to });
-    return null;
   }
 }
 
@@ -179,7 +198,7 @@ describe('batch rename', () => {
       [temporary[1], 'Photo 02.jpg'],
       [temporary[2], 'Photo 03.jpg'],
     ]);
-    expect(folder.callsOf('entry_rename').every((args) => args.sudoPassword === null)).toBe(true);
+    expect(folder.callsOf('job_start').map((args) => args.sudoPassword)).toEqual([null]);
 
     await expect.poll(() => useNotices().current?.text).toBe('Renamed 3 items');
     await expect.poll(() => folder.callsOf('tags_move')).toEqual([
@@ -191,7 +210,7 @@ describe('batch rename', () => {
         ],
       },
     ]);
-    expect(useJobs().jobs.map((job) => [job.operation, job.status])).toEqual([['batch-rename', 'completed']]);
+    expect(useJobs().jobs.map((job) => [job.operation, job.status])).toEqual([['rename', 'completed']]);
   });
 
   it('marks two items getting the same name, and won’t rename', async () => {
@@ -208,7 +227,7 @@ describe('batch rename', () => {
     await userEvent.keyboard('{Enter}');
     buttonNamed('Rename')?.click();
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(folder.callsOf('entry_rename')).toEqual([]);
+    expect(folder.callsOf('job_start')).toEqual([]);
     expect(dialog()).not.toBeNull();
 
     // A name taken by an item outside the batch is marked too.
@@ -282,45 +301,24 @@ describe('batch rename', () => {
     expect(job?.error).toBe(
       'Couldn’t rename “a.jpg”, so nothing was renamed: Unable to rename item: Input/output error (os error 5)',
     );
-    expect(useJobs().extras.get(job?.id ?? '')?.failed).toEqual([
+    expect(job?.failed).toEqual([
       { path: `${FOLDER}/a.jpg`, name: 'a.jpg', reason: 'Unable to rename item: Input/output error (os error 5)' },
-    ]);
-
-    // Four renames went ahead (three to temporary names, c.jpg on to its new
-    // one), and were undone newest first.
-    const renames = folder.renames.map(({ from, to }) => [nameOf(from), nameOf(to)]);
-    expect(renames).toHaveLength(8);
-    const temporary = renames.slice(0, 3).map(([, to]) => to);
-    expect(renames.slice(4)).toEqual([
-      ['Photo 1.jpg', temporary[0]],
-      [temporary[2], 'b.jpg'],
-      [temporary[1], 'a.jpg'],
-      [temporary[0], 'c.jpg'],
     ]);
     expect(folder.callsOf('tags_move')).toEqual([]);
     expect(useNotices().current).toBeNull();
   });
 
-  it('puts every name back when the job is cancelled', async () => {
-    let release = () => {};
-    folder.gate = new Promise((resolve) => {
-      release = resolve;
-    });
+  it('renames nothing when the job is cancelled before its turn', async () => {
+    folder.jobs.hold = true;
     await openOn(['a.jpg', 'b.jpg']);
     await userEvent.fill(fieldNamed('Suffix') as HTMLInputElement, '-x');
     buttonNamed('Rename')?.click();
-    await expect.poll(() => folder.callsOf('entry_rename').length).toBe(1);
-    const id = useJobs().jobs[0]?.id ?? '';
-    void useJobs().cancel(id);
-    folder.gate = null;
-    release();
+    await expect.poll(() => useJobs().jobs[0]?.status).toBe('running');
+    void useJobs().cancel(useJobs().jobs[0]?.id ?? '');
 
     await expect.poll(() => useJobs().jobs[0]?.status).toBe('cancelled');
     expect(folder.sortedNames()).toEqual(['a.jpg', 'b.jpg', 'c.jpg', 'notes.txt']);
-    const renames = folder.renames.map(({ from, to }) => [nameOf(from), nameOf(to)]);
-    expect(renames).toEqual([
-      ['a.jpg', renames[0]?.[1]],
-      [renames[0]?.[1], 'a.jpg'],
-    ]);
+    expect(folder.renames).toEqual([]);
+    expect(folder.callsOf('tags_move')).toEqual([]);
   });
 });

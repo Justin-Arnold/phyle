@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import type { BatchReport_Serialize, ItemReport_Serialize, ItemStatus } from './bindings';
+import type { JobState_Serialize } from './bindings';
 import { PhyleError } from './call';
-import { runBatchWithSudo, sudoAllowed, withSudo } from './sudo';
+import { offerRoot, runAsRootWhenDenied, sudoAllowed, withSudo } from './sudo';
 import { useDialogs } from '@/stores/dialogs';
 
 /** Answers the password dialog with each of `answers` in turn, and counts the questions. */
@@ -16,22 +16,6 @@ function answerPasswords(...answers: (string | null)[]) {
 
 const denied = () => new PhyleError('denied', 'Permission denied', '/root/x');
 const rejected = () => new PhyleError('sudo_rejected', 'sudo did not accept the password.');
-
-function item(index: number, status: ItemStatus, codes: ItemReport_Serialize['errors'][number]['code'][] = []): ItemReport_Serialize {
-  return {
-    index,
-    from: `/src/${index}`,
-    to: `/dst/${index}`,
-    status,
-    affected: status === 'completed',
-    errors: codes.map((code) => ({ code, message: code, path: `/src/${index}` })),
-  };
-}
-
-function partial(items: ItemReport_Serialize[]): PhyleError {
-  const batch: BatchReport_Serialize = { items, cancelled: false };
-  return new PhyleError(items.length === 1 ? (items[0]?.errors[0]?.code ?? 'partial') : 'partial', 'Not all done', null, batch);
-}
 
 beforeEach(() => {
   setActivePinia(createPinia());
@@ -101,74 +85,119 @@ describe('withSudo', () => {
   });
 });
 
-describe('runBatchWithSudo', () => {
-  const items = ['/src/0', '/src/1', '/src/2'];
-  const pathsOf = (path: string) => [path];
+/** A finished job as the backend sends it. */
+function ended(fields: Partial<JobState_Serialize> = {}): JobState_Serialize {
+  return {
+    id: 'copy-1',
+    kind: 'copy',
+    label: 'Copying 2 items',
+    detail: '',
+    status: 'completed',
+    phase: 'working',
+    progress: {
+      processedBytes: 0,
+      totalBytes: 0,
+      processedEntries: 0,
+      totalEntries: 0,
+      currentPath: null,
+      currentBytes: 0,
+      currentTotalBytes: 0,
+    },
+    failures: 0,
+    error: null,
+    outcome: null,
+    createdAt: 0,
+    finishedAt: 1,
+    failed: [],
+    canRetry: false,
+    canRetryAsRoot: false,
+    ...fields,
+  };
+}
 
-  it('returns a batch that fully completed without asking', async () => {
+const deniedEnding = () =>
+  ended({ status: 'failed', failures: 1, failed: [{ path: '/root/x', reason: 'Permission denied' }], canRetryAsRoot: true });
+const refusedEnding = () =>
+  ended({ ...deniedEnding(), error: { code: 'sudo_rejected', message: 'sudo did not accept the password.', path: null } });
+
+describe('offerRoot', () => {
+  it('asks for the password, naming the work and why, and runs the denied items again with it', async () => {
     const asked = answerPasswords('secret');
-    const report = { items: items.map((_, index) => item(index, 'completed')), cancelled: false };
-    const result = await runBatchWithSudo(items, 'Copying', pathsOf, () => Promise.resolve(report));
-    expect(result).toEqual({ report, error: null });
-    expect(asked).not.toHaveBeenCalled();
-  });
-
-  it('runs only the denied, untouched items again and merges them back in order', async () => {
-    answerPasswords('secret');
-    const run = vi.fn((batch: readonly string[], password: string | null) => {
-      if (password === null) {
-        return Promise.reject(partial([item(0, 'failed', ['denied']), item(1, 'completed'), item(2, 'failed', ['io'])]));
-      }
-      return Promise.resolve({ items: batch.map((_, index) => item(index, 'completed')), cancelled: false });
+    const again = vi.fn(() => Promise.resolve(ended()));
+    await expect(offerRoot(deniedEnding(), 'Copying 2 items', again)).resolves.toMatchObject({ status: 'completed' });
+    expect(again.mock.calls).toEqual([['secret']]);
+    expect(asked.mock.calls[0]?.[0]).toMatchObject({
+      description: 'Copying 2 items needs administrator rights: Permission denied',
     });
-    const result = await runBatchWithSudo(items, 'Copying', pathsOf, run);
-    expect(run.mock.calls[1]).toEqual([['/src/0'], 'secret']);
-    expect(result.report.items.map((each) => [each.index, each.status])).toEqual([
-      [0, 'completed'],
-      [1, 'completed'],
-      [2, 'failed'],
-    ]);
-    expect(result.error?.code).toBe('partial');
   });
 
-  it('has no error once the retry completes everything', async () => {
-    answerPasswords('secret');
-    const run = (batch: readonly string[], password: string | null) =>
-      password === null
-        ? Promise.reject(partial([item(0, 'failed', ['denied'])]))
-        : Promise.resolve({ items: batch.map((_, index) => item(index, 'completed')), cancelled: false });
-    const result = await runBatchWithSudo(['/src/0'], 'Copying', pathsOf, run);
-    expect(result.error).toBeNull();
+  it('asks once more after a refused password, saying why', async () => {
+    const asked = answerPasswords('wrong', 'right');
+    const again = vi.fn((password: string) => Promise.resolve(password === 'right' ? ended() : refusedEnding()));
+    await expect(offerRoot(deniedEnding(), 'Copying', again)).resolves.toMatchObject({ status: 'completed' });
+    expect(asked).toHaveBeenCalledTimes(2);
+    expect(asked.mock.calls[1]?.[0]).toMatchObject({ problem: expect.stringContaining('didn’t accept') });
   });
 
-  it('keeps the first results when the password is cancelled', async () => {
+  it('gives up after two refused passwords', async () => {
+    answerPasswords('wrong', 'wrong again', 'never asked');
+    const again = vi.fn(() => Promise.resolve(refusedEnding()));
+    await expect(offerRoot(deniedEnding(), 'Copying', again)).resolves.toBeNull();
+    expect(again).toHaveBeenCalledTimes(2);
+  });
+
+  it('runs nothing when the password is cancelled, or the retry can’t start', async () => {
     answerPasswords(null);
-    const failure = partial([item(0, 'failed', ['denied']), item(1, 'completed')]);
-    const result = await runBatchWithSudo(items.slice(0, 2), 'Copying', pathsOf, () => Promise.reject(failure));
-    expect(result).toEqual({ report: failure.batch, error: failure });
-  });
+    const again = vi.fn(() => Promise.resolve(ended()));
+    await expect(offerRoot(deniedEnding(), 'Copying', again)).resolves.toBeNull();
+    expect(again).not.toHaveBeenCalled();
 
-  it('keeps the first results after two rejected passwords', async () => {
-    answerPasswords('wrong', 'wrong');
-    const failure = partial([item(0, 'failed', ['denied'])]);
-    const run = vi.fn((_batch: readonly string[], password: string | null) =>
-      Promise.reject(password === null ? failure : rejected()),
-    );
-    const result = await runBatchWithSudo(['/src/0'], 'Copying', pathsOf, run);
-    expect(result.error).toBe(failure);
-    expect(run).toHaveBeenCalledTimes(3);
+    answerPasswords('secret');
+    await expect(offerRoot(deniedEnding(), 'Copying', () => Promise.reject(denied()))).resolves.toBeNull();
   });
+});
 
-  it('never asks for remote items', async () => {
+describe('runAsRootWhenDenied', () => {
+  const deniedWhole = (id: string) =>
+    ended({ id, status: 'failed', error: { code: 'denied', message: 'Permission denied', path: '/root' } });
+
+  it('returns a job that wasn’t denied without asking', async () => {
     const asked = answerPasswords('secret');
-    const failure = partial([item(0, 'failed', ['denied'])]);
-    const result = await runBatchWithSudo(['remote://nas/a'], 'Copying', pathsOf, () => Promise.reject(failure));
-    expect(result.error).toBe(failure);
+    const start = vi.fn(() => Promise.resolve(ended()));
+    await expect(runAsRootWhenDenied(['/root/a.zip'], 'Packing', start, vi.fn())).resolves.toMatchObject({ status: 'completed' });
+    expect(start.mock.calls).toEqual([[null]]);
     expect(asked).not.toHaveBeenCalled();
   });
 
-  it('passes on an error that carries no report', async () => {
-    const failure = new PhyleError('invalid_input', 'Bad batch');
-    await expect(runBatchWithSudo(items, 'Copying', pathsOf, () => Promise.reject(failure))).rejects.toBe(failure);
+  it('starts it again as root in place of the denied one', async () => {
+    answerPasswords('wrong', 'secret');
+    const dismiss = vi.fn();
+    let made = 0;
+    const start = vi.fn((password: string | null) => {
+      made += 1;
+      const id = `archive-${made}`;
+      if (password === null) {
+        return Promise.resolve(deniedWhole(id));
+      }
+      return Promise.resolve(password === 'secret' ? ended({ id }) : { ...refusedEnding(), id });
+    });
+    await expect(runAsRootWhenDenied(['/root/a.zip'], 'Packing', start, dismiss)).resolves.toMatchObject({
+      id: 'archive-3',
+      status: 'completed',
+    });
+    expect(start.mock.calls).toEqual([[null], ['wrong'], ['secret']]);
+    expect(dismiss.mock.calls).toEqual([['archive-1'], ['archive-2']]);
+  });
+
+  it('keeps the denied job when the password is cancelled, and never asks for a remote path', async () => {
+    const asked = answerPasswords(null);
+    await expect(runAsRootWhenDenied(['/root/a.zip'], 'Packing', () => Promise.resolve(deniedWhole('a')), vi.fn())).resolves.toMatchObject({
+      id: 'a',
+      status: 'failed',
+    });
+    await expect(
+      runAsRootWhenDenied(['remote://nas/a.zip'], 'Packing', () => Promise.resolve(deniedWhole('b')), vi.fn()),
+    ).resolves.toMatchObject({ id: 'b' });
+    expect(asked).toHaveBeenCalledTimes(1);
   });
 });

@@ -7,7 +7,6 @@ import {
   DUPLICATE_PROBLEM,
   fillTemplate,
   formatNumber,
-  leftOver,
   newNameOf,
   planRenames,
   previewRenames,
@@ -16,7 +15,6 @@ import {
   splitName,
   TAKEN_PROBLEM,
   TEMPORARY_PREFIX,
-  undoSteps,
   type RenameItem,
   type RenameRules,
   type ReplaceRule,
@@ -367,32 +365,6 @@ describe('planRenames', () => {
       { from: `${remote}/a.jpg`, to: `${remote}/${TEMPORARY_PREFIX}tok-0`, item: `${remote}/a.jpg` },
       { from: `${remote}/${TEMPORARY_PREFIX}tok-0`, to: `${remote}/b.jpg`, item: `${remote}/a.jpg` },
     ]);
-  });
-});
-
-describe('undoing', () => {
-  const steps = [
-    { from: '/f/a', to: '/f/.t0', item: '/f/a' },
-    { from: '/f/b', to: '/f/.t1', item: '/f/b' },
-    { from: '/f/.t0', to: '/f/b', item: '/f/a' },
-  ];
-
-  it('undoes the done steps newest first', () => {
-    expect(undoSteps(steps)).toEqual([
-      { from: '/f/b', to: '/f/.t0', item: '/f/a' },
-      { from: '/f/.t1', to: '/f/b', item: '/f/b' },
-      { from: '/f/.t0', to: '/f/a', item: '/f/a' },
-    ]);
-    expect(undoSteps([])).toEqual([]);
-  });
-
-  it('says where each item is left when undoing stops', () => {
-    // The first undo step failed, so all three remain.
-    expect(leftOver(undoSteps(steps))).toEqual([
-      { item: '/f/a', at: '/f/b' },
-      { item: '/f/b', at: '/f/.t1' },
-    ]);
-    expect(leftOver([])).toEqual([]);
   });
 });
 

@@ -221,9 +221,13 @@ export function jobFromJournal(entry: unknown): Job | null {
       currentBytes: count(counts.currentBytes),
       currentTotalBytes: count(counts.currentTotalBytes),
     },
+    counting: false,
     createdAt,
     updatedAt,
     finishedAt,
+    failed: [],
+    canRetry: false,
+    canRetryAsRoot: false,
   };
 }
 

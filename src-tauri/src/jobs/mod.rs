@@ -2,171 +2,265 @@
 //! through, the context a job runs with, its progress events, and the helper
 //! that moves blocking work off the async runtime.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
-use serde::Serialize;
 use tauri::AppHandle;
 
 use crate::error::{Error, ErrorKind, Result};
-use crate::events;
 use crate::model::Progress;
 
-const PAUSE_POLL: Duration = Duration::from_millis(120);
+pub mod control;
+mod meter;
+pub mod queue;
 
-/// Cancel and pause requests, by job id. A request may arrive before its job
-/// starts; it stays in effect until the job's [`JobGuard`] drops.
-#[derive(Clone, Default)]
+pub use control::{Control, Seen, Signal};
+pub use meter::Meter;
+pub use queue::{JobStatus, Phase, Queue};
+
+/// The least time between two progress reports of one job.
+const REPORT_EVERY: Duration = Duration::from_millis(100);
+
+/// The meter slot [`JobCtx::progress`] feeds; workers running side by side
+/// feed slots counted from zero.
+const MAIN_SLOT: usize = usize::MAX;
+
+/// How long a cancel or pause for a job that isn't running yet is kept, for
+/// the race where the UI cancels a job before its command starts it.
+const EARLY_KEEP: Duration = Duration::from_secs(30);
+
+/// The controls of the running jobs, by id. A request for a job that isn't
+/// running yet waits [`EARLY_KEEP`] for it.
+#[derive(Clone)]
 pub struct Jobs {
-    cancelled: Arc<Mutex<HashSet<String>>>,
-    paused: Arc<Mutex<HashSet<String>>>,
+    registry: Arc<Mutex<Registry>>,
+}
+
+impl Default for Jobs {
+    fn default() -> Self {
+        Self::keeping_early(EARLY_KEEP)
+    }
+}
+
+struct Registry {
+    running: HashMap<String, Running>,
+    early: HashMap<String, (Signal, Instant)>,
+    early_keep: Duration,
+}
+
+struct Running {
+    control: Arc<Control>,
+    attached: usize,
 }
 
 impl Jobs {
-    pub fn cancel(&self, id: &str) {
-        if let Ok(mut cancelled) = self.cancelled.lock() {
-            cancelled.insert(id.to_string());
+    /// A registry that keeps early requests for `early_keep`.
+    pub fn keeping_early(early_keep: Duration) -> Self {
+        Self {
+            registry: Arc::new(Mutex::new(Registry {
+                running: HashMap::new(),
+                early: HashMap::new(),
+                early_keep,
+            })),
         }
     }
 
+    pub fn cancel(&self, id: &str) {
+        self.request(id, Signal::Cancel);
+    }
+
     pub fn pause(&self, id: &str) {
-        if let Ok(mut paused) = self.paused.lock() {
-            paused.insert(id.to_string());
-        }
+        self.request(id, Signal::Pause);
     }
 
     /// Lifts a pause. A cancel stays in effect.
     pub fn resume(&self, id: &str) {
-        if let Ok(mut paused) = self.paused.lock() {
-            paused.remove(id);
-        }
+        self.request(id, Signal::Run);
     }
 
-    /// Forgets every request for `id`, so a later job with that id starts
-    /// clean.
-    pub fn finish(&self, id: &str) {
-        if let Ok(mut cancelled) = self.cancelled.lock() {
-            cancelled.remove(id);
-        }
-        self.resume(id);
+    /// The control of the running job `id`.
+    pub fn control(&self, id: &str) -> Option<Arc<Control>> {
+        self.lock()
+            .running
+            .get(id)
+            .map(|running| running.control.clone())
     }
 
-    /// Clears the job's requests when the returned guard drops.
-    pub fn guard(&self, id: Option<String>) -> JobGuard {
-        JobGuard {
+    /// Registers a job as running until the returned attachment drops,
+    /// taking any request that arrived before it. Attaching an id that is
+    /// running already shares its control.
+    pub fn attach(&self, id: &str) -> Attachment {
+        let mut registry = self.lock();
+        registry.forget_stale();
+        let early = registry.early.remove(id).map(|(signal, _)| signal);
+
+        let running = registry
+            .running
+            .entry(id.to_string())
+            .or_insert_with(|| Running {
+                control: Arc::new(Control::default()),
+                attached: 0,
+            });
+        running.attached += 1;
+        let control = running.control.clone();
+        drop(registry);
+
+        match early {
+            Some(Signal::Cancel) => control.cancel(),
+            Some(Signal::Pause) => control.pause(),
+            Some(Signal::Run) | None => {}
+        }
+
+        Attachment {
             jobs: self.clone(),
-            id,
+            id: id.to_string(),
+            control,
         }
     }
 
-    fn cancel_flagged(&self, id: Option<&str>) -> bool {
-        let Some(id) = id else {
-            return false;
-        };
-
-        self.cancelled
-            .lock()
-            .map(|cancelled| cancelled.contains(id))
-            .unwrap_or(false)
-    }
-
-    fn pause_flagged(&self, id: Option<&str>) -> bool {
-        let Some(id) = id else {
-            return false;
-        };
-
-        self.paused
-            .lock()
-            .map(|paused| paused.contains(id))
-            .unwrap_or(false)
-    }
-
-    /// Whether the job was cancelled, without waiting out a pause: for async
-    /// code that must not block a runtime worker.
-    pub fn cancelling(&self, id: Option<&str>) -> bool {
-        self.cancel_flagged(id)
-    }
-
-    /// Blocks while the job is paused, then fails with
-    /// [`ErrorKind::Cancelled`] at `path` if it was cancelled. A job without
-    /// an id never stops.
-    pub fn checkpoint(&self, id: Option<&str>, path: Option<&Path>) -> Result<()> {
-        loop {
-            if self.cancel_flagged(id) {
-                return Err(
-                    Error::new(ErrorKind::Cancelled, "The file operation was cancelled.")
-                        .with_path(path.map(|path| path.to_string_lossy().into_owned())),
-                );
+    fn detach(&self, id: &str) {
+        let mut registry = self.lock();
+        if let Some(running) = registry.running.get_mut(id) {
+            running.attached -= 1;
+            if running.attached == 0 {
+                registry.running.remove(id);
             }
-
-            if !self.pause_flagged(id) {
-                return Ok(());
-            }
-
-            thread::sleep(PAUSE_POLL);
         }
     }
 
-    /// Like [`Jobs::checkpoint`], as a bool: waits out a pause, then says
-    /// whether the job should stop.
-    pub fn should_stop(&self, id: Option<&str>) -> bool {
-        self.checkpoint(id, None).is_err()
+    fn request(&self, id: &str, signal: Signal) {
+        let mut registry = self.lock();
+        registry.forget_stale();
+
+        if let Some(running) = registry.running.get(id) {
+            let control = running.control.clone();
+            drop(registry);
+            match signal {
+                Signal::Cancel => control.cancel(),
+                Signal::Pause => control.pause(),
+                Signal::Run => control.resume(),
+            }
+            return;
+        }
+
+        let kept = registry.early.get(id).map(|(signal, _)| *signal);
+        match (kept, signal) {
+            (Some(Signal::Cancel), _) => {}
+            (_, Signal::Run) => {
+                registry.early.remove(id);
+            }
+            (_, signal) => {
+                registry
+                    .early
+                    .insert(id.to_string(), (signal, Instant::now()));
+            }
+        }
+    }
+
+    /// The early request waiting for `id`, if any.
+    #[cfg(test)]
+    fn early(&self, id: &str) -> Option<Signal> {
+        let mut registry = self.lock();
+        registry.forget_stale();
+        registry.early.get(id).map(|(signal, _)| *signal)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Registry> {
+        self.registry.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// Clears a job's cancel and pause requests when dropped.
-pub struct JobGuard {
+impl Registry {
+    fn forget_stale(&mut self) {
+        let keep = self.early_keep;
+        self.early.retain(|_, (_, at)| at.elapsed() < keep);
+    }
+}
+
+/// A running job's place in the registry. The job stops being running when
+/// the last clone of the [`JobCtx`] holding it drops.
+pub struct Attachment {
     jobs: Jobs,
-    id: Option<String>,
+    id: String,
+    control: Arc<Control>,
 }
 
-impl Drop for JobGuard {
-    fn drop(&mut self) {
-        if let Some(id) = &self.id {
-            self.jobs.finish(id);
-        }
+impl Attachment {
+    pub fn control(&self) -> &Arc<Control> {
+        &self.control
     }
 }
 
-/// The payload of [`events::JOB_PROGRESS`].
-#[derive(Debug, Clone, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct JobProgress {
-    job_id: String,
-    operation: String,
-    status: String,
-    #[serde(flatten)]
-    progress: Progress,
+impl Drop for Attachment {
+    fn drop(&mut self) {
+        self.jobs.detach(&self.id);
+    }
 }
 
-/// What a job runs with: the app to report progress to, the registry to
-/// check for cancel and pause, and the job's id. Without an id the job can't
-/// be cancelled and reports nothing; without an app it reports nothing.
+/// Where a queued job reports its progress: the queue, which sends it on to
+/// the UI with the job's state.
+pub(crate) trait Sink: Send + Sync {
+    /// The job's meter moved.
+    fn progressed(&self, id: &str);
+    /// The job started counting, or started its work.
+    fn phase(&self, id: &str, phase: Phase);
+}
+
+/// What a job runs with: the app to report progress to, its control, and
+/// its id. Without an id the job can't be paused or cancelled and reports
+/// nothing; without an app or a queue it reports nothing. A job not run by
+/// the queue counts as running until the last clone drops.
 #[derive(Clone)]
 pub struct JobCtx {
     app: Option<AppHandle>,
-    jobs: Jobs,
     id: Option<String>,
+    control: Option<Arc<Control>>,
+    /// Keeps a job not run by the queue registered while it runs.
+    _attachment: Option<Arc<Attachment>>,
+    meter: Arc<Meter>,
+    sink: Option<Arc<dyn Sink>>,
 }
 
 impl JobCtx {
     pub fn new(app: AppHandle, jobs: Jobs, id: Option<String>) -> Self {
         Self {
             app: Some(app),
-            jobs,
-            id,
+            ..Self::detached(jobs, id)
         }
     }
 
     /// A job that reports to no app, for work run outside a command.
     pub fn detached(jobs: Jobs, id: Option<String>) -> Self {
+        let attachment = id.as_deref().map(|id| Arc::new(jobs.attach(id)));
+
         Self {
             app: None,
-            jobs,
             id,
+            control: attachment
+                .as_ref()
+                .map(|attachment| attachment.control().clone()),
+            _attachment: attachment,
+            meter: Arc::default(),
+            sink: None,
+        }
+    }
+
+    /// A job the queue runs, reporting to `sink`.
+    pub(crate) fn queued(
+        id: String,
+        control: Arc<Control>,
+        meter: Arc<Meter>,
+        sink: Arc<dyn Sink>,
+    ) -> Self {
+        Self {
+            app: None,
+            id: Some(id),
+            control: Some(control),
+            _attachment: None,
+            meter,
+            sink: Some(sink),
         }
     }
 
@@ -178,46 +272,143 @@ impl JobCtx {
         self.app.as_ref()
     }
 
-    /// Clears this job's requests when the returned guard drops.
-    pub fn guard(&self) -> JobGuard {
-        self.jobs.guard(self.id.clone())
+    /// The job's control, when it has an id.
+    pub fn control(&self) -> Option<&Arc<Control>> {
+        self.control.as_ref()
     }
 
-    /// See [`Jobs::checkpoint`].
+    /// See [`Control::checkpoint`]. A job without an id never stops.
     pub fn checkpoint(&self, path: Option<&Path>) -> Result<()> {
-        self.jobs.checkpoint(self.id(), path)
+        self.control()
+            .map_or(Ok(()), |control| control.checkpoint(path))
     }
 
-    /// See [`Jobs::cancelling`].
+    /// See [`Control::wait`]. A job without an id never stops.
+    pub async fn wait(&self, path: Option<&Path>) -> Result<()> {
+        match self.control() {
+            Some(control) => control.wait(path).await,
+            None => Ok(()),
+        }
+    }
+
+    /// See [`Control::check`]. A job without an id never stops.
+    pub fn check(&self, path: Option<&Path>) -> Result<()> {
+        self.control().map_or(Ok(()), |control| control.check(path))
+    }
+
+    /// Whether the job was cancelled, without waiting out a pause: for async
+    /// code that must not block a runtime worker.
     pub fn cancelling(&self) -> bool {
-        self.jobs.cancelling(self.id())
+        self.control().is_some_and(|control| control.is_cancelled())
     }
 
-    /// See [`Jobs::should_stop`].
+    /// Like [`JobCtx::checkpoint`], as a bool: waits out a pause, then says
+    /// whether the job should stop.
     pub fn should_stop(&self) -> bool {
-        self.jobs.should_stop(self.id())
+        self.checkpoint(None).is_err()
     }
 
-    /// Reports `progress` of `operation` as running.
-    pub fn progress(&self, operation: &str, progress: Progress) {
-        let (Some(app), Some(id)) = (&self.app, &self.id) else {
-            return;
-        };
-
-        events::emit(
-            app,
-            JobProgress {
-                job_id: id.clone(),
-                operation: operation.to_string(),
-                status: "running".to_string(),
-                progress,
-            },
-        );
+    /// The job's progress, which its workers add to.
+    pub fn meter(&self) -> &Arc<Meter> {
+        &self.meter
     }
 
-    /// Reports that `operation` is running, with no counts yet.
-    pub fn started(&self, operation: &str) {
-        self.progress(operation, Progress::default());
+    /// Reports `progress`: the running counts of the job's main worker,
+    /// added to the job's meter.
+    pub fn progress(&self, progress: Progress) {
+        self.meter.feed(MAIN_SLOT, &progress);
+        self.report();
+    }
+
+    /// Reports the job's progress so far to the queue, at most once every
+    /// [`REPORT_EVERY`].
+    pub fn report(&self) {
+        if self.meter.due(REPORT_EVERY) {
+            self.report_now();
+        }
+    }
+
+    fn report_now(&self) {
+        if let (Some(sink), Some(id)) = (&self.sink, &self.id) {
+            sink.progressed(id);
+        }
+    }
+
+    /// Reports that the job's work started.
+    pub fn started(&self) {
+        self.report_now();
+    }
+
+    /// Reports that the job is counting what it will do, or doing it.
+    pub fn phase(&self, phase: Phase) {
+        if let (Some(sink), Some(id)) = (&self.sink, &self.id) {
+            sink.phase(id, phase);
+        }
+    }
+}
+
+/// What a transfer run outside the copier, such as a remote one, stops for
+/// and counts its bytes to: the control and progress of the job it runs
+/// for, or nothing.
+#[derive(Clone, Default)]
+pub struct TransferControl {
+    job: Option<JobCtx>,
+}
+
+impl TransferControl {
+    /// The control and progress of `job`.
+    pub fn of(job: &JobCtx) -> Self {
+        Self {
+            job: Some(job.clone()),
+        }
+    }
+
+    /// Whether the job is asked to pause.
+    pub fn is_pausing(&self) -> bool {
+        self.control()
+            .is_some_and(|control| control.signal() == Signal::Pause)
+    }
+
+    /// Waits out a pause, then fails at `at` if the job was cancelled.
+    pub async fn wait(&self, at: &str) -> Result<()> {
+        match &self.job {
+            Some(job) => job.wait(Some(Path::new(at))).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Adds `bytes` done to the job's progress.
+    pub fn bytes(&self, bytes: u64) {
+        if let Some(job) = &self.job {
+            job.meter.add(bytes, 0);
+            job.report();
+        }
+    }
+
+    /// Takes back `bytes` counted for a file that starts again.
+    pub fn take_back(&self, bytes: u64) {
+        if let Some(job) = &self.job {
+            job.meter.take_back(bytes);
+        }
+    }
+
+    /// Adds one entry done to the job's progress.
+    pub fn entry(&self) {
+        if let Some(job) = &self.job {
+            job.meter.add(0, 1);
+            job.report();
+        }
+    }
+
+    /// Names the file being moved, with how far into it the move is.
+    pub fn current(&self, at: &str, bytes: u64, total_bytes: u64) {
+        if let Some(job) = &self.job {
+            job.meter.current(Some(at.to_string()), bytes, total_bytes);
+        }
+    }
+
+    fn control(&self) -> Option<&Arc<Control>> {
+        self.job.as_ref().and_then(JobCtx::control)
     }
 }
 

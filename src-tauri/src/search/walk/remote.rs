@@ -34,10 +34,10 @@ pub(crate) async fn search_remote(
     let mut folders = vec![(start.inner().to_string(), 0_usize)];
 
     while let Some((folder, depth)) = folders.pop() {
-        job.checkpoint(None)?;
+        job.wait(None).await?;
 
         for entry in start.at(folder).list().await? {
-            job.checkpoint(None)?;
+            job.wait(None).await?;
 
             if entry.is_hidden && !plan.reach.hidden {
                 continue;
@@ -92,7 +92,7 @@ async fn file_content(
     };
     let head = match start
         .at(path.inner)
-        .read_whole(plan.max_content_bytes, || job.checkpoint(None))
+        .read_whole(plan.max_content_bytes, || job.check(None))
         .await
     {
         Ok(head) if !head.truncated => head,
@@ -100,13 +100,14 @@ async fn file_content(
         _ => return Ok(None),
     };
 
-    job.checkpoint(None)?;
+    job.wait(None).await?;
     let Some(text) = searchable_text(Path::new(&entry.name), &head.bytes) else {
         return Ok(None);
     };
-    job.checkpoint(None)?;
+    job.wait(None).await?;
 
-    BestLine::new(&candidate.name, &candidate.parent, needle).scan(&text, || job.checkpoint(None))
+    // The scan runs on this runtime worker, so it only checks for a cancel.
+    BestLine::new(&candidate.name, &candidate.parent, needle).scan(&text, || job.check(None))
 }
 
 impl Candidate {

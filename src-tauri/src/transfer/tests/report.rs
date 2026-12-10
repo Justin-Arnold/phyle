@@ -4,6 +4,7 @@ use super::any_error;
 use crate::backend::scratch::Scratch;
 use crate::backend::{Backend, LocalFs};
 use crate::error::{Error, ErrorKind};
+use crate::jobs::{JobCtx, Jobs};
 use crate::model::{BatchReport, ItemReport, ItemStatus};
 use crate::transfer::delete::delete_all;
 use crate::transfer::report::{collate, settle};
@@ -68,10 +69,14 @@ fn a_permanent_delete_reports_each_path() {
     let missing = root.join("missing.txt");
     fs::write(&existing, "delete me").expect("write existing");
 
-    let outcomes = delete_all(
+    let job = JobCtx::detached(Jobs::default(), None);
+    let (outcomes, cancelled) = delete_all(
+        &job,
         vec![(1, Scratch::text(&missing)), (0, Scratch::text(&existing))],
+        false,
         |path| LocalFs.delete(path),
     );
+    assert!(!cancelled);
     let items = vec![
         (Scratch::text(&existing), None),
         (Scratch::text(&missing), None),

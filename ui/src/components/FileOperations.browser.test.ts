@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { createPinia, setActivePinia } from 'pinia';
 import { createVaporApp, nextTick } from 'vue';
+import { useJobs } from '@/stores/jobs';
 import { useOperations } from '@/stores/operations';
 import { usePane } from '@/stores/pane';
 import { useWorkspace } from '@/stores/workspace';
@@ -209,7 +210,7 @@ describe('copy and move', () => {
     await expect.poll(() => backend.names(DOCS)).toEqual(['b.txt', 'notes.txt']);
     expect(backend.items.get(`${DOCS}/b.txt`)?.size).toBe(5);
     await expect.poll(() => strip()?.textContent ?? '').toContain('Skipped 1 item: “b.txt”');
-    expect(backend.callsOf('items_copy')[0]?.jobId).toEqual(expect.any(String));
+    expect(backend.started('copy')[0]?.items.map((item) => item.from)).toEqual([`${HOME}/notes.txt`]);
 
     // A copy is undone by sending the new copy to the Trash.
     await useOperations().undo();
@@ -236,7 +237,7 @@ describe('copy and move', () => {
     // A column's empty space is its folder.
     await userEvent.dragAndDrop(row(`${HOME}/notes.txt`), column() ?? document.body, { targetPosition: { x: 60, y: 200 } });
     await expect.poll(() => backend.has(`${DOCS}/notes.txt`)).toBe(true);
-    expect(backend.callsOf('items_move')).toHaveLength(2);
+    expect(backend.started('move')).toHaveLength(2);
   });
 
   it('keeps a folder opened as ~ by its full path, so a move out of it shows', async () => {
@@ -259,7 +260,7 @@ describe('copy and move', () => {
     await userEvent.dragAndDrop(row(`${HOME}/notes.txt`), list('right') ?? document.body);
     await userEvent.keyboard('{/Control}');
     await expect.poll(() => backend.has(`${DOCS}/notes.txt`)).toBe(true);
-    expect(backend.callsOf('items_copy').map((call) => (call.items as { from: string }[]).map((item) => item.from))).toEqual([[`${HOME}/notes.txt`]]);
+    expect(backend.started('copy').map((request) => request.items.map((item) => item.from))).toEqual([[`${HOME}/notes.txt`]]);
     expect(backend.has(`${HOME}/notes.txt`)).toBe(true);
     expect(usePane('left').selectedPaths).toEqual([`${HOME}/notes.txt`]);
 
@@ -273,7 +274,7 @@ describe('copy and move', () => {
     await focusLeft(DOCS);
     await userEvent.keyboard('{F5}');
     await expect.poll(() => strip()?.textContent ?? '').toContain('is already in that folder');
-    expect(backend.callsOf('items_copy')).toEqual([]);
+    expect(backend.started('copy')).toEqual([]);
   });
 
   it('shows the items a failed move left behind, and why', async () => {
@@ -288,6 +289,73 @@ describe('copy and move', () => {
     await expect.poll(() => document.querySelector('[aria-label^="Items that failed"]')?.textContent ?? '').toContain(
       'notes.txt',
     );
+  });
+});
+
+describe('jobs', () => {
+  it('moves as root with the administrator password, running just the denied items again', async () => {
+    await usePane('right').open('/root');
+    await focusLeft(`${HOME}/notes.txt`);
+    await userEvent.keyboard('{F6}');
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('Administrator password');
+    await userEvent.keyboard('secret{Enter}');
+    await expect.poll(() => backend.has('/root/notes.txt')).toBe(true);
+    expect(backend.has(`${HOME}/notes.txt`)).toBe(false);
+    expect(backend.callsOf('job_retry').map((args) => args.sudoPassword)).toEqual(['secret']);
+    await expect.poll(() => strip()?.textContent ?? '').toContain('Done');
+  });
+
+  it('shows a job waiting its turn as Queued, and Start now runs it', async () => {
+    backend.jobs.hold = true;
+    const jobs = useJobs();
+    const first = jobs.run({ request: { kind: 'copy', items: [{ from: `${HOME}/notes.txt`, to: `${DOCS}/notes.txt` }] }, label: 'First copy' });
+    await expect.poll(() => jobs.jobs.map((job) => job.status)).toEqual(['running']);
+    const second = jobs.run({ request: { kind: 'copy', items: [{ from: `${HOME}/b.txt`, to: `${DOCS}/c.txt` }] }, label: 'Second copy' });
+    await expect.poll(() => jobs.jobs.map((job) => job.status)).toEqual(['running', 'queued']);
+
+    buttonNamed('1 of 2 jobs running', strip() ?? document)?.click();
+    await expect.poll(() => document.body.textContent ?? '').toContain('Queued');
+    buttonNamed('Start now')?.click();
+    await expect.poll(() => jobs.jobs.map((job) => job.status)).toEqual(['running', 'running']);
+
+    backend.jobs.release();
+    await expect.poll(() => jobs.jobs.map((job) => job.status)).toEqual(['completed', 'completed']);
+    await Promise.all([first, second]);
+    expect(backend.names(DOCS)).toEqual(['b.txt', 'c.txt', 'notes.txt']);
+  });
+
+  it('shows Paused once the backend says so, and goes on after Resume', async () => {
+    backend.jobs.hold = true;
+    await focusLeft(`${HOME}/notes.txt`);
+    await userEvent.keyboard('{F5}');
+    await expect.poll(() => buttonNamed('Pause', strip() ?? document)).not.toBeNull();
+    buttonNamed('Pause', strip() ?? document)?.click();
+    await expect.poll(() => strip()?.textContent ?? '').toContain('Paused');
+    expect(backend.callsOf('job_pause')).toHaveLength(1);
+
+    buttonNamed('Resume', strip() ?? document)?.click();
+    await expect.poll(() => buttonNamed('Pause', strip() ?? document)).not.toBeNull();
+    backend.jobs.release();
+    await expect.poll(() => backend.has(`${DOCS}/notes.txt`)).toBe(true);
+    await expect.poll(() => strip()?.textContent ?? '').toContain('Done');
+  });
+
+  it('runs a failed copy’s items again with Retry', async () => {
+    backend.jobs.hold = true;
+    await focusLeft(`${HOME}/notes.txt`);
+    await userEvent.keyboard('{F5}');
+    await expect.poll(() => useJobs().jobs[0]?.status).toBe('running');
+    // The file goes before the copy reaches it.
+    backend.items.delete(`${HOME}/notes.txt`);
+    backend.jobs.release();
+    await expect.poll(() => strip()?.textContent ?? '').toContain('No such item');
+
+    backend.jobs.hold = false;
+    backend.add(`${HOME}/notes.txt`, { size: 100 });
+    buttonNamed('Retry', strip() ?? document)?.click();
+    await expect.poll(() => backend.has(`${DOCS}/notes.txt`)).toBe(true);
+    await expect.poll(() => useJobs().jobs[0]?.status).toBe('completed');
+    expect(backend.callsOf('job_retry').map((args) => args.sudoPassword)).toEqual([null]);
   });
 });
 

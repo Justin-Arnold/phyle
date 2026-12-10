@@ -3,12 +3,16 @@
 
 use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
+use super::script::{CANCELLED, WATCHED_RUN};
 use super::Sudo;
 use crate::error::{Error, ErrorKind, Result};
+use crate::jobs;
 
 /// Phrases in sudo's stderr that say why it refused, checked in this order.
 /// Nothing matching means the program itself failed.
@@ -46,6 +50,8 @@ pub(super) fn refusal(stderr: &str) -> ErrorKind {
 /// the path its errors name.
 pub(super) struct Call<'a> {
     program: &'static str,
+    /// The program named in errors: the one a script runs, else `program`.
+    shown: &'static str,
     args: Vec<OsString>,
     about: Option<&'a Path>,
     within: Option<&'a Path>,
@@ -55,10 +61,25 @@ impl<'a> Call<'a> {
     pub(super) fn new(program: &'static str) -> Self {
         Self {
             program,
+            shown: program,
             args: Vec::new(),
             about: None,
             within: None,
         }
+    }
+
+    /// `program` run through [`WATCHED_RUN`], so a cancel can stop it. Its
+    /// arguments follow.
+    pub(super) fn watched(program: &'static str) -> Self {
+        Self::new("sh")
+            .args(["-c", WATCHED_RUN, "phyle-run", program])
+            .shown(program)
+    }
+
+    /// Names `program` in this call's errors.
+    pub(super) fn shown(mut self, program: &'static str) -> Self {
+        self.shown = program;
+        self
     }
 
     pub(super) fn arg(mut self, arg: impl AsRef<OsStr>) -> Self {
@@ -88,6 +109,11 @@ impl<'a> Call<'a> {
         self
     }
 
+    /// The path this call's errors name.
+    pub(super) fn about_path(&self) -> Option<&Path> {
+        self.about
+    }
+
     pub(super) fn path(&self) -> Option<String> {
         self.about.map(|path| path.to_string_lossy().into_owned())
     }
@@ -101,12 +127,22 @@ impl<'a> Call<'a> {
             ErrorKind::SudoRejected => "The sudo password was not accepted.".to_string(),
             ErrorKind::SudoForbidden => "The current user is not allowed to run sudo.".to_string(),
             _ => match stderr.trim() {
-                "" => format!("{} failed while running with sudo.", self.program),
-                detail => format!("{} failed while running with sudo: {detail}", self.program),
+                "" => format!("{} failed while running with sudo.", self.shown),
+                detail => format!("{} failed while running with sudo: {detail}", self.shown),
             },
         };
 
         Error::new(kind, message).with_path(self.path())
+    }
+
+    /// Whether a script built with `cancelable!` stopped for a cancel.
+    pub(super) fn was_cancelled(output: &Output) -> bool {
+        output.status.code() == Some(CANCELLED)
+    }
+
+    /// The error a cancelled run of this call becomes.
+    pub(super) fn cancelled(&self) -> Error {
+        jobs::control::cancelled(self.about)
     }
 
     /// The stdout of a successful run, else the run's error.
@@ -118,7 +154,7 @@ impl<'a> Call<'a> {
         }
     }
 
-    fn error(&self, kind: ErrorKind, message: String) -> Error {
+    pub(super) fn error(&self, kind: ErrorKind, message: String) -> Error {
         Error::new(kind, message).with_path(self.path())
     }
 }
@@ -142,11 +178,76 @@ impl Output {
     }
 }
 
+/// How often a watched run checks for a cancel while its program runs.
+const WATCH_POLL: Duration = Duration::from_millis(25);
+
 impl Sudo {
     /// Runs `call` as root, passing the password on stdin. Fails only when
     /// sudo can't be run at all; a run that exits non-zero is still an
     /// [`Output`].
     pub(super) fn run(&self, call: &Call) -> Result<Output> {
+        let mut child = self.start(call)?;
+        drop(child.stdin.take());
+
+        let output = child.wait_with_output().map_err(|error| {
+            call.error(
+                ErrorKind::SudoFailed,
+                format!("Unable to wait for sudo command: {error}"),
+            )
+        })?;
+
+        Ok(Output {
+            status: output.status,
+            stdout: output.stdout,
+            stderr: output.stderr,
+        })
+    }
+
+    /// Runs a script built with `cancelable!`, holding its stdin open while
+    /// it runs. When this sudo's job is cancelled, it writes a line there,
+    /// which stops the script's command; the run then exits with
+    /// `script::CANCELLED`.
+    pub(super) fn run_watched(&self, call: &Call) -> Result<Output> {
+        let mut child = self.start(call)?;
+        let mut stdin = child.stdin.take();
+        let stdout = child.stdout.take().map(drain);
+        let stderr = child.stderr.take().map(drain);
+
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => {}
+                Err(error) => {
+                    return Err(call.error(
+                        ErrorKind::SudoFailed,
+                        format!("Unable to wait for sudo command: {error}"),
+                    ))
+                }
+            }
+
+            if self.cancelled() {
+                if let Some(mut pipe) = stdin.take() {
+                    // The script may be gone already; closing stdin is
+                    // enough either way.
+                    let _ = pipe.write_all(b"cancel\n");
+                }
+            }
+
+            thread::sleep(WATCH_POLL);
+        };
+
+        drop(stdin);
+
+        Ok(Output {
+            status,
+            stdout: stdout.map(collect).unwrap_or_default(),
+            stderr: stderr.map(collect).unwrap_or_default(),
+        })
+    }
+
+    /// Starts `call` through sudo with the password written to its stdin,
+    /// which is left open.
+    fn start(&self, call: &Call) -> Result<Child> {
         if self.password.is_empty() {
             return Err(call.error(
                 ErrorKind::SudoNeedsPassword,
@@ -154,7 +255,7 @@ impl Sudo {
             ));
         }
 
-        let mut command = Command::new("sudo");
+        let mut command = Command::new(&self.program);
         command
             .args(["-S", "-p", "", "--", call.program])
             .args(&call.args)
@@ -187,20 +288,7 @@ impl Sudo {
                 })?;
         }
 
-        drop(child.stdin.take());
-
-        let output = child.wait_with_output().map_err(|error| {
-            call.error(
-                ErrorKind::SudoFailed,
-                format!("Unable to wait for sudo command: {error}"),
-            )
-        })?;
-
-        Ok(Output {
-            status: output.status,
-            stdout: output.stdout,
-            stderr: output.stderr,
-        })
+        Ok(child)
     }
 
     /// Runs `call` and returns its stdout, or the error its failure becomes.
@@ -221,29 +309,63 @@ impl Sudo {
         }
     }
 
-    /// Runs an archive tool. A failure that says the tool can't be found
-    /// becomes [`ErrorKind::Missing`], naming the tool.
-    pub(super) fn exec_tool(&self, call: &Call) -> Result<()> {
-        let output = self.run(call)?;
+    /// Runs `call` through [`Sudo::run_watched`] and returns its stdout, or
+    /// the error its failure or cancel becomes.
+    pub(super) fn exec_watched(&self, call: &Call) -> Result<Vec<u8>> {
+        let output = self.run_watched(call)?;
 
-        if output.status.success() {
-            return Ok(());
+        if Call::was_cancelled(&output) {
+            return Err(call.cancelled());
         }
 
-        let stderr = output.stderr();
-        if output.program_failed()
-            && (stderr.contains("No such file or directory")
-                || stderr.contains("command not found"))
-        {
-            return Err(call.error(
-                ErrorKind::Missing,
-                format!(
-                    "The elevated archive operation requires the `{}` command.",
-                    call.program
-                ),
-            ));
-        }
-
-        Err(call.failure(&output))
+        call.check(output)
     }
+
+    /// Runs an archive tool so a cancel can stop it. A failure that says the
+    /// tool can't be found becomes [`ErrorKind::Missing`], naming the tool.
+    pub(super) fn exec_tool(&self, call: &Call) -> Result<()> {
+        let output = self.run_watched(call)?;
+        tool_result(call, output)
+    }
+}
+
+/// What a finished archive tool run means: done, cancelled, the tool
+/// missing ([`ErrorKind::Missing`]), or the run's failure.
+pub(super) fn tool_result(call: &Call, output: Output) -> Result<()> {
+    if output.status.success() {
+        return Ok(());
+    }
+
+    if Call::was_cancelled(&output) {
+        return Err(call.cancelled());
+    }
+
+    let stderr = output.stderr();
+    if output.program_failed()
+        && (stderr.contains("No such file or directory") || stderr.contains("command not found"))
+    {
+        return Err(call.error(
+            ErrorKind::Missing,
+            format!(
+                "The elevated archive operation requires the `{}` command.",
+                call.shown
+            ),
+        ));
+    }
+
+    Err(call.failure(&output))
+}
+
+/// Reads all of `pipe` on a thread of its own, so a full stderr can't stall
+/// the program while stdout is read.
+fn drain(mut pipe: impl Read + Send + 'static) -> JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = pipe.read_to_end(&mut bytes);
+        bytes
+    })
+}
+
+fn collect(reader: JoinHandle<Vec<u8>>) -> Vec<u8> {
+    reader.join().unwrap_or_default()
 }

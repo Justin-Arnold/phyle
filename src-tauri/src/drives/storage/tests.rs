@@ -105,3 +105,58 @@ fn a_missing_path_resolves_to_its_nearest_existing_ancestor() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A sysfs tree under `root`: `class/block/<name>` links to
+/// `devices/<path>`, as the kernel lays it out.
+fn sys_device(root: &Path, name: &str, path: &str) -> PathBuf {
+    let device = root.join("devices").join(path);
+    std::fs::create_dir_all(&device).expect("make device");
+    let class = root.join("class/block");
+    std::fs::create_dir_all(&class).expect("make class folder");
+    std::os::unix::fs::symlink(&device, class.join(name)).expect("link the device");
+    device
+}
+
+#[test]
+fn a_partition_is_placed_on_its_disk() {
+    let sys = temp_root("sys-partition");
+    sys_device(&sys, "sda", "block/sda");
+    let partition = sys_device(&sys, "sda1", "block/sda/sda1");
+    std::fs::write(partition.join("partition"), "1").expect("mark partition");
+
+    assert_eq!(whole_disks(&sys, "sda1"), vec!["sda".to_string()]);
+    assert_eq!(whole_disks(&sys, "sda"), vec!["sda".to_string()]);
+}
+
+#[test]
+fn luks_on_lvm_on_two_disks_is_placed_on_both_disks() {
+    let sys = temp_root("sys-dm");
+    for (name, path) in [("nvme0n1", "block/nvme0n1"), ("sdb", "block/sdb")] {
+        sys_device(&sys, name, path);
+    }
+    for (name, path, disk) in [
+        ("nvme0n1p2", "block/nvme0n1/nvme0n1p2", "nvme0n1"),
+        ("sdb1", "block/sdb/sdb1", "sdb"),
+    ] {
+        let partition = sys_device(&sys, name, path);
+        std::fs::write(partition.join("partition"), "2").expect("mark partition");
+        let _ = disk;
+    }
+    let lvm = sys_device(&sys, "dm-0", "virtual/block/dm-0");
+    std::fs::create_dir_all(lvm.join("slaves/nvme0n1p2")).expect("slave");
+    std::fs::create_dir_all(lvm.join("slaves/sdb1")).expect("slave");
+    let luks = sys_device(&sys, "dm-1", "virtual/block/dm-1");
+    std::fs::create_dir_all(luks.join("slaves/dm-0")).expect("slave");
+
+    assert_eq!(
+        whole_disks(&sys, "dm-1"),
+        vec!["nvme0n1".to_string(), "sdb".to_string()]
+    );
+}
+
+#[test]
+fn a_device_sysfs_doesnt_know_is_its_own_disk() {
+    let sys = temp_root("sys-unknown");
+
+    assert_eq!(whole_disks(&sys, "loop0"), vec!["loop0".to_string()]);
+}

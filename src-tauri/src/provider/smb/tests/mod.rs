@@ -492,6 +492,7 @@ fn a_move_between_shares_is_a_copy_and_a_delete() {
             &at(format!("two/{two}/{name}")),
             || async move { Ok(Arc::new(target) as Arc<dyn Provider>) },
             false,
+            &crate::jobs::TransferControl::default(),
         ))
         .unwrap_or_else(|error| panic!("move {name}: {error:?}"));
     }

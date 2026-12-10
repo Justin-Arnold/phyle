@@ -18,13 +18,14 @@ mod tags;
 mod tests;
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
 
-use crate::error::Result;
+use crate::error::{Error, ErrorKind, Result};
 use credentials::{SecretStore, SystemKeyring};
 use query::{Context, Sql};
 
@@ -37,12 +38,13 @@ pub use tags::TagShift;
 
 /// The open database. Commands share one connection behind a lock. Tag
 /// colors are also kept in memory, so stamping a folder listing never waits
-/// on SQLite.
+/// on SQLite. A clone is another handle on the same database.
+#[derive(Clone)]
 pub struct Db {
-    conn: Mutex<Connection>,
+    conn: Arc<Mutex<Connection>>,
     path: PathBuf,
     keyring: Arc<dyn SecretStore>,
-    tags: Mutex<HashMap<String, String>>,
+    tags: Arc<Mutex<HashMap<String, String>>>,
 }
 
 impl Db {
@@ -71,10 +73,10 @@ impl Db {
         let tags = Self::ready(&conn).map_err(|fault| fault.at(&path))?;
 
         let db = Self {
-            conn: Mutex::new(conn),
+            conn: Arc::new(Mutex::new(conn)),
             path,
             keyring,
-            tags: Mutex::new(tags),
+            tags: Arc::new(Mutex::new(tags)),
         };
         db.sweep_secrets();
         Ok(db)
@@ -107,6 +109,28 @@ impl Db {
         journal::reconcile(conn)?;
         bookmarks::seed_bookmarks(conn)?;
         tags::load(conn)
+    }
+
+    /// Starts `work` on the blocking thread pool at once and returns its
+    /// result when done. The commands go through this: every commit waits
+    /// for the disk to confirm it, which takes seconds while the disk is
+    /// busy writing out a big copy, and a command run on the main thread
+    /// would hold up every other command and event until then.
+    pub fn in_background<T, F>(&self, work: F) -> impl Future<Output = Result<T>> + Send + 'static
+    where
+        T: Send + 'static,
+        F: FnOnce(&Db) -> Result<T> + Send + 'static,
+    {
+        let db = self.clone();
+        let task = tauri::async_runtime::spawn_blocking(move || work(&db));
+        async move {
+            task.await.map_err(|error| {
+                Error::new(
+                    ErrorKind::TaskJoin,
+                    format!("Database task failed: {error}"),
+                )
+            })?
+        }
     }
 
     /// Runs `work` on the locked connection. A failure of the store itself is

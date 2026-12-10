@@ -8,6 +8,7 @@ mod read;
 mod tests;
 
 pub(crate) use ops::remove;
+pub(crate) use ops::remove_each;
 pub(crate) use perms::{perms_from_mode, perms_of, Mode};
 
 use super::Backend;

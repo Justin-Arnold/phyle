@@ -14,11 +14,6 @@ use crate::location::Location;
 use crate::remote::staging::{self, Workspace};
 use crate::remote::{RemoteRef, Remotes};
 
-/// The job operation creating an archive reports progress under.
-const CREATING: &str = "archive";
-/// The job operation extracting archives reports progress under.
-const EXTRACTING: &str = "unarchive";
-
 /// Writes `paths` into a new archive at `destination`.
 pub async fn create(
     job: &JobCtx,
@@ -61,14 +56,15 @@ pub async fn create(
                 &destination,
                 overwrite,
                 &options,
-                |progress| local_job.progress(CREATING, progress),
+                |progress| local_job.progress(progress),
                 || local_job.should_stop(),
             )
         },
         move |sudo| {
             let (job, paths, destination, options) = as_root;
+            let sudo = sudo.stopped_by(job.control().cloned());
             job.checkpoint(None)?;
-            job.started(CREATING);
+            job.started();
             sudo.pack(&paths, &destination, overwrite, &options)
         },
     )
@@ -106,14 +102,15 @@ pub async fn extract(
             archive::unpack(
                 &paths,
                 &destination_directory,
-                |progress| local_job.progress(EXTRACTING, progress),
+                |progress| local_job.progress(progress),
                 || local_job.should_stop(),
             )
         },
         move |sudo| {
             let (job, paths, destination_directory) = as_root;
+            let sudo = sudo.stopped_by(job.control().cloned());
             job.checkpoint(None)?;
-            job.started(EXTRACTING);
+            job.started();
             sudo.unpack(&paths, &destination_directory)
         },
     )
@@ -167,7 +164,7 @@ async fn create_staged(
             &local_destination,
             overwrite,
             &options,
-            |progress| pack_job.progress(CREATING, progress),
+            |progress| pack_job.progress(progress),
             || pack_job.should_stop(),
         )
     })
@@ -208,7 +205,7 @@ async fn extract_staged(
         archive::unpack(
             &local_paths,
             &local_destination,
-            |progress| unpack_job.progress(EXTRACTING, progress),
+            |progress| unpack_job.progress(progress),
             || unpack_job.should_stop(),
         )
     })

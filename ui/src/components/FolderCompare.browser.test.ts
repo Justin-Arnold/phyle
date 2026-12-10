@@ -315,16 +315,15 @@ describe('syncing', () => {
     await expect.poll(() => backend.callsOf('folders_compare').length).toBe(2);
     await expect.poll(rowPaths).toEqual(['c.jpg', 'f', 'old.jpg']);
 
-    const [copy] = backend.callsOf('items_copy');
-    expect(copy?.items).toEqual([
+    const [sync] = backend.started('sync');
+    expect(sync?.items).toEqual([
       { from: `${LEFT}/a.jpg`, to: `${RIGHT}/a.jpg` },
       { from: `${LEFT}/b.jpg`, to: `${RIGHT}/b.jpg`, overwrite: true },
       { from: `${LEFT}/d.jpg`, to: `${RIGHT}/d.jpg`, overwrite: true },
       { from: `${LEFT}/e`, to: `${RIGHT}/e` },
       { from: `${LEFT}/sub/g.jpg`, to: `${RIGHT}/sub/g.jpg` },
     ]);
-    expect(copy?.jobId).toEqual(expect.any(String));
-    expect(backend.callsOf('items_delete')).toEqual([]);
+    expect(sync?.trash).toEqual([]);
     expect(backend.has(`${RIGHT}/e/1.jpg`)).toBe(true);
     expect(backend.items.get(`${RIGHT}/d.jpg`)?.size).toBe(70);
     const [job] = useJobs().jobs;
@@ -350,16 +349,15 @@ describe('syncing', () => {
     await userEvent.keyboard('{Escape}');
     await expect.poll(question).toBeNull();
     expect(compareWindow()).not.toBeNull();
-    expect(backend.callsOf('items_delete')).toEqual([]);
-    expect(backend.callsOf('items_copy')).toEqual([]);
+    expect(backend.started()).toEqual([]);
 
     buttonNamed('Sync')?.click();
     await expect.poll(question).not.toBeNull();
     buttonNamed('Sync and Move to Trash', question() ?? document)?.click();
     await expect.poll(() => backend.callsOf('folders_compare').length).toBe(2);
-    expect(backend.callsOf('items_delete')).toEqual([{ paths: [`${RIGHT}/old.jpg`], deleteMode: 'trash', sudoPassword: null }]);
+    expect(backend.started('sync')[0]?.trash).toEqual([`${RIGHT}/old.jpg`]);
     expect(backend.trash.has(`${RIGHT}/old.jpg`)).toBe(true);
-    expect(backend.callsOf('items_copy')[0]?.items).toHaveLength(5);
+    expect(backend.started('sync')[0]?.items).toHaveLength(5);
     await expect.poll(rowPaths).toEqual(['c.jpg', 'f']);
   });
 
@@ -369,8 +367,8 @@ describe('syncing', () => {
     await expect.poll(summary).toBe('Copy 6 items (424 bytes plus 1 folder) to the right, replacing 3');
     buttonNamed('Sync')?.click();
     await expect.poll(() => backend.callsOf('folders_compare').length).toBe(2);
-    expect(backend.callsOf('items_delete')).toEqual([{ paths: [`${RIGHT}/f`], deleteMode: 'trash', sudoPassword: null }]);
-    expect(backend.callsOf('items_copy')[0]?.items).toContainEqual({ from: `${LEFT}/f`, to: `${RIGHT}/f` });
+    expect(backend.started('sync')[0]?.trash).toEqual([`${RIGHT}/f`]);
+    expect(backend.started('sync')[0]?.items).toContainEqual({ from: `${LEFT}/f`, to: `${RIGHT}/f` });
     expect(backend.items.get(`${RIGHT}/f`)).toMatchObject({ kind: 'file', size: 5 });
     await expect.poll(rowPaths).toEqual(['c.jpg', 'old.jpg']);
   });

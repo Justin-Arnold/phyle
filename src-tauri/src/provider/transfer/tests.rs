@@ -75,6 +75,7 @@ fn a_replacing_upload_stopped_at_any_point_leaves_the_old_file() {
             &source,
             &at("destination.txt"),
             true,
+            &mut FileRun::new(&TransferControl::default(), "source".to_string()),
             injected(point),
         ))
         .expect_err("the injected failure stops the upload");
@@ -102,6 +103,7 @@ fn a_replacing_copy_between_remotes_stopped_at_any_point_leaves_the_old_file() {
             "source.txt",
             &at("destination.txt"),
             true,
+            &mut FileRun::new(&TransferControl::default(), "source".to_string()),
             injected(point),
         ))
         .expect_err("the injected failure stops the copy");
@@ -214,8 +216,14 @@ fn a_replacing_download_commits_the_whole_file() {
     fs::write(&destination, b"original").unwrap();
     let remote = folder_remote(&remote_root);
 
-    tauri::async_runtime::block_on(copy_down(&remote, &at("source.txt"), &destination, true))
-        .expect("the download replaces the file");
+    tauri::async_runtime::block_on(copy_down(
+        &remote,
+        &at("source.txt"),
+        &destination,
+        true,
+        &TransferControl::default(),
+    ))
+    .expect("the download replaces the file");
 
     assert_eq!(fs::read(&destination).unwrap(), b"replacement");
     assert!(leftovers(&local_root).is_empty());
@@ -230,8 +238,14 @@ fn a_download_of_several_chunks_arrives_whole() {
     let destination = local_root.join("big.bin");
     let remote = folder_remote(&remote_root);
 
-    tauri::async_runtime::block_on(copy_down(&remote, &at("big.bin"), &destination, false))
-        .expect("the download completes");
+    tauri::async_runtime::block_on(copy_down(
+        &remote,
+        &at("big.bin"),
+        &destination,
+        false,
+        &TransferControl::default(),
+    ))
+    .expect("the download completes");
 
     assert_eq!(fs::read(&destination).unwrap(), contents);
 }
@@ -251,6 +265,7 @@ fn a_replacing_download_stopped_before_a_read_leaves_the_old_file() {
         "source.txt",
         &destination,
         true,
+        &mut FileRun::new(&TransferControl::default(), "source".to_string()),
         || {
             Err(Error::new(
                 ErrorKind::RemoteFailed,
@@ -363,6 +378,7 @@ fn a_folder_upload_refuses_a_link_back_up_the_tree() {
         &at("folder"),
         false,
         Symlinks::Follow,
+        &TransferControl::default(),
     ))
     .expect_err("the cycle stops the upload");
 
@@ -371,4 +387,266 @@ fn a_folder_upload_refuses_a_link_back_up_the_tree() {
         !remote_root.join("folder").exists(),
         "a failed upload that wasn't overwriting is cleaned up"
     );
+}
+
+/// A job with an id, so it can be paused and cancelled, and its control.
+fn controlled_job() -> (crate::jobs::JobCtx, TransferControl) {
+    let job =
+        crate::jobs::JobCtx::detached(crate::jobs::Jobs::default(), Some("job-1".to_string()));
+    let ctl = TransferControl::of(&job);
+    (job, ctl)
+}
+
+/// Waits until `job` has stopped for its pause, failing after five seconds.
+fn wait_parked(job: &crate::jobs::JobCtx) {
+    let control = job.control().expect("has an id");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !control.is_parked() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the copy never stopped"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+fn contents_of(len: u64) -> Vec<u8> {
+    (0..len).map(|i| (i % 251) as u8).collect()
+}
+
+#[test]
+fn a_download_counts_its_bytes_and_its_file() {
+    let remote_root = Scratch::new("count-down");
+    let local_root = Scratch::new("count-down-dst");
+    let contents = contents_of(CHUNK * 3 + 17);
+    fs::write(remote_root.join("big.bin"), &contents).unwrap();
+    let remote = folder_remote(&remote_root);
+    let (job, ctl) = controlled_job();
+
+    tauri::async_runtime::block_on(copy_down(
+        &remote,
+        &at("big.bin"),
+        &local_root.join("big.bin"),
+        false,
+        &ctl,
+    ))
+    .expect("downloaded");
+
+    let progress = job.meter().snapshot();
+    assert_eq!(progress.processed_bytes, contents.len() as u64);
+    assert_eq!(progress.processed_entries, 1);
+    assert_eq!(progress.current_bytes, contents.len() as u64);
+}
+
+#[test]
+fn an_upload_of_a_folder_counts_every_file_and_folder() {
+    let local_root = Scratch::new("count-up");
+    let remote_root = Scratch::new("count-up-dst");
+    let folder = local_root.join("folder");
+    fs::create_dir_all(folder.join("inner")).unwrap();
+    fs::write(folder.join("a.txt"), b"aaaa").unwrap();
+    fs::write(folder.join("inner/b.txt"), b"bb").unwrap();
+    let remote = folder_remote(&remote_root);
+    let (job, ctl) = controlled_job();
+
+    tauri::async_runtime::block_on(copy_up(
+        &remote,
+        &folder,
+        &at("folder"),
+        false,
+        Symlinks::Preserve,
+        &ctl,
+    ))
+    .expect("uploaded");
+
+    let progress = job.meter().snapshot();
+    assert_eq!(progress.processed_bytes, 6);
+    assert_eq!(progress.processed_entries, 4, "two folders and two files");
+}
+
+#[test]
+fn a_paused_upload_holds_mid_file_and_finishes_after_resume() {
+    let local_root = Scratch::new("pause-up");
+    let remote_root = Scratch::new("pause-up-dst");
+    let contents = contents_of(CHUNK * 4);
+    let source = local_root.join("big.bin");
+    fs::write(&source, &contents).unwrap();
+    let remote = folder_remote(&remote_root);
+    let (job, ctl) = controlled_job();
+    let control = job.control().expect("has an id").clone();
+
+    let watcher = {
+        let job = job.clone();
+        std::thread::spawn(move || {
+            wait_parked(&job);
+            let held = job.meter().snapshot().processed_bytes;
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let still = job.meter().snapshot().processed_bytes;
+            job.control().expect("has an id").resume();
+            (held, still)
+        })
+    };
+
+    let mut writes = 0;
+    tauri::async_runtime::block_on(copy_file_up_with(
+        &remote,
+        &source,
+        &at("big.bin"),
+        false,
+        &mut FileRun::new(&ctl, "big.bin".to_string()),
+        |point| {
+            if point == Point::Write {
+                writes += 1;
+                if writes == 2 {
+                    control.pause();
+                }
+            }
+            Ok(())
+        },
+    ))
+    .expect("the upload finishes after resume");
+
+    let (held, still) = watcher.join().expect("the watcher ran");
+    assert_eq!(held, CHUNK * 2, "stopped after the chunk being written");
+    assert_eq!(still, held, "no bytes moved while paused");
+    assert_eq!(fs::read(remote_root.join("big.bin")).unwrap(), contents);
+}
+
+#[test]
+fn cancelling_a_replacing_upload_mid_file_leaves_the_old_file_and_no_stage() {
+    let local_root = Scratch::new("cancel-up");
+    let remote_root = Scratch::new("cancel-up-dst");
+    let source = local_root.join("big.bin");
+    fs::write(&source, contents_of(CHUNK * 4)).unwrap();
+    let destination = remote_root.join("destination.txt");
+    fs::write(&destination, b"original").unwrap();
+    let remote = folder_remote(&remote_root);
+    let (job, ctl) = controlled_job();
+    let control = job.control().expect("has an id").clone();
+
+    let mut writes = 0;
+    let error = tauri::async_runtime::block_on(copy_file_up_with(
+        &remote,
+        &source,
+        &at("destination.txt"),
+        true,
+        &mut FileRun::new(&ctl, "big.bin".to_string()),
+        |point| {
+            if point == Point::Write {
+                writes += 1;
+                if writes == 2 {
+                    control.cancel();
+                }
+            }
+            Ok(())
+        },
+    ))
+    .expect_err("cancelled");
+
+    assert_eq!(error.kind, ErrorKind::Cancelled);
+    assert_untouched(&remote_root, &destination);
+}
+
+#[test]
+fn cancelling_a_paused_new_download_leaves_nothing_at_the_destination() {
+    let remote_root = Scratch::new("cancel-down");
+    let local_root = Scratch::new("cancel-down-dst");
+    fs::write(remote_root.join("big.bin"), contents_of(CHUNK * 4)).unwrap();
+    let remote = folder_remote(&remote_root);
+    let destination = local_root.join("big.bin");
+    let (job, ctl) = controlled_job();
+    job.control().expect("has an id").pause();
+
+    let canceller = {
+        let job = job.clone();
+        std::thread::spawn(move || {
+            wait_parked(&job);
+            job.control().expect("has an id").cancel();
+        })
+    };
+
+    let error = tauri::async_runtime::block_on(copy_down(
+        &remote,
+        &at("big.bin"),
+        &destination,
+        false,
+        &ctl,
+    ))
+    .expect_err("cancelled");
+    canceller.join().expect("the canceller ran");
+
+    assert_eq!(error.kind, ErrorKind::Cancelled);
+    assert!(!destination.exists());
+    assert!(leftovers(&local_root).is_empty());
+}
+
+#[test]
+fn a_file_starts_again_once_only_after_a_pause_and_never_after_a_cancel() {
+    let (job, ctl) = controlled_job();
+    let failure = Error::new(ErrorKind::RemoteFailed, "The stream timed out.");
+    let cancel = Error::new(ErrorKind::Cancelled, "The file operation was cancelled.");
+
+    let mut unpaused = FileRun::new(&ctl, "a".to_string());
+    unpaused.start(10);
+    assert!(!unpaused.again_after(&failure), "no pause, no second go");
+
+    let mut paused = FileRun::new(&ctl, "b".to_string());
+    paused.start(100);
+    paused.wrote(60);
+    paused.paused = true;
+    assert!(!paused.again_after(&cancel), "a cancel is final");
+    assert!(paused.again_after(&failure));
+    assert_eq!(
+        job.meter().snapshot().processed_bytes,
+        0,
+        "its bytes are taken back"
+    );
+
+    paused.start(100);
+    paused.paused = true;
+    assert!(!paused.again_after(&failure), "only once");
+}
+
+#[test]
+fn counting_a_remote_folder_adds_up_its_listings() {
+    let root = Scratch::new("count-remote");
+    fs::create_dir_all(root.join("folder/inner/deeper")).unwrap();
+    fs::write(root.join("folder/a.txt"), b"aaaa").unwrap();
+    fs::write(root.join("folder/inner/b.txt"), b"bb").unwrap();
+    fs::write(root.join("folder/inner/deeper/c.txt"), b"c").unwrap();
+    fs::write(root.join("lone.txt"), b"12345").unwrap();
+    let remote = folder_remote(&root);
+    let quiet = TransferControl::default();
+
+    let folder = tauri::async_runtime::block_on(count(&remote, "folder", &quiet)).expect("counted");
+    let lone = tauri::async_runtime::block_on(count(&remote, "lone.txt", &quiet)).expect("counted");
+
+    assert_eq!(
+        folder,
+        Counted {
+            bytes: 7,
+            entries: 6
+        }
+    );
+    assert_eq!(
+        lone,
+        Counted {
+            bytes: 5,
+            entries: 1
+        }
+    );
+}
+
+#[test]
+fn counting_stops_at_a_cancel() {
+    let root = Scratch::new("count-cancel");
+    fs::create_dir_all(root.join("folder")).unwrap();
+    let remote = folder_remote(&root);
+    let (job, ctl) = controlled_job();
+    job.control().expect("has an id").cancel();
+
+    let error =
+        tauri::async_runtime::block_on(count(&remote, "folder", &ctl)).expect_err("cancelled");
+
+    assert_eq!(error.kind, ErrorKind::Cancelled);
 }

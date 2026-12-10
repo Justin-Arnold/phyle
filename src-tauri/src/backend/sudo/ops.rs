@@ -87,12 +87,14 @@ impl Sudo {
         self.exec(&call.about(&path)).map(drop)
     }
 
-    /// Renames `from` to `to`: a move that replaces a file already at `to`.
+    /// Renames `from` to `to`: a move that refuses when anything is already
+    /// at `to`.
     pub fn rename(&self, from: &str, to: &str) -> Result<()> {
-        self.carry(Carry::Move, from, to, true)
+        self.carry(Carry::Move, from, to, false)
     }
 
-    /// Deletes `path` and everything in it. The root folder is refused.
+    /// Deletes `path` and everything in it, stopping at a cancel. The root
+    /// folder is refused.
     pub fn delete(&self, path: &str) -> Result<()> {
         let path = paths::expand(path)?;
 
@@ -104,8 +106,13 @@ impl Sudo {
             .at(path.to_string_lossy()));
         }
 
-        self.exec(&Call::new("rm").args(["-rf", "--"]).arg(&path).about(&path))
-            .map(drop)
+        self.exec_watched(
+            &Call::watched("rm")
+                .args(["-rf", "--"])
+                .arg(&path)
+                .about(&path),
+        )
+        .map(drop)
     }
 
     pub fn copy(&self, from: &str, to: &str, overwrite: bool) -> Result<()> {

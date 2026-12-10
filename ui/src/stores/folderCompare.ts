@@ -1,23 +1,15 @@
 import { defineStore } from 'pinia';
 import { computed, ref, shallowRef } from 'vue';
-import {
-  commands,
-  type BatchItem_Deserialize,
-  type BatchReport_Serialize,
-  type CompareStatus,
-  type Comparison_Serialize,
-} from '@/api/bindings';
+import { commands, type CompareStatus, type Comparison_Serialize } from '@/api/bindings';
 import { call } from '@/api/call';
-import { reportOf, runBatchWithSudo, type BatchRun } from '@/api/sudo';
+import { itemsRun, renumbered } from '@/model/batch';
 import {
   chooseAll,
   COMPARE_DEPTH,
-  completedPositions,
   countByStatus,
   EMPTY_PLAN,
   filterRows,
   isIncluded,
-  joinReports,
   mirrorQuestion,
   planSync,
   rowAction,
@@ -32,7 +24,7 @@ import {
 } from '@/model/folderSync';
 import { parseLocation } from '@/model/paths';
 import { useDialogs } from './dialogs';
-import { useJobs } from './jobs';
+import { useJobs, type JobEnding } from './jobs';
 import { useNotices } from './notices';
 import { canChange, useOperations } from './operations';
 import { useSettings } from './settings';
@@ -248,47 +240,41 @@ export const useFolderCompare = defineStore('folderCompare', () => {
     const source = sourceSide(way) === 'left' ? found.leftRoot : found.rightRoot;
     const target = sourceSide(way) === 'left' ? found.rightRoot : found.leftRoot;
     const label = syncLabel(source, way);
-    const id = jobs.begin({ operation: 'sync', label, detail: `from ${source} to ${target}` });
+    const toTrash = [...planned.displaced, ...planned.mirrored];
+    const copies = planned.copies;
+    const maxConcurrency = settings.settings.parallelTransfers === 'off' ? 1 : null;
+
+    // Each run is recorded for undo: the sync's trash and copies, and a
+    // retry's copies.
+    const settle = async (ended: JobEnding): Promise<void> => {
+      const outcome = ended.outcome;
+      if (outcome?.kind === 'synced') {
+        if (toTrash.length > 0) {
+          operations.record({ kind: 'delete', disposal: 'trash', paths: toTrash, report: outcome.trashed });
+        }
+        if (outcome.copied.items.length > 0) {
+          operations.record({ kind: 'copy', items: itemsRun(copies, outcome.copied), report: renumbered(outcome.copied) });
+        }
+      } else if (outcome?.kind === 'batch') {
+        operations.record({ kind: 'copy', items: itemsRun(copies, outcome.report), report: renumbered(outcome.report) });
+      }
+      await operations.refreshShowing([open.left, open.right]);
+      // The window may have closed meanwhile, or opened on other folders.
+      if (folders.value?.left === open.left && folders.value.right === open.right) {
+        await compare();
+      }
+    };
+
     syncing.value = true;
     try {
-      const reports: BatchReport_Serialize[] = [];
-      let trashed: BatchRun | null = null;
-      let copies: readonly BatchItem_Deserialize[] = planned.copies;
-      const toTrash = [...planned.displaced, ...planned.mirrored];
-      if (toTrash.length > 0) {
-        trashed = await reportOf(call(commands.itemsDelete(toTrash, 'trash', null)));
-        reports.push(trashed.report);
-        operations.record({ kind: 'delete', disposal: 'trash', paths: toTrash, report: trashed.report });
-        // A copy whose way wasn't cleared would fail, so it isn't tried.
-        const done = completedPositions(trashed.report);
-        const blocked = new Set(planned.displaced.filter((_, position) => !done.has(position)));
-        copies = copies.filter((item) => !blocked.has(item.to));
-      }
-
-      let copied: BatchRun | null = null;
-      if (copies.length > 0) {
-        const concurrency = settings.settings.parallelTransfers === 'off' ? 1 : null;
-        copied = await runBatchWithSudo(
-          copies,
-          label,
-          (item) => [item.from, item.to],
-          (batch, password) => call(commands.itemsCopy([...batch], id, password, concurrency)),
-        );
-        reports.push(copied.report);
-        operations.record({ kind: 'copy', items: copies, report: copied.report });
-      }
-
-      operations.finishBatch(id, joinReports(reports), copied?.error ?? trashed?.error ?? null);
+      await jobs.run(
+        { request: { kind: 'sync', trash: toTrash, items: [...copies], maxConcurrency }, label, detail: `from ${source} to ${target}` },
+        { settle, asRoot: label },
+      );
     } catch (failure) {
-      jobs.end(id, { status: 'failed', error: messageOf(failure) });
+      notices.failed(`Couldn’t start ${label}`, failure);
     } finally {
       syncing.value = false;
-    }
-
-    await operations.refreshShowing([open.left, open.right]);
-    // The window may have closed meanwhile, or opened on other folders.
-    if (folders.value?.left === open.left && folders.value.right === open.right) {
-      await compare();
     }
   }
 

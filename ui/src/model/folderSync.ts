@@ -8,12 +8,7 @@
 // folder is one row, and copies or goes to the Trash whole. Only folders on
 // both sides are looked into, and they are never rows themselves.
 
-import type {
-  BatchItem_Deserialize,
-  BatchReport_Serialize,
-  CompareStatus,
-  Difference_Serialize,
-} from '@/api/bindings';
+import type { BatchItem_Deserialize, CompareStatus, Difference_Serialize } from '@/api/bindings';
 import { itemCount } from './batch';
 import { formatSize } from './format';
 import { nameOf } from './paths';
@@ -334,15 +329,4 @@ export function countByStatus(rows: readonly Pick<SyncRow, 'status'>[]): Record<
     counts[row.status] += 1;
   }
   return counts;
-}
-
-/** The positions, in its input, of the items a batch completed. */
-export function completedPositions(report: BatchReport_Serialize): Set<number> {
-  return new Set(report.items.filter((item) => item.status === 'completed').map((item) => item.index));
-}
-
-/** One report for the batches a sync ran, in order, with the items numbered through. */
-export function joinReports(reports: readonly BatchReport_Serialize[]): BatchReport_Serialize {
-  const items = reports.flatMap((report) => report.items).map((item, index) => ({ ...item, index }));
-  return { items, cancelled: reports.some((report) => report.cancelled) };
 }

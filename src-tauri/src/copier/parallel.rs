@@ -2,6 +2,7 @@
 //! folders are made, its files copied across a pool of worker threads, its
 //! symlinks made, and its folders' times and permissions set.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ use std::sync::Mutex;
 
 use super::file::carry_metadata;
 use super::plan::{enter, refuse_folder_at, resolve_source, Planned, Source};
-use super::progress::STEP;
+use super::progress::{Tally, STEP};
 use super::symlink::copy_link;
 use super::walk::{make_folder, Walk};
 use super::{is_cancel, settle, CopyItem, Symlinks};
@@ -159,19 +160,19 @@ where
     }
 
     let (total_bytes, total_entries) = (plan.total_bytes, plan.total_entries);
-    let report = |bytes: u64, entries: u64, current: Option<&Path>| {
+    let report = |bytes: u64, entries: u64, current: Current| {
         on_progress(Progress {
             processed_bytes: bytes.min(total_bytes),
             total_bytes,
             processed_entries: entries.min(total_entries),
             total_entries,
-            current_path: current.map(|path| path.to_string_lossy().into_owned()),
-            current_bytes: 0,
-            current_total_bytes: 0,
+            current_path: current.path,
+            current_bytes: current.bytes.min(current.total_bytes),
+            current_total_bytes: current.total_bytes,
         });
     };
 
-    report(0, 0, None);
+    report(0, 0, Current::none());
 
     let mut failures = std::mem::take(&mut plan.failures);
     let mut blocked = Blocked::default();
@@ -229,7 +230,7 @@ where
         match copy_link(&link.from, &link.to, link.overwrite) {
             Ok(()) => {
                 entries += 1;
-                report(copied, entries, Some(&link.from));
+                report(copied, entries, Current::at(&link.from));
             }
             Err(error) => failures.push(error),
         }
@@ -246,8 +247,32 @@ where
         }
     }
 
-    report(total_bytes, total_entries, None);
+    report(total_bytes, total_entries, Current::none());
     settle(failures)
+}
+
+/// The file a report names, with how far into it the copy is.
+struct Current {
+    path: Option<String>,
+    bytes: u64,
+    total_bytes: u64,
+}
+
+impl Current {
+    fn none() -> Self {
+        Self {
+            path: None,
+            bytes: 0,
+            total_bytes: 0,
+        }
+    }
+
+    fn at(path: &Path) -> Self {
+        Self {
+            path: Some(path.to_string_lossy().into_owned()),
+            ..Self::none()
+        }
+    }
 }
 
 /// The file copies of one parallel batch, shared by its workers.
@@ -269,7 +294,7 @@ impl Pool<'_> {
     fn run<C, R>(&self, workers: usize, total_bytes: u64, checkpoint: &C, report: &R)
     where
         C: Fn(Option<&Path>) -> Result<()> + Sync,
-        R: Fn(u64, u64, Option<&Path>) + Sync,
+        R: Fn(u64, u64, Current) + Sync,
     {
         let workers = workers.max(1).min(self.files.len().max(1));
 
@@ -283,9 +308,26 @@ impl Pool<'_> {
     fn work<C, R>(&self, total_bytes: u64, checkpoint: &C, report: &R)
     where
         C: Fn(Option<&Path>) -> Result<()> + Sync,
-        R: Fn(u64, u64, Option<&Path>) + Sync,
+        R: Fn(u64, u64, Current) + Sync,
     {
-        let mut walk = Walk::new(|_: Progress| {}, checkpoint);
+        // The worker's own walk counts the bytes of each file as they copy;
+        // what it grew by since its last report joins the batch's count.
+        let seen = Cell::new(0_u64);
+        let mut walk = Walk::new(
+            |progress: Progress| {
+                let grown = progress.processed_bytes.saturating_sub(seen.get());
+                seen.set(progress.processed_bytes);
+                let bytes = self.bytes.fetch_add(grown, Ordering::Relaxed) + grown;
+                let entries = self.entries.load(Ordering::Relaxed);
+                self.report_step(bytes, entries, total_bytes, report, || Current {
+                    path: progress.current_path.clone(),
+                    bytes: progress.current_bytes,
+                    total_bytes: progress.current_total_bytes,
+                });
+            },
+            checkpoint,
+        );
+        walk.tally = Tally::unbounded();
 
         while !self.cancelled.load(Ordering::Relaxed) {
             let Some((file, metadata)) = self.files.get(self.next.fetch_add(1, Ordering::Relaxed))
@@ -299,21 +341,11 @@ impl Pool<'_> {
 
             match walk.write_file(&file.from, &file.to, metadata, file.overwrite) {
                 Ok(()) => {
-                    let len = metadata.len();
-                    let bytes = self.bytes.fetch_add(len, Ordering::Relaxed) + len;
                     let entries = self.entries.fetch_add(1, Ordering::Relaxed) + 1;
-
-                    // One worker claims each step of bytes, so reports stay
-                    // sparse however many workers finish at once.
-                    let last = self.reported.load(Ordering::Relaxed);
-                    if (bytes.saturating_sub(last) >= STEP || bytes >= total_bytes)
-                        && self
-                            .reported
-                            .compare_exchange(last, bytes, Ordering::Relaxed, Ordering::Relaxed)
-                            .is_ok()
-                    {
-                        report(bytes, entries, Some(&file.from));
-                    }
+                    let bytes = self.bytes.load(Ordering::Relaxed);
+                    self.report_step(bytes, entries, total_bytes, report, || {
+                        Current::at(&file.from)
+                    });
                 }
                 Err(error) => {
                     if is_cancel(&error) {
@@ -326,6 +358,30 @@ impl Pool<'_> {
                         .push(error);
                 }
             }
+        }
+    }
+
+    /// Reports when the byte count grew by a [`STEP`] since the last report,
+    /// or reached the total. One worker claims each step, so reports stay
+    /// sparse however many workers copy at once.
+    fn report_step<R>(
+        &self,
+        bytes: u64,
+        entries: u64,
+        total_bytes: u64,
+        report: &R,
+        current: impl FnOnce() -> Current,
+    ) where
+        R: Fn(u64, u64, Current) + Sync,
+    {
+        let last = self.reported.load(Ordering::Relaxed);
+        if (bytes.saturating_sub(last) >= STEP || (bytes >= total_bytes && last < total_bytes))
+            && self
+                .reported
+                .compare_exchange(last, bytes, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+        {
+            report(bytes, entries, current());
         }
     }
 }

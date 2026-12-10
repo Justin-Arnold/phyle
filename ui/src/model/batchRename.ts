@@ -312,28 +312,6 @@ export function planRenames(
   };
 }
 
-/** The renames that undo `done`, newest first. */
-export function undoSteps(done: readonly RenameStep[]): RenameStep[] {
-  return [...done].reverse().map((step) => ({ from: step.to, to: step.from, item: step.item }));
-}
-
-/**
- * Where items are left when undoing stopped before `remaining`, the undo
- * steps not run: each item once, at the place its first remaining step
- * starts from.
- */
-export function leftOver(remaining: readonly RenameStep[]): { readonly item: string; readonly at: string }[] {
-  const seen = new Set<string>();
-  const left: { item: string; at: string }[] = [];
-  for (const step of remaining) {
-    if (!seen.has(step.item)) {
-      seen.add(step.item);
-      left.push({ item: step.item, at: step.from });
-    }
-  }
-  return left;
-}
-
 /** Whether every path lies directly inside `folder`. */
 export function allDirectlyIn(paths: readonly string[], folder: string): boolean {
   const location = parseLocation(folder);

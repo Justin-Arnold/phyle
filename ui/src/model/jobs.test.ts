@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { JobProgress_Serialize } from '@/api/bindings';
+import type { JobState_Serialize, Progress_Serialize } from '@/api/bindings';
 import {
   activeJobs,
   CANCELLED_DISMISS_MS,
@@ -25,29 +25,50 @@ import {
   type JobsState,
 } from './jobs';
 
-/** A `job:progress` payload for `jobId`, with nothing counted unless given. */
-function sample(jobId: string, fields: Partial<JobProgress_Serialize> = {}): JobProgress_Serialize {
+type Sent = Partial<Omit<JobState_Serialize, 'progress'>> & { readonly progress?: Partial<Progress_Serialize> };
+
+/** A job's state as the backend sends it: running, with nothing counted unless given. */
+function sent(id: string, fields: Sent = {}): JobState_Serialize {
+  const { progress, ...rest } = fields;
   return {
-    jobId,
-    operation: 'copy',
+    id,
+    kind: 'copy',
+    label: `Copy ${id}`,
+    detail: '',
     status: 'running',
-    processedBytes: 0,
-    totalBytes: 0,
-    processedEntries: 0,
-    totalEntries: 0,
-    currentPath: null,
-    currentBytes: 0,
-    currentTotalBytes: 0,
-    ...fields,
+    phase: 'working',
+    failures: 0,
+    error: null,
+    outcome: null,
+    createdAt: 0,
+    finishedAt: null,
+    failed: [],
+    canRetry: false,
+    canRetryAsRoot: false,
+    ...rest,
+    progress: {
+      processedBytes: 0,
+      totalBytes: 0,
+      processedEntries: 0,
+      totalEntries: 0,
+      currentPath: null,
+      currentBytes: 0,
+      currentTotalBytes: 0,
+      ...progress,
+    },
   };
 }
 
-function start(id: string, at = 0, extra: Partial<Extract<JobEvent, { type: 'started' }>> = {}): JobEvent {
-  return { type: 'started', id, operation: 'copy', label: `Copy ${id}`, at, ...extra };
+function changed(id: string, at: number, fields: Sent = {}): JobEvent {
+  return { type: 'changed', state: sent(id, fields), at };
 }
 
-function progress(id: string, at: number, fields: Partial<JobProgress_Serialize> = {}): JobEvent {
-  return { type: 'progress', progress: sample(id, fields), at };
+function progress(id: string, at: number, counts: Partial<Progress_Serialize> = {}): JobEvent {
+  return changed(id, at, { progress: counts });
+}
+
+function finished(id: string, at: number, status: 'completed' | 'failed' | 'cancelled', fields: Sent = {}): JobEvent {
+  return changed(id, at, { status, finishedAt: at, ...fields });
 }
 
 /** Bytes copied by `at` at a steady `rate` bytes per second. */
@@ -89,116 +110,133 @@ describe('statuses', () => {
   });
 });
 
-describe('started', () => {
-  it('adds a pending job', () => {
-    const state = run(start('a', 5, { detail: 'to /mnt' }));
+describe('changed', () => {
+  it('adds a job as the backend sent it', () => {
+    const state = run(changed('a', 5, { status: 'queued', detail: 'to /mnt', createdAt: 3 }));
     expect(state.jobs).toEqual([
       {
         id: 'a',
         operation: 'copy',
         label: 'Copy a',
         detail: 'to /mnt',
-        status: 'pending',
+        status: 'queued',
+        counting: false,
         progress: emptyProgress(),
-        createdAt: 5,
+        createdAt: 3,
         updatedAt: 5,
         finishedAt: null,
+        failed: [],
+        canRetry: false,
+        canRetryAsRoot: false,
       },
     ]);
   });
 
-  it('can start a job queued', () => {
-    expect(job(run(start('a', 0, { status: 'queued' }))).status).toBe('queued');
+  it('keeps jobs oldest first, each in its place as it changes', () => {
+    const state = run(changed('a', 0), changed('b', 0), changed('c', 0), changed('b', 1, { status: 'paused' }));
+    expect(state.jobs.map((held) => [held.id, held.status])).toEqual([
+      ['a', 'running'],
+      ['b', 'paused'],
+      ['c', 'running'],
+    ]);
   });
 
-  it('keeps jobs oldest first', () => {
-    expect(run(start('a'), start('b'), start('c')).jobs.map((held) => held.id)).toEqual(['a', 'b', 'c']);
+  it('takes the counts, and says while the job is counting', () => {
+    const counts = {
+      processedBytes: 10,
+      totalBytes: 100,
+      processedEntries: 1,
+      totalEntries: 4,
+      currentPath: '/a/one',
+      currentBytes: 10,
+      currentTotalBytes: 40,
+    };
+    const state = run(changed('a', 0, { phase: 'counting' }), progress('a', 100, counts));
+    expect(job(run(changed('a', 0, { phase: 'counting' }))).counting).toBe(true);
+    expect(job(state)).toMatchObject({ status: 'running', counting: false, updatedAt: 100, progress: counts });
   });
 
-  it('ignores an id an active job holds', () => {
-    const state = run(start('a', 0));
-    expect(jobsReducer(state, start('a', 10))).toBe(state);
+  it('never moves the last change back', () => {
+    expect(job(run(changed('a', 50), changed('a', 40))).updatedAt).toBe(50);
   });
 
-  it('replaces a finished job with the same id', () => {
-    const state = run(start('a', 0), { type: 'finished', id: 'a', status: 'failed', at: 1 }, start('a', 10));
-    expect(state.jobs).toHaveLength(1);
-    expect(job(state)).toMatchObject({ status: 'pending', createdAt: 10, finishedAt: null });
+  it('takes a retry of a finished job', () => {
+    const state = run(finished('a', 1, 'failed', { failures: 1 }), changed('a', 2, { status: 'queued' }));
+    expect(job(state)).toMatchObject({ status: 'queued', finishedAt: null });
   });
-});
 
-describe('progress', () => {
-  it('takes the counts and marks the job running', () => {
+  it('names the items that failed', () => {
     const state = run(
-      start('a', 0),
-      progress('a', 100, {
-        processedBytes: 10,
-        totalBytes: 100,
-        processedEntries: 1,
-        totalEntries: 4,
-        currentPath: '/a/one',
-        currentBytes: 10,
-        currentTotalBytes: 40,
+      finished('a', 9, 'failed', {
+        failures: 2,
+        failed: [
+          { path: '/x/one.txt', reason: 'Disk full' },
+          { path: 'smb://nas/share/two', reason: 'Gone' },
+        ],
+        canRetry: true,
+        canRetryAsRoot: true,
       }),
     );
     expect(job(state)).toMatchObject({
-      status: 'running',
-      updatedAt: 100,
-      progress: {
-        processedBytes: 10,
-        totalBytes: 100,
-        processedEntries: 1,
-        totalEntries: 4,
-        currentPath: '/a/one',
-        currentBytes: 10,
-        currentTotalBytes: 40,
-      },
+      status: 'failed',
+      finishedAt: 9,
+      failed: [
+        { path: '/x/one.txt', name: 'one.txt', reason: 'Disk full' },
+        { path: 'smb://nas/share/two', name: 'two', reason: 'Gone' },
+      ],
+      canRetry: true,
+      canRetryAsRoot: true,
     });
   });
 
-  it('keeps a waiting status the backend reports', () => {
-    expect(job(run(start('a'), progress('a', 1, { status: 'queued' }))).status).toBe('queued');
+  it('says what went wrong: the backend’s error, or how many items failed', () => {
+    const io = { code: 'io', message: 'Disk full', path: '/a' } as const;
+    const one = run(finished('a', 1, 'failed', { failures: 1, failed: [{ path: '/a', reason: 'Disk full' }], error: io }));
+    expect(job(one).error).toBe('Disk full');
+    const partial = { code: 'partial', message: '3 items could not be completed.', path: null } as const;
+    const many = run(finished('a', 1, 'failed', { failures: 3, failed: [{ path: '/a', reason: 'Disk full' }], error: partial }));
+    expect(job(many).error).toBe('3 items failed');
+    const stuck = { code: 'io', message: 'Couldn’t rename “a”, and couldn’t put “b” back: Gone', path: null } as const;
+    const rename = run(finished('a', 1, 'failed', { failures: 2, error: stuck }));
+    expect(job(rename).error).toBe(stuck.message);
+    const refused = run(
+      finished('a', 1, 'failed', {
+        failures: 1,
+        failed: [{ path: '/a', reason: 'Permission denied' }],
+        error: { code: 'sudo_rejected', message: 'sudo did not accept the password.', path: null },
+      }),
+    );
+    expect(job(refused).error).toBe('sudo did not accept the password.');
+    expect(job(run(finished('a', 1, 'failed', { failures: 1, failed: [{ path: '/a', reason: 'Gone' }] }))).error).toBe('Gone');
   });
 
-  it('ignores unknown job ids', () => {
-    const state = run(start('a'));
-    expect(jobsReducer(state, progress('b', 10))).toBe(state);
-  });
-
-  it('ignores samples older than the last change', () => {
-    const state = run(start('a', 0), progress('a', 200, { processedBytes: 50 }));
-    expect(jobsReducer(state, progress('a', 150, { processedBytes: 20 }))).toBe(state);
-    expect(job(jobsReducer(state, progress('a', 200, { processedBytes: 60 }))).progress.processedBytes).toBe(60);
-  });
-
-  it('ignores samples for finished jobs', () => {
-    const state = run(start('a'), { type: 'finished', id: 'a', status: 'completed', at: 5 });
-    expect(jobsReducer(state, progress('a', 10))).toBe(state);
-  });
-
-  it("keeps the user's pause and cancel requests", () => {
-    for (const type of ['pausing', 'paused', 'cancelling'] as const) {
-      const state = run(start('a'), progress('a', 1), { type, id: 'a', at: 2 }, progress('a', 3, { processedBytes: 9 }));
-      expect(job(state).status).toBe(type);
-      expect(job(state).progress.processedBytes).toBe(9);
+  it('leaves no error on a job that didn’t fail', () => {
+    for (const status of ['completed', 'cancelled'] as const) {
+      expect('error' in job(run(finished('a', 9, status)))).toBe(false);
     }
+  });
+
+  it('retries only a failed job with items to run again', () => {
+    expect(canRetry(job(run(finished('a', 1, 'failed', { canRetry: true }))))).toBe(true);
+    expect(canRetry(job(run(finished('a', 1, 'failed'))))).toBe(false);
+    expect(canRetry(job(run(finished('a', 1, 'cancelled', { canRetry: true }))))).toBe(false);
   });
 });
 
 describe('speed', () => {
   it('is unknown until two samples have been seen', () => {
-    const state = run(start('a'), bytesAt(1000, 0));
+    const state = run(bytesAt(1000, 0));
     expect(job(state).progress.bytesPerSecond).toBeNull();
     expect(jobSecondsLeft(job(state))).toBeNull();
   });
 
   it('starts at the first measured rate', () => {
-    const state = run(start('a'), bytesAt(4000, 0), bytesAt(4000, 500));
+    const state = run(bytesAt(4000, 0), bytesAt(4000, 500));
     expect(job(state).progress.bytesPerSecond).toBe(4000);
   });
 
   it('holds a steady rate however often it is sampled', () => {
-    const events = [start('a')];
+    const events = [];
     for (let at = 0; at <= 3000; at += 37) {
       events.push(bytesAt(2000, at));
     }
@@ -208,7 +246,6 @@ describe('speed', () => {
   it('moves halfway to a new rate after one half-life', () => {
     expect(SPEED_HALF_LIFE_MS).toBe(1500);
     const state = run(
-      start('a'),
       progress('a', 0, { processedBytes: 0 }),
       progress('a', 1000, { processedBytes: 1000 }),
       progress('a', 2500, { processedBytes: 1000 + 3 * 1500 }),
@@ -218,7 +255,6 @@ describe('speed', () => {
 
   it('measures samples from the same millisecond together with the next', () => {
     const state = run(
-      start('a'),
       progress('a', 0, { processedBytes: 0 }),
       progress('a', 1000, { processedBytes: 1000 }),
       progress('a', 1000, { processedBytes: 1500 }),
@@ -230,7 +266,6 @@ describe('speed', () => {
 
   it('measures afresh when the counts go back', () => {
     const state = run(
-      start('a'),
       progress('a', 0, { processedBytes: 5000 }),
       progress('a', 1000, { processedBytes: 6000 }),
       progress('a', 2000, { processedBytes: 0 }),
@@ -238,28 +273,27 @@ describe('speed', () => {
     expect(job(state).progress).toMatchObject({ bytesPerSecond: 1000, sampledAt: 2000, sampledBytes: 0 });
   });
 
-  it("doesn't count the time a job was paused", () => {
-    let state = run(
-      start('a'),
-      progress('a', 0, { processedBytes: 0 }),
-      progress('a', 1000, { processedBytes: 1000 }),
-      { type: 'paused', id: 'a', at: 1500 },
-    );
-    expect(job(state).progress.bytesPerSecond).toBeNull();
+  it("doesn't count the time a job was paused or waiting", () => {
+    for (const status of ['paused', 'queued'] as const) {
+      let state = run(
+        progress('a', 0, { processedBytes: 0 }),
+        progress('a', 1000, { processedBytes: 1000 }),
+        changed('a', 1500, { status, progress: { processedBytes: 1200 } }),
+      );
+      expect(job(state).progress.bytesPerSecond).toBeNull();
 
-    state = [
-      { type: 'resumed', id: 'a', at: 60_000 } as const,
-      progress('a', 60_000, { processedBytes: 1200 }),
-      progress('a', 61_000, { processedBytes: 2200 }),
-    ].reduce(jobsReducer, state);
-    expect(job(state).progress.bytesPerSecond).toBe(1000);
+      state = [progress('a', 60_000, { processedBytes: 1200 }), progress('a', 61_000, { processedBytes: 2200 })].reduce(
+        jobsReducer,
+        state,
+      );
+      expect(job(state).progress.bytesPerSecond).toBe(1000);
+    }
   });
 });
 
 describe('jobSecondsLeft', () => {
   it('divides the bytes left by the speed', () => {
     const state = run(
-      start('a'),
       progress('a', 0, { processedBytes: 0, totalBytes: 10_000 }),
       progress('a', 1000, { processedBytes: 2000, totalBytes: 10_000 }),
     );
@@ -267,102 +301,35 @@ describe('jobSecondsLeft', () => {
   });
 
   it('is null when the speed is zero', () => {
-    const state = run(
-      start('a'),
-      progress('a', 0, { processedBytes: 0, totalBytes: 100 }),
-      progress('a', 1000, { processedBytes: 0, totalBytes: 100 }),
-    );
+    const state = run(progress('a', 0, { processedBytes: 0, totalBytes: 100 }), progress('a', 1000, { processedBytes: 0, totalBytes: 100 }));
     expect(job(state).progress.bytesPerSecond).toBe(0);
     expect(jobSecondsLeft(job(state))).toBeNull();
   });
 
   it('is null when the total bytes are unknown', () => {
-    const state = run(start('a'), progress('a', 0, { processedBytes: 0 }), progress('a', 1000, { processedBytes: 500 }));
+    const state = run(progress('a', 0, { processedBytes: 0 }), progress('a', 1000, { processedBytes: 500 }));
     expect(job(state).progress.bytesPerSecond).toBe(500);
     expect(jobSecondsLeft(job(state))).toBeNull();
   });
 
   it('is null once the job is finished', () => {
     const state = run(
-      start('a'),
       progress('a', 0, { totalBytes: 100 }),
       progress('a', 1000, { processedBytes: 50, totalBytes: 100 }),
-      { type: 'finished', id: 'a', status: 'failed', at: 1100 },
+      finished('a', 1100, 'failed', { progress: { processedBytes: 50, totalBytes: 100 } }),
     );
     expect(jobSecondsLeft(job(state))).toBeNull();
   });
 });
 
-describe('pause, resume and cancel', () => {
-  it('goes from running to pausing to paused and back to running', () => {
-    let state = run(start('a'), progress('a', 1));
-    state = jobsReducer(state, { type: 'pausing', id: 'a', at: 2 });
-    expect(job(state)).toMatchObject({ status: 'pausing', updatedAt: 2 });
-    state = jobsReducer(state, { type: 'paused', id: 'a', at: 3 });
-    expect(job(state).status).toBe('paused');
-    state = jobsReducer(state, { type: 'resumed', id: 'a', at: 4 });
-    expect(job(state)).toMatchObject({ status: 'running', updatedAt: 4 });
-  });
-
-  it('can resume a job that was still pausing', () => {
-    const state = run(start('a'), progress('a', 1), { type: 'pausing', id: 'a', at: 2 }, { type: 'resumed', id: 'a', at: 3 });
-    expect(job(state).status).toBe('running');
-  });
-
-  it('only resumes paused jobs', () => {
-    const state = run(start('a'), progress('a', 1));
-    expect(jobsReducer(state, { type: 'resumed', id: 'a', at: 2 })).toBe(state);
-  });
-
-  it('cancels a paused job', () => {
-    const state = run(start('a'), { type: 'paused', id: 'a', at: 1 }, { type: 'cancelling', id: 'a', at: 2 });
-    expect(job(state).status).toBe('cancelling');
-    expect(jobsReducer(state, { type: 'paused', id: 'a', at: 3 })).toBe(state);
-    expect(jobsReducer(state, { type: 'pausing', id: 'a', at: 3 })).toBe(state);
-  });
-
-  it('ignores requests for finished jobs', () => {
-    const state = run(start('a'), { type: 'finished', id: 'a', status: 'completed', at: 1 });
-    for (const type of ['pausing', 'paused', 'resumed', 'cancelling'] as const) {
-      expect(jobsReducer(state, { type, id: 'a', at: 2 })).toBe(state);
-    }
-  });
-
-  it('ignores unknown job ids', () => {
-    const state = run(start('a'));
-    for (const type of ['pausing', 'paused', 'resumed', 'cancelling'] as const) {
-      expect(jobsReducer(state, { type, id: 'b', at: 2 })).toBe(state);
-    }
-    expect(jobsReducer(state, { type: 'finished', id: 'b', status: 'failed', at: 2 })).toBe(state);
-    expect(jobsReducer(state, { type: 'dismissed', id: 'b' })).toBe(state);
-  });
-});
-
-describe('finished', () => {
-  it('records the outcome and when', () => {
-    const state = run(start('a'), progress('a', 1), { type: 'finished', id: 'a', status: 'failed', error: 'Disk full', at: 9 });
-    expect(job(state)).toMatchObject({ status: 'failed', error: 'Disk full', updatedAt: 9, finishedAt: 9 });
-  });
-
-  it('leaves no error on a job that completed', () => {
-    const state = run(start('a'), { type: 'finished', id: 'a', status: 'completed', at: 9 });
-    expect('error' in job(state)).toBe(false);
-  });
-
-  it('never finishes before the last change', () => {
-    const state = run(start('a'), progress('a', 50), { type: 'finished', id: 'a', status: 'cancelled', at: 40 });
-    expect(job(state).finishedAt).toBe(50);
-  });
-
-  it('only finishes a job once', () => {
-    const state = run(start('a'), { type: 'finished', id: 'a', status: 'cancelled', at: 1 });
-    expect(jobsReducer(state, { type: 'finished', id: 'a', status: 'failed', at: 2 })).toBe(state);
-  });
-});
+/** A job the backend just took, waiting its turn. */
+function start(id: string, at = 0): JobEvent {
+  return changed(id, at, { status: 'queued' });
+}
 
 describe('dismissed', () => {
   it('removes a finished job', () => {
-    const state = run(start('a'), start('b'), { type: 'finished', id: 'a', status: 'failed', at: 1 }, { type: 'dismissed', id: 'a' });
+    const state = run(start('a'), start('b'), finished('a', 1, 'failed'), { type: 'dismissed', id: 'a' });
     expect(state.jobs.map((held) => held.id)).toEqual(['b']);
   });
 
@@ -380,10 +347,14 @@ describe('restored', () => {
       label: `Copy ${id}`,
       detail: '',
       status,
+      counting: false,
       progress: { ...emptyProgress(), processedBytes: 10, totalBytes: 20 },
       createdAt: 100,
       updatedAt: 200,
       finishedAt: null,
+      failed: [],
+      canRetry: false,
+      canRetryAsRoot: false,
       ...fields,
     };
   }
@@ -402,7 +373,8 @@ describe('restored', () => {
     const failed = journalJob('f', 'failed', { finishedAt: 150 });
     const state = run({ type: 'restored', jobs: [failed] });
     expect(job(state, 'f')).toBe(failed);
-    expect(canRetry(failed)).toBe(true);
+    // The backend no longer holds it, so it can't run again.
+    expect(canRetry(failed)).toBe(false);
   });
 
   it('puts restored jobs before the live ones and skips ids already held', () => {
@@ -412,7 +384,7 @@ describe('restored', () => {
     });
     expect(state.jobs.map((held) => [held.id, held.status])).toEqual([
       ['old', 'completed'],
-      ['live', 'pending'],
+      ['live', 'queued'],
     ]);
   });
 
@@ -428,9 +400,9 @@ describe('automatic dismissal', () => {
     start('stopped'),
     start('broken'),
     start('active'),
-    { type: 'finished', id: 'done', status: 'completed', at: 1000 },
-    { type: 'finished', id: 'stopped', status: 'cancelled', at: 1000 },
-    { type: 'finished', id: 'broken', status: 'failed', at: 1000 },
+    finished('done', 1000, 'completed'),
+    finished('stopped', 1000, 'cancelled'),
+    finished('broken', 1000, 'failed'),
     {
       type: 'restored',
       jobs: [{ ...job(run(start('cut')), 'cut'), status: 'running', updatedAt: 0 }],
@@ -454,7 +426,7 @@ describe('automatic dismissal', () => {
     expect(later.jobs.map((held) => [held.id, held.status])).toEqual([
       ['cut', 'interrupted'],
       ['broken', 'failed'],
-      ['active', 'pending'],
+      ['active', 'queued'],
     ]);
     expect(dismissAt(job(later, 'cut'))).toBeNull();
     expect(nextDismissal(later)).toBeNull();
@@ -475,7 +447,7 @@ describe('selectors', () => {
     progress('copy', 1, { processedBytes: 30, totalBytes: 100, processedEntries: 1, totalEntries: 2 }),
     progress('delete', 1, { processedEntries: 3, totalEntries: 4 }),
     progress('old', 1, { processedBytes: 1, totalBytes: 1000 }),
-    { type: 'finished', id: 'old', status: 'failed', at: 2 },
+    finished('old', 2, 'failed', { progress: { processedBytes: 1, totalBytes: 1000 } }),
   );
 
   it('splits active and finished jobs', () => {
@@ -487,7 +459,7 @@ describe('selectors', () => {
     expect(jobFraction(job(state, 'copy'))).toBe(0.3);
     expect(jobFraction(job(state, 'delete'))).toBe(0.75);
     expect(jobFraction(job(state, 'waiting'))).toBeNull();
-    expect(jobFraction(job(run(start('a'), { type: 'finished', id: 'a', status: 'completed', at: 1 })))).toBe(1);
+    expect(jobFraction(job(run(start('a'), finished('a', 1, 'completed'))))).toBe(1);
   });
 
   it('measures the current item by its bytes', () => {
@@ -525,12 +497,12 @@ describe('immutability', () => {
       start('b', 0),
       progress('a', 1, { processedBytes: 1, totalBytes: 10 }),
       progress('a', 2, { processedBytes: 5, totalBytes: 10 }),
-      { type: 'pausing', id: 'a', at: 3 },
-      { type: 'paused', id: 'a', at: 4 },
-      { type: 'resumed', id: 'a', at: 5 },
-      { type: 'cancelling', id: 'b', at: 6 },
-      { type: 'finished', id: 'b', status: 'cancelled', at: 7 },
-      { type: 'finished', id: 'a', status: 'completed', at: 8 },
+      changed('a', 3, { status: 'pausing' }),
+      changed('a', 4, { status: 'paused' }),
+      changed('a', 5),
+      changed('b', 6, { status: 'cancelling' }),
+      finished('b', 7, 'cancelled'),
+      finished('a', 8, 'completed'),
       { type: 'dismissed', id: 'a' },
     ];
     let state = deepFreeze(emptyJobs());

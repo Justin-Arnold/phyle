@@ -1,16 +1,15 @@
 //! Commands for folders, entries and batches of items.
 
 use tauri::ipc::Channel;
-use tauri::{AppHandle, State};
+use tauri::State;
 
 use crate::db::Db;
 use crate::error::{Error, ErrorKind, Result};
-use crate::jobs::{JobCtx, Jobs};
-use crate::model::{BatchReport, EntryDetails};
+use crate::model::EntryDetails;
 use crate::paths;
 use crate::provider::listing::{self, ListingBatch, Listings};
 use crate::remote::Remotes;
-use crate::transfer::{self, BatchItem, Disposal};
+use crate::transfer;
 
 /// Lists a folder as the listing `listing`, sending its entries through
 /// `batches` as they arrive, unsorted and tagged, and then a last message
@@ -119,53 +118,4 @@ pub async fn entry_chmod(
 #[specta::specta]
 pub async fn paths_same_device(paths: Vec<String>, target_directory: String) -> Result<bool> {
     transfer::same_device(paths, target_directory).await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn items_copy(
-    app: AppHandle,
-    jobs: State<'_, Jobs>,
-    items: Vec<BatchItem>,
-    job_id: Option<String>,
-    sudo_password: Option<String>,
-    max_concurrency: Option<u32>,
-    remotes: State<'_, Remotes>,
-) -> Result<BatchReport> {
-    let job = JobCtx::new(app, jobs.inner().clone(), job_id);
-    let _guard = job.guard();
-    transfer::copy(&job, &remotes, items, sudo_password, max_concurrency).await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn items_move(
-    app: AppHandle,
-    jobs: State<'_, Jobs>,
-    items: Vec<BatchItem>,
-    job_id: Option<String>,
-    sudo_password: Option<String>,
-    max_concurrency: Option<u32>,
-    remotes: State<'_, Remotes>,
-) -> Result<BatchReport> {
-    let job = JobCtx::new(app, jobs.inner().clone(), job_id);
-    let _guard = job.guard();
-    transfer::relocate(&job, &remotes, items, sudo_password, max_concurrency).await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn items_delete(
-    paths: Vec<String>,
-    delete_mode: Option<Disposal>,
-    sudo_password: Option<String>,
-    remotes: State<'_, Remotes>,
-) -> Result<BatchReport> {
-    transfer::delete(&remotes, paths, delete_mode, sudo_password).await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn items_restore(paths: Vec<String>) -> Result<()> {
-    transfer::restore(paths).await
 }

@@ -1,15 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import type { BatchReport_Serialize, CompareSide_Serialize, CompareStatus, Difference_Serialize } from '@/api/bindings';
+import type { CompareSide_Serialize, CompareStatus, Difference_Serialize } from '@/api/bindings';
 import {
   chooseAll,
-  completedPositions,
   countByStatus,
   EMPTY_PLAN,
   filterRows,
   includedByDefault,
   isIncluded,
   joinRelative,
-  joinReports,
   mirrorQuestion,
   planSync,
   rowAction,
@@ -344,34 +342,5 @@ describe('filterRows and countByStatus', () => {
       differs: 1,
       type_conflict: 0,
     });
-  });
-});
-
-describe('reports', () => {
-  const report = (statuses: ('completed' | 'failed')[], cancelled = false): BatchReport_Serialize => ({
-    items: statuses.map((status, index) => ({
-      index,
-      from: `/x/${index}`,
-      to: null,
-      status,
-      affected: status === 'completed',
-      errors: [],
-    })),
-    cancelled,
-  });
-
-  it('finds the positions a batch completed', () => {
-    expect([...completedPositions(report(['completed', 'failed', 'completed']))]).toEqual([0, 2]);
-  });
-
-  it('joins reports in order, numbered through', () => {
-    const joined = joinReports([report(['completed']), report(['failed', 'completed'], true)]);
-    expect(joined.items.map((item) => [item.index, item.status])).toEqual([
-      [0, 'completed'],
-      [1, 'failed'],
-      [2, 'completed'],
-    ]);
-    expect(joined.cancelled).toBe(true);
-    expect(joinReports([]).items).toEqual([]);
   });
 });

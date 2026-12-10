@@ -2,11 +2,11 @@
 //! items, the items out of archives, and the local items run in turn.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 
 use super::local_runner::{copy_natively, run_in_turn};
 use super::remote_runner::{run_remote_items, RemoteItem, Route};
-use super::report::Ledger;
+use super::report::{self, Ledger};
 use super::{affected, archive_side, BatchItem, Op, Queued};
 use crate::archive::{self, ArchiveRef};
 use crate::backend;
@@ -15,7 +15,7 @@ use crate::drives::storage::Medium;
 use crate::error::Result;
 use crate::jobs::{self, JobCtx};
 use crate::location::Location;
-use crate::model::{BatchReport, ItemReport, Progress};
+use crate::model::{BatchReport, ItemReport};
 use crate::remote::{RemoteRef, Remotes};
 
 /// Copies each item, reporting progress to `job` and each item's outcome.
@@ -119,12 +119,14 @@ async fn run(
     let mut ledger = Ledger::of_items(&items);
     let total = items.len() as u64;
     let max_workers = max_concurrency.map(|value| value as usize);
+    let sorted = sort(op, items);
+    super::count::count(job, remotes, op, &sorted, sudo_password.is_some()).await;
     let Sorted {
         archived,
         local,
         remote,
         refused,
-    } = sort(op, items);
+    } = sorted;
     let processed = AtomicU64::new(0);
 
     ledger.add_all(refused);
@@ -139,16 +141,11 @@ async fn run(
             workers,
             &processed,
             total,
-            |done, of, label| {
-                job.progress(
-                    op.name(),
-                    Progress {
-                        processed_entries: done,
-                        total_entries: of,
-                        current_path: Some(label),
-                        ..Progress::default()
-                    },
-                );
+            // Each remote transfer counts its own bytes and entries; a
+            // finished item only says what it was.
+            |_done, _of, label| {
+                job.meter().current(Some(label), 0, 0);
+                job.report();
             },
         )
         .await;
@@ -160,10 +157,9 @@ async fn run(
             .iter()
             .map(|(queued, _)| queued.index)
             .collect::<Vec<_>>();
-        let start = processed.load(Ordering::Relaxed);
         let job = job.clone();
 
-        match jobs::blocking(move || Ok(extract_all(&job, archived, start, total))).await {
+        match jobs::blocking(move || Ok(extract_all(&job, archived))).await {
             Ok(outcomes) => ledger.absorb(outcomes),
             Err(error) => ledger.fail_unreported(&error, indexes),
         }
@@ -178,7 +174,8 @@ async fn run(
         let ran = backend::elevate(sudo_password, move |sudo| {
             Ok(match (op, sudo) {
                 (_, Some(sudo)) => {
-                    job.started(op.name());
+                    let sudo = sudo.stopped_by(job.control().cloned());
+                    job.started();
                     run_in_turn(&job, op, local, |item| match op {
                         Op::Copy => sudo.copy(&item.from, &item.to, item.overwrite),
                         Op::Move => sudo.move_to(&item.from, &item.to, item.overwrite),
@@ -188,7 +185,7 @@ async fn run(
                 (Op::Move, None) => run_in_turn(&job, op, local, |item| {
                     copier::move_all(
                         &[CopyItem::from(item)],
-                        |progress| job.progress("move", progress),
+                        |progress| job.progress(progress),
                         |path| job.checkpoint(path),
                     )
                 }),
@@ -208,15 +205,10 @@ async fn run(
 /// Extracts each item out of its archive in turn, stopping at a cancel. A
 /// failure counts as affected when it was to replace the destination, or
 /// when a destination appeared.
-fn extract_all(
-    job: &JobCtx,
-    items: Vec<(Queued, ArchiveRef)>,
-    start: u64,
-    total: u64,
-) -> (Vec<ItemReport>, bool) {
+fn extract_all(job: &JobCtx, items: Vec<(Queued, ArchiveRef)>) -> (Vec<ItemReport>, bool) {
     let mut outcomes = Vec::new();
 
-    for (done, (Queued { index, item }, source)) in (start + 1..).zip(items) {
+    for (Queued { index, item }, source) in items {
         if let Err(error) = job.checkpoint(None) {
             outcomes.push(ItemReport::stopped(
                 index,
@@ -229,30 +221,24 @@ fn extract_all(
         }
 
         let existed = affected::exists(&item.to);
+        let result = source.extract_each(Path::new(&item.to), item.overwrite, |output| {
+            job.checkpoint(Some(output))?;
+            job.meter()
+                .current(Some(output.to_string_lossy().into_owned()), 0, 0);
+            job.report();
+            Ok(())
+        });
+        if result.is_ok() {
+            job.meter().add(0, 1);
+            job.report();
+        }
 
-        match source.extract_to(Path::new(&item.to), item.overwrite) {
-            Ok(()) => {
-                job.progress(
-                    "copy",
-                    Progress {
-                        processed_entries: done,
-                        total_entries: total,
-                        current_path: Some(item.to.clone()),
-                        ..Progress::default()
-                    },
-                );
-                outcomes.push(ItemReport::done(index, item.from, Some(item.to)));
-            }
-            Err(error) => {
-                let affected = item.overwrite || (!existed && affected::exists(&item.to));
-                outcomes.push(ItemReport::error(
-                    index,
-                    item.from,
-                    Some(item.to),
-                    error,
-                    affected,
-                ));
-            }
+        let affected =
+            result.is_err() && (item.overwrite || (!existed && affected::exists(&item.to)));
+        let (outcome, stopped) = report::outcome(index, item.from, Some(item.to), result, affected);
+        outcomes.push(outcome);
+        if stopped {
+            return (outcomes, true);
         }
     }
 

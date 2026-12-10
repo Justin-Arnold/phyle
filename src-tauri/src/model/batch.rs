@@ -16,6 +16,14 @@ impl BatchReport {
         Self { items, cancelled }
     }
 
+    /// How many items failed, partway or before they changed anything.
+    pub fn failed_count(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|item| matches!(item.status, ItemStatus::Failed | ItemStatus::Partial))
+            .count()
+    }
+
     /// True when the batch ran to the end and every item completed.
     pub fn all_done(&self) -> bool {
         !self.cancelled

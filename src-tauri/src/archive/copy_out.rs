@@ -19,7 +19,18 @@ use crate::model::EntryKind;
 /// copied into to be opened.
 const OPEN_FOLDER: &str = "phyle-archive-open";
 
-pub(super) fn extract(at: &ArchiveRef, destination: &Path, overwrite: bool) -> Result<()> {
+/// Copies the entry `at` names, file or folder, to `destination`. `before`
+/// runs before each entry is written, with where it goes: an error from it
+/// stops the copy there.
+pub(super) fn extract<B>(
+    at: &ArchiveRef,
+    destination: &Path,
+    overwrite: bool,
+    mut before: B,
+) -> Result<()>
+where
+    B: FnMut(&Path) -> Result<()>,
+{
     let format = browse::browsable(at.file())?;
 
     if at.inner().is_empty() {
@@ -62,6 +73,7 @@ pub(super) fn extract(at: &ArchiveRef, destination: &Path, overwrite: bool) -> R
             destination.join(relative)
         };
         let size = info.size.unwrap_or(0);
+        before(&output)?;
         place(contents, info.kind, &output, overwrite, size)?;
         Ok(Flow::Continue(()))
     }))
@@ -92,7 +104,7 @@ pub(super) fn materialize(at: &ArchiveRef) -> Result<PathBuf> {
     })?;
 
     let target = folder.join(entry::leaf(&info.path));
-    extract(at, &target, true)?;
+    extract(at, &target, true, |_| Ok(()))?;
     Ok(target)
 }
 

@@ -1,10 +1,16 @@
 // The background jobs the UI shows: copies, moves, archives and the like.
-// `jobsReducer` folds events into a plain state value and never changes the
+// The backend runs them and sends each change of a job; `jobsReducer` folds
+// those into a plain state value, adding the speed, and never changes the
 // state it was given. Times are milliseconds, carried on each event as `at`.
 
-import type { JobProgress_Serialize } from '@/api/bindings';
+import type { JobState_Serialize } from '@/api/bindings';
+import type { FailedItem } from './batch';
+import { nameOf } from './paths';
 
-/** A job's status, spelt as the backend's journal spells it. */
+/**
+ * A job's status, spelt as the backend's journal spells it. `pending` comes
+ * only from journals written before the backend ran jobs.
+ */
 export type JobStatus =
   | 'queued'
   | 'pending'
@@ -34,12 +40,6 @@ export const JOB_STATUSES: readonly JobStatus[] = [
 export type FinishedStatus = 'completed' | 'failed' | 'cancelled' | 'interrupted';
 
 const finishedStatuses: readonly JobStatus[] = ['completed', 'failed', 'cancelled', 'interrupted'];
-
-/** The statuses a job can start in, and that a progress event may set. */
-type WaitingOrRunning = 'queued' | 'pending' | 'running';
-
-/** The statuses set by the user's pause and cancel requests, which progress events keep. */
-const requestedStatuses: readonly JobStatus[] = ['pausing', 'paused', 'cancelling'];
 
 /** How long a completed job stays in the list after it finishes. */
 export const COMPLETED_DISMISS_MS = 2_800;
@@ -76,6 +76,8 @@ export interface Job {
   /** More about the job, such as where it copies to. */
   readonly detail: string;
   readonly status: JobStatus;
+  /** Whether a running job is still counting what it will do. */
+  readonly counting: boolean;
   readonly progress: JobProgress;
   readonly createdAt: number;
   /** When an event last changed the job. */
@@ -84,6 +86,12 @@ export interface Job {
   readonly finishedAt: number | null;
   /** Why the job failed. */
   readonly error?: string;
+  /** The items that didn't complete, once it finished. */
+  readonly failed: readonly FailedItem[];
+  /** Whether Retry would run some of its items again. */
+  readonly canRetry: boolean;
+  /** Whether items denied access could run again as root. */
+  readonly canRetryAsRoot: boolean;
 }
 
 export interface JobsState {
@@ -92,30 +100,8 @@ export interface JobsState {
 }
 
 export type JobEvent =
-  /** The UI made a job. It starts pending unless another waiting status is given. */
-  | {
-      readonly type: 'started';
-      readonly id: string;
-      readonly operation: string;
-      readonly label: string;
-      readonly detail?: string;
-      readonly status?: WaitingOrRunning;
-      readonly at: number;
-    }
-  /** A `job:progress` payload from the backend. */
-  | { readonly type: 'progress'; readonly progress: JobProgress_Serialize; readonly at: number }
-  /** The user asked to pause; the backend hasn't stopped the job yet. */
-  | { readonly type: 'pausing'; readonly id: string; readonly at: number }
-  | { readonly type: 'paused'; readonly id: string; readonly at: number }
-  | { readonly type: 'resumed'; readonly id: string; readonly at: number }
-  | { readonly type: 'cancelling'; readonly id: string; readonly at: number }
-  | {
-      readonly type: 'finished';
-      readonly id: string;
-      readonly status: 'completed' | 'failed' | 'cancelled';
-      readonly error?: string;
-      readonly at: number;
-    }
+  /** A job as the backend sent it, on `job:changed` or from `job_list`. */
+  | { readonly type: 'changed'; readonly state: JobState_Serialize; readonly at: number }
   /** The user closed a finished job. */
   | { readonly type: 'dismissed'; readonly id: string }
   /** Jobs read back from the journal at start; see `jobsFromJournal`. */
@@ -154,49 +140,8 @@ export function isFinished(status: JobStatus): status is FinishedStatus {
 /** The state after `event`. Events that change nothing return `state` itself. */
 export function jobsReducer(state: JobsState, event: JobEvent): JobsState {
   switch (event.type) {
-    case 'started':
-      return started(state, event);
-    case 'progress':
-      return update(state, event.progress.jobId, (job) => progressed(job, event.progress, event.at));
-    case 'pausing':
-      return update(state, event.id, (job) =>
-        job.status === 'running' || job.status === 'queued' || job.status === 'pending'
-          ? { ...job, status: 'pausing', updatedAt: later(job, event.at) }
-          : job,
-      );
-    case 'paused':
-      return update(state, event.id, (job) =>
-        isFinished(job.status) || job.status === 'cancelling' || job.status === 'paused'
-          ? job
-          : {
-              ...job,
-              status: 'paused',
-              // The speed starts afresh on resume rather than counting the pause.
-              progress: { ...job.progress, bytesPerSecond: null, sampledAt: null },
-              updatedAt: later(job, event.at),
-            },
-      );
-    case 'resumed':
-      return update(state, event.id, (job) =>
-        job.status === 'paused' || job.status === 'pausing'
-          ? { ...job, status: 'running', updatedAt: later(job, event.at) }
-          : job,
-      );
-    case 'cancelling':
-      return update(state, event.id, (job) =>
-        isFinished(job.status) || job.status === 'cancelling'
-          ? job
-          : { ...job, status: 'cancelling', updatedAt: later(job, event.at) },
-      );
-    case 'finished':
-      return update(state, event.id, (job) => {
-        if (isFinished(job.status)) {
-          return job;
-        }
-        const at = later(job, event.at);
-        const finished: Job = { ...job, status: event.status, updatedAt: at, finishedAt: at };
-        return event.error === undefined ? finished : { ...finished, error: event.error };
-      });
+    case 'changed':
+      return changed(state, event.state, event.at);
     case 'dismissed':
       return remove(state, (job) => job.id === event.id && isFinished(job.status));
     case 'restored':
@@ -205,49 +150,46 @@ export function jobsReducer(state: JobsState, event: JobEvent): JobsState {
 }
 
 /**
- * A new job. An id already held by an active job is ignored; one held by a
- * finished job is replaced.
+ * What the job row says went wrong: the backend's error, or for several
+ * failed items, how many failed.
  */
-function started(state: JobsState, event: Extract<JobEvent, { type: 'started' }>): JobsState {
-  const existing = state.jobs.find((job) => job.id === event.id);
-  if (existing && !isFinished(existing.status)) {
-    return state;
+function errorText(sent: JobState_Serialize): string | undefined {
+  if (sent.status !== 'failed') {
+    return undefined;
   }
-
-  const job: Job = {
-    id: event.id,
-    operation: event.operation,
-    label: event.label,
-    detail: event.detail ?? '',
-    status: event.status ?? 'pending',
-    progress: emptyProgress(),
-    createdAt: event.at,
-    updatedAt: event.at,
-    finishedAt: null,
-  };
-  return { jobs: [...state.jobs.filter((held) => held.id !== event.id), job] };
+  if (sent.error && sent.error.code !== 'partial') {
+    return sent.error.message;
+  }
+  if (sent.failures > 1) {
+    return `${sent.failures.toLocaleString()} items failed`;
+  }
+  return sent.failed[0]?.reason ?? sent.error?.message ?? 'It could not be completed.';
 }
 
 /**
- * A job after a progress sample. Samples for finished jobs, and samples
- * older than the job's last change, are ignored.
+ * The job as the backend sent it, keeping the speed measured so far. The
+ * speed starts afresh while the job waits or is paused, so that time isn't
+ * counted, and when a retry starts its counts again.
  */
-function progressed(job: Job, sample: JobProgress_Serialize, at: number): Job {
-  if (isFinished(job.status) || at < job.updatedAt) {
-    return job;
-  }
+function changed(state: JobsState, sent: JobState_Serialize, at: number): JobsState {
+  const index = state.jobs.findIndex((job) => job.id === sent.id);
+  const before = state.jobs[index];
+  const moving = sent.status === 'running' || sent.status === 'cancelling';
+  const sample = sent.progress;
+  const speed = moving
+    ? measuredSpeed(before?.progress ?? emptyProgress(), sample.processedBytes, at)
+    : { bytesPerSecond: null, sampledAt: null, sampledBytes: sample.processedBytes };
+  const error = errorText(sent);
 
-  let status = job.status;
-  if (!requestedStatuses.includes(status)) {
-    // The backend reports `running`; the UI's pause and cancel requests win over it.
-    status = sample.status === 'queued' || sample.status === 'pending' ? sample.status : 'running';
-  }
-
-  return {
-    ...job,
-    status,
+  const job: Job = {
+    id: sent.id,
+    operation: sent.kind,
+    label: sent.label,
+    detail: sent.detail,
+    status: sent.status,
+    counting: sent.phase === 'counting',
     progress: {
-      ...measuredSpeed(job.progress, sample.processedBytes, at),
+      ...speed,
       processedBytes: sample.processedBytes,
       totalBytes: sample.totalBytes,
       processedEntries: sample.processedEntries,
@@ -256,8 +198,16 @@ function progressed(job: Job, sample: JobProgress_Serialize, at: number): Job {
       currentBytes: sample.currentBytes,
       currentTotalBytes: sample.currentTotalBytes,
     },
-    updatedAt: at,
+    createdAt: sent.createdAt,
+    updatedAt: before ? later(before, at) : at,
+    finishedAt: sent.finishedAt,
+    ...(error === undefined ? {} : { error }),
+    failed: sent.failed.map((item) => ({ path: item.path, name: nameOf(item.path) || item.path, reason: item.reason })),
+    canRetry: sent.canRetry,
+    canRetryAsRoot: sent.canRetryAsRoot,
   };
+
+  return before ? { jobs: state.jobs.with(index, job) } : { jobs: [...state.jobs, job] };
 }
 
 /**
@@ -311,17 +261,6 @@ function restored(state: JobsState, jobs: readonly Job[]): JobsState {
     );
   }
   return added.length === 0 ? state : { jobs: [...added, ...state.jobs] };
-}
-
-/** The state with job `id` changed by `change`; unknown ids and unchanged jobs return `state`. */
-function update(state: JobsState, id: string, change: (job: Job) => Job): JobsState {
-  const index = state.jobs.findIndex((job) => job.id === id);
-  const job = state.jobs[index];
-  if (!job) {
-    return state;
-  }
-  const changed = change(job);
-  return changed === job ? state : { jobs: state.jobs.with(index, changed) };
 }
 
 function remove(state: JobsState, gone: (job: Job) => boolean): JobsState {
@@ -382,9 +321,9 @@ export function finishedJobs(state: JobsState): Job[] {
   return state.jobs.filter((job) => isFinished(job.status));
 }
 
-/** Whether the job can be run again: only failed jobs can; interrupted ones can't. */
+/** Whether the job can be run again: a failed job with items it left untouched. */
 export function canRetry(job: Job): boolean {
-  return job.status === 'failed';
+  return job.status === 'failed' && job.canRetry;
 }
 
 /**

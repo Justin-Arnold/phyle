@@ -10,7 +10,7 @@ use super::affected::{Before, Snapshot};
 use super::{report, BatchItem, Op};
 use crate::copier::Symlinks;
 use crate::error::Result;
-use crate::jobs::JobCtx;
+use crate::jobs::{JobCtx, TransferControl};
 use crate::model::ItemReport;
 use crate::paths;
 use crate::remote::{RemoteRef, Remotes};
@@ -91,28 +91,38 @@ impl RemoteItem {
         }
     }
 
-    async fn run(&self, remotes: &Remotes, op: Op) -> Result<()> {
+    async fn run(&self, remotes: &Remotes, op: Op, ctl: &TransferControl) -> Result<()> {
         let overwrite = self.overwrite;
 
         match (&self.route, op) {
             (Route::Across { from, to }, Op::Copy) => {
-                remotes.copy(from.clone(), to.clone(), overwrite).await
+                remotes
+                    .copy_with(from.clone(), to.clone(), overwrite, ctl)
+                    .await
             }
             (Route::Across { from, to }, Op::Move) => {
-                remotes.relocate(from.clone(), to.clone(), overwrite).await
+                remotes
+                    .relocate_with(from.clone(), to.clone(), overwrite, ctl)
+                    .await
             }
             (Route::Down { from, to }, Op::Copy) => {
-                remotes.download(from.clone(), to, overwrite).await
+                remotes
+                    .download_with(from.clone(), to, overwrite, ctl)
+                    .await
             }
             (Route::Down { from, to }, Op::Move) => {
-                remotes.move_download(from.clone(), to, overwrite).await
+                remotes
+                    .move_download_with(from.clone(), to, overwrite, ctl)
+                    .await
             }
             (Route::Up { from, to, symlinks }, Op::Copy) => {
-                remotes.upload(from, to.clone(), overwrite, *symlinks).await
+                remotes
+                    .upload_with(from, to.clone(), overwrite, *symlinks, ctl)
+                    .await
             }
             (Route::Up { from, to, symlinks }, Op::Move) => {
                 remotes
-                    .move_upload(from, to.clone(), overwrite, *symlinks)
+                    .move_upload_with(from, to.clone(), overwrite, *symlinks, ctl)
                     .await
             }
         }
@@ -121,8 +131,8 @@ impl RemoteItem {
 
 /// Runs remote tasks, up to `concurrency` at once. The futures take turns on
 /// one task (`buffer_unordered`), so only network waits overlap. A failed
-/// item doesn't stop the others; a cancel, checked before each item starts,
-/// does. Each finished item counts towards `processed` and is reported to
+/// item doesn't stop the others; a cancel does, before an item starts or
+/// inside one, and a pause waits in either place. Each finished item counts towards `processed` and is reported to
 /// `on_progress` with the batch's `total`.
 pub(super) async fn run_remote_items<P>(
     remotes: &Remotes,
@@ -138,12 +148,13 @@ where
     P: Fn(u64, u64, String),
 {
     let on_progress = &on_progress;
+    let ctl = &TransferControl::of(job);
 
     // Each future owns its task rather than borrowing it, which keeps the
     // command's future `Send` without higher-ranked lifetimes.
     let results: Vec<(ItemReport, bool)> = stream::iter(tasks)
         .map(|task| async move {
-            if job.cancelling() {
+            if job.wait(None).await.is_err() {
                 return (
                     ItemReport::unstarted(task.index, task.from, Some(task.to)),
                     true,
@@ -151,7 +162,7 @@ where
             }
 
             let before = task.before();
-            let result = task.run(remotes, op).await;
+            let result = task.run(remotes, op, ctl).await;
 
             if result.is_ok() {
                 let done = processed.fetch_add(1, Ordering::Relaxed) + 1;

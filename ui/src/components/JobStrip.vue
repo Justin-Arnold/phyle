@@ -18,12 +18,13 @@ const shown = computed(() => {
 
 /** Whether there's more than the strip shows: other jobs, or a job's failed items. */
 const hasMore = computed(
-  () => jobs.jobs.length > 1 || [...jobs.extras.values()].some((extra) => extra.failed.length > 0),
+  () => jobs.jobs.length > 1 || jobs.jobs.some((job) => job.failed.length > 0),
 );
 
 const listLabel = computed(() => {
   const count = jobs.jobs.length;
-  const running = jobs.active.length;
+  // Jobs waiting their turn or paused aren't running.
+  const running = jobs.jobs.filter((job) => ['running', 'pausing', 'cancelling'].includes(job.status)).length;
   if (count === 1) {
     return 'Details';
   }
@@ -37,6 +38,7 @@ const announcement = computed(() => {
     return '';
   }
   const words: Record<string, string> = {
+    queued: 'is waiting its turn',
     running: 'started',
     paused: 'paused',
     completed: 'finished',
@@ -61,7 +63,6 @@ const button =
       v-if="shown"
       class="min-w-0 flex-1"
       :job="shown"
-      :extras="jobs.extras.get(shown.id)"
     />
     <PopoverRoot v-if="hasMore">
       <PopoverTrigger :class="button">
@@ -79,7 +80,6 @@ const button =
             :key="job.id"
             full
             :job="job"
-            :extras="jobs.extras.get(job.id)"
           />
         </PopoverContent>
       </PopoverPortal>

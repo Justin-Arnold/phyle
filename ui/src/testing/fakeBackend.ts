@@ -1,19 +1,24 @@
 // A stand-in for Phyle's backend in browser tests: a small in-memory file
 // tree behind Tauri's IPC mock. It answers the commands the file operations
-// use, refuses writes in `deniedFolders` without the right sudo password, and
-// reports copies and moves through `job:progress` like the real one.
+// use, runs jobs through a stand-in queue that sends `job:changed` like the
+// real one, and refuses writes in `deniedFolders` without the right sudo
+// password.
 
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
 import type {
   BatchItem_Deserialize,
+  BatchReport_Serialize,
+  Disposal,
   ErrorKind,
   HostKey,
   Identities_Serialize,
   ItemReport_Serialize,
+  JobRequest_Deserialize,
   NetworkServer_Serialize,
 } from '@/api/bindings';
 import { nameOf, parentOf } from '@/model/paths';
+import { FakeJobs, type Worked } from './jobs';
 import type { ListingChannel } from './listing';
 
 export interface FakeItem {
@@ -98,6 +103,8 @@ export class FakeBackend {
   /** The listings stopped, by id. */
   readonly stoppedListings = new Set<string>();
   private readonly hung = new Map<string, () => void>();
+  /** The job queue: set `jobs.hold` to keep jobs running until `jobs.release()`. */
+  readonly jobs = new FakeJobs((request, sudo) => this.work(request, sudo));
 
   /** Lets every waiting listing finish, and the folders' later listings too. */
   release(): void {
@@ -143,6 +150,13 @@ export class FakeBackend {
   /** The calls made of `cmd`, oldest first. */
   callsOf(cmd: string): Record<string, unknown>[] {
     return this.calls.filter((call) => call.cmd === cmd).map((call) => call.args);
+  }
+
+  /** What the jobs started asked for, oldest first; only those of `kind` when it's given. */
+  started<Kind extends JobRequest_Deserialize['kind']>(kind?: Kind): Extract<JobRequest_Deserialize, { kind: Kind }>[] {
+    return this.callsOf('job_start')
+      .map((args) => (args.start as { request: JobRequest_Deserialize }).request)
+      .filter((request): request is Extract<JobRequest_Deserialize, { kind: Kind }> => kind === undefined || request.kind === kind);
   }
 
   /** Reports that the servers found on the network are now `servers`, as the backend does when they change. */
@@ -308,13 +322,12 @@ export class FakeBackend {
     return null;
   }
 
-  private batch(cmd: 'items_copy' | 'items_move', args: Record<string, unknown>): unknown {
-    const items = args.items as BatchItem_Deserialize[];
-    const jobId = args.jobId as string | null;
+  /** Copies or moves each item, refusing denied folders without the sudo password. */
+  private transfer(mode: 'copy' | 'move', items: readonly BatchItem_Deserialize[], password: string | null): BatchReport_Serialize {
     const reports: ItemReport_Serialize[] = items.map((item, index) => {
       const report = { index, from: item.from, to: item.to, affected: false, errors: [] };
       try {
-        this.checkAccess(parentOf(item.to), args.sudoPassword);
+        this.checkAccess(parentOf(item.to), password);
         if (!this.items.has(item.from)) {
           fail('missing', `No such item: ${item.from}`, item.from);
         }
@@ -326,7 +339,7 @@ export class FakeBackend {
             this.items.delete(path);
           }
         }
-        this.relocate(item.from, item.to, cmd === 'items_copy');
+        this.relocate(item.from, item.to, mode === 'copy');
         return { ...report, status: 'completed' as const, affected: true };
       } catch (error) {
         const { code, message, path } = error as { code: ErrorKind; message: string; path: string | null };
@@ -336,39 +349,92 @@ export class FakeBackend {
         return { ...report, status: 'failed' as const, errors: [{ code, message, path }] };
       }
     });
-    if (jobId) {
-      void emit('job:progress', {
-        jobId,
-        operation: cmd === 'items_copy' ? 'copy' : 'move',
-        status: 'running',
-        processedBytes: 100,
-        totalBytes: 100,
-        processedEntries: items.length,
-        totalEntries: items.length,
-        currentPath: items.at(-1)?.from ?? null,
-        currentBytes: 100,
-        currentTotalBytes: 100,
-      });
-    }
-    return this.settle(reports);
+    return { items: reports, cancelled: false };
   }
 
-  private settle(reports: ItemReport_Serialize[]) {
-    const batch = { items: reports, cancelled: false };
-    const unfinished = reports.filter((report) => report.status !== 'completed');
-    const errors = unfinished.flatMap((report) => report.errors);
-    const [only] = errors;
-    if (errors.length === 1 && only) {
-      fail(only.code, only.message, only.path, batch);
+  private remove(paths: readonly string[], disposal: Disposal): BatchReport_Serialize {
+    const reports = paths.map((path, index) => {
+      const saved = new Map(this.tree(path).map((each) => [each, this.items.get(each) as FakeItem]));
+      for (const each of saved.keys()) {
+        this.items.delete(each);
+      }
+      if (disposal === 'trash') {
+        this.trash.set(path, saved);
+      }
+      return { index, from: path, to: null, status: 'completed' as const, affected: true, errors: [] };
+    });
+    return { items: reports, cancelled: false };
+  }
+
+  private restore(paths: readonly string[]): BatchReport_Serialize {
+    const reports = paths.map((path, index): ItemReport_Serialize => {
+      const saved = this.trash.get(path);
+      if (!saved) {
+        const message = 'This item is no longer in the Trash and cannot be restored.';
+        return { index, from: path, to: null, status: 'failed', affected: false, errors: [{ code: 'missing', message, path }] };
+      }
+      for (const [each, item] of saved) {
+        this.items.set(each, item);
+      }
+      this.trash.delete(path);
+      return { index, from: path, to: null, status: 'completed', affected: true, errors: [] };
+    });
+    return { items: reports, cancelled: false };
+  }
+
+  /** What a job does to the tree. */
+  private work(request: JobRequest_Deserialize, sudo: string | null): Worked {
+    switch (request.kind) {
+      case 'copy':
+      case 'move':
+        return { outcome: { kind: 'batch', report: this.transfer(request.kind, request.items, sudo) } };
+      case 'delete':
+        return { outcome: { kind: 'batch', report: this.remove(request.paths, request.disposal) } };
+      case 'restore':
+        return { outcome: { kind: 'batch', report: this.restore(request.paths) } };
+      case 'sync': {
+        const trashed = this.remove(request.trash, 'trash');
+        const blocked = new Set(trashed.items.filter((item) => item.status !== 'completed').map((item) => item.from));
+        const copied = this.transfer('copy', request.items.filter((item) => !blocked.has(item.to)), sudo);
+        return { outcome: { kind: 'synced', trashed, copied } };
+      }
+      case 'archive': {
+        this.checkAccess(parentOf(request.destination), sudo);
+        if (this.items.has(request.destination) && !request.overwrite) {
+          return fail('exists', `Already exists: ${request.destination}`, request.destination);
+        }
+        this.add(request.destination, { size: 500 });
+        return { outcome: { kind: 'packed' } };
+      }
+      case 'extract': {
+        const paths = request.paths.map((path) => {
+          const folder = `${request.destinationDirectory}/${nameOf(path).replace(/\.(zip|7z|tar(\.gz|\.zst)?)$/i, '')}`;
+          this.add(folder, { kind: 'directory' });
+          this.add(`${folder}/inside.txt`, { content: 'inside' });
+          return folder;
+        });
+        return { outcome: { kind: 'extracted', paths } };
+      }
+      case 'rename':
+        for (const step of request.steps) {
+          this.relocate(step.from, step.to, false);
+        }
+        return { outcome: { kind: 'renamed', renamed: { cancelled: false, failure: null, stuck: null } } };
+      case 'measure': {
+        const paths = request.paths.flatMap((path) => this.tree(path));
+        const files = paths.filter((path) => this.items.get(path)?.kind === 'file');
+        const bytes = files.reduce((sum, path) => sum + (this.items.get(path)?.size ?? 0), 0);
+        const sizes = { logicalBytes: bytes, diskBytes: bytes, files: files.length, directories: paths.length - files.length, symlinks: 0, skipped: 0 };
+        return { outcome: { kind: 'measured', sizes } };
+      }
     }
-    if (unfinished.length > 0) {
-      fail('partial', `${unfinished.length} items could not be completed.`, null, batch);
-    }
-    return batch;
   }
 
   private handle(cmd: string, args: Record<string, unknown>): unknown {
     this.calls.push({ cmd, args });
+    if (this.jobs.answers(cmd)) {
+      return this.jobs.answer(cmd, args);
+    }
     switch (cmd) {
       case 'folder_home':
         return this.home;
@@ -402,35 +468,6 @@ export class FakeBackend {
         this.add(path, { kind: cmd === 'folder_create' ? 'directory' : 'file', size: 0 });
         return null;
       }
-      case 'items_copy':
-      case 'items_move':
-        return this.batch(cmd, args);
-      case 'items_delete': {
-        const paths = args.paths as string[];
-        const reports = paths.map((path, index) => {
-          const saved = new Map(this.tree(path).map((each) => [each, this.items.get(each) as FakeItem]));
-          for (const each of saved.keys()) {
-            this.items.delete(each);
-          }
-          if (args.deleteMode === 'trash') {
-            this.trash.set(path, saved);
-          }
-          return { index, from: path, to: null, status: 'completed' as const, affected: true, errors: [] };
-        });
-        return this.settle(reports);
-      }
-      case 'items_restore':
-        for (const path of args.paths as string[]) {
-          const saved = this.trash.get(path);
-          if (!saved) {
-            return fail('missing', 'This item is no longer in the Trash and cannot be restored.', path);
-          }
-          for (const [each, item] of saved) {
-            this.items.set(each, item);
-          }
-          this.trash.delete(path);
-        }
-        return null;
       case 'paths_same_device':
         return true;
       case 'checksum_compare': {
@@ -589,12 +626,6 @@ export class FakeBackend {
         return this.mediaUrls.get(args.path as string) ?? PIXEL_PNG;
       case 'git_info':
         return null;
-      case 'items_measure': {
-        const paths = (args.paths as string[]).flatMap((path) => this.tree(path));
-        const files = paths.filter((path) => this.items.get(path)?.kind === 'file');
-        const bytes = files.reduce((sum, path) => sum + (this.items.get(path)?.size ?? 0), 0);
-        return { logicalBytes: bytes, diskBytes: bytes, files: files.length, directories: paths.length - files.length, symlinks: 0, skipped: 0 };
-      }
       case 'checksum_file': {
         const item = this.items.get(args.path as string);
         return { algorithm: 'sha256', path: args.path, hash: `sha256-of-${item?.size ?? 0}`, bytes: item?.size ?? 0 };
@@ -631,24 +662,6 @@ export class FakeBackend {
           results,
         });
         return { results, scannedEntries: this.items.size, matchedEntries: results.length };
-      }
-      case 'archive_create': {
-        const destination = args.destination as string;
-        this.checkAccess(parentOf(destination), args.sudoPassword);
-        if (this.items.has(destination) && !args.overwrite) {
-          return fail('exists', `Already exists: ${destination}`, destination);
-        }
-        this.add(destination, { size: 500 });
-        return null;
-      }
-      case 'archive_extract': {
-        const made = (args.paths as string[]).map((path) => {
-          const folder = `${args.destinationDirectory as string}/${nameOf(path).replace(/\.(zip|7z|tar(\.gz|\.zst)?)$/i, '')}`;
-          this.add(folder, { kind: 'directory' });
-          this.add(`${folder}/inside.txt`, { content: 'inside' });
-          return folder;
-        });
-        return made;
       }
       case 'journal_list':
         return [];

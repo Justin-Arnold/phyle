@@ -6,6 +6,7 @@ use std::path::Path;
 
 use super::Mode;
 use crate::error::{Error, Result};
+use crate::{copier, paths};
 
 pub(super) fn create_folder(path: &Path) -> Result<()> {
     fs::create_dir(path).map_err(|error| Error::io("Unable to create directory", path, error))
@@ -69,9 +70,87 @@ fn set_mode(path: &Path, mode: u32) -> Result<()> {
         .map_err(|error| Error::io("Unable to set permissions", path, error))
 }
 
-/// Renames `from` to `to`, replacing a file already at `to`.
+/// Renames `from` to `to`, refusing when anything is already at `to`.
 pub(super) fn rename(from: &Path, to: &Path) -> Result<()> {
-    fs::rename(from, to).map_err(|error| Error::io("Unable to rename item", from, error))
+    copier::rename_no_replace(from, to).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            paths::occupied(to)
+        } else {
+            Error::io("Unable to rename item", from, error)
+        }
+    })
+}
+
+/// Removes `path` like [`remove`], one entry at a time, never following a
+/// symlink: `checkpoint` runs before each entry goes, so a long delete can
+/// pause or stop, and `removed` after, so it can report. A delete that
+/// stops leaves what it hadn't reached.
+pub(crate) fn remove_each<C, R>(path: &Path, mut checkpoint: C, mut removed: R) -> Result<()>
+where
+    C: FnMut(&Path) -> Result<()>,
+    R: FnMut(&Path),
+{
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| Error::io("Unable to read item before delete", path, error))?;
+
+    if !metadata.is_dir() {
+        checkpoint(path)?;
+        fs::remove_file(path).map_err(|error| Error::io("Unable to delete file", path, error))?;
+        removed(path);
+        return Ok(());
+    }
+
+    // Folders go after what they hold: each is visited twice, first to list
+    // it, then, once its children are gone, to remove it.
+    let mut folders = vec![(path.to_path_buf(), false)];
+
+    while let Some((folder, listed)) = folders.pop() {
+        checkpoint(&folder)?;
+
+        if listed {
+            fs::remove_dir(&folder)
+                .map_err(|error| Error::io("Unable to delete directory", &folder, error))?;
+            removed(&folder);
+            continue;
+        }
+
+        // A folder swapped for a symlink since it was listed is left alone,
+        // so the delete never reaches through a link.
+        let still_folder = fs::symlink_metadata(&folder)
+            .map_err(|error| Error::io("Unable to read item before delete", &folder, error))?
+            .is_dir();
+        if !still_folder {
+            return Err(Error::new(
+                crate::error::ErrorKind::TypeConflict,
+                "The folder changed while it was being deleted.",
+            )
+            .at(folder.to_string_lossy()));
+        }
+
+        folders.push((folder.clone(), true));
+        let children = fs::read_dir(&folder)
+            .map_err(|error| Error::io("Unable to delete directory", &folder, error))?;
+
+        for child in children {
+            let child =
+                child.map_err(|error| Error::io("Unable to delete directory", &folder, error))?;
+            let path = child.path();
+            let kind = child
+                .file_type()
+                .map_err(|error| Error::io("Unable to read item before delete", &path, error))?;
+
+            if kind.is_dir() {
+                folders.push((path, false));
+            } else {
+                checkpoint(&path)?;
+                fs::remove_file(&path)
+                    .map_err(|error| Error::io("Unable to delete file", &path, error))?;
+                removed(&path);
+            }
+        }
+    }
+
+    Ok(())
 }
 
 /// Removes `path`: a folder with everything in it, or a file or symlink. A

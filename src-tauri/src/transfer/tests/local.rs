@@ -4,10 +4,8 @@ use std::time::UNIX_EPOCH;
 
 use super::{before, transfer};
 use crate::backend::scratch::Scratch;
-use crate::model::Progress;
 use crate::paths;
 use crate::transfer::affected::{self, Shape, Snapshot};
-use crate::transfer::local_runner::Combined;
 use crate::transfer::Op;
 
 #[test]
@@ -57,41 +55,6 @@ fn a_move_error_affected_items_if_either_side_changed() {
     let source_gone = Snapshot::take(&item.from);
     fs::write(&destination, "arrived").expect("write destination");
     assert!(before(&source_gone, &destination_before).changed(Op::Move, &item));
-}
-
-fn progress(processed: u64, total: u64, current: &str) -> Progress {
-    Progress {
-        processed_bytes: processed,
-        total_bytes: total,
-        processed_entries: processed / 10,
-        total_entries: total / 10,
-        current_path: Some(current.to_string()),
-        current_bytes: processed,
-        current_total_bytes: total,
-    }
-}
-
-#[test]
-fn copy_progress_sums_every_slot_and_takes_the_current_item_from_the_latest() {
-    let combined = Combined::new(3);
-
-    combined.update(0, progress(100, 200, "/a"));
-    let summed = combined.update(2, progress(30, 50, "/c"));
-
-    assert_eq!(summed.processed_bytes, 130);
-    assert_eq!(summed.total_bytes, 250);
-    assert_eq!(summed.processed_entries, 13);
-    assert_eq!(summed.total_entries, 25);
-    assert_eq!(summed.current_path.as_deref(), Some("/c"));
-    assert_eq!(summed.current_bytes, 30);
-    assert_eq!(summed.current_total_bytes, 50);
-
-    let replaced = combined.update(0, progress(150, 200, "/a"));
-    assert_eq!(
-        replaced.processed_bytes, 180,
-        "a slot is replaced, not added to"
-    );
-    assert_eq!(replaced.current_path.as_deref(), Some("/a"));
 }
 
 #[test]

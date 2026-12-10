@@ -73,7 +73,6 @@ const tab =
             :key="job.id"
             full
             :job="job"
-            :extras="jobs.extras.get(job.id)"
           />
         </div>
       </TabsContent>

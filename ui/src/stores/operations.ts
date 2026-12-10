@@ -1,10 +1,10 @@
 import { defineStore } from 'pinia';
 import { computed, shallowRef } from 'vue';
-import { commands, type BatchReport_Serialize, type Disposal, type TagShift } from '@/api/bindings';
+import { commands, type Disposal, type JobRequest_Deserialize, type TagShift } from '@/api/bindings';
 import { call, PhyleError } from '@/api/call';
 import { inDesktopApp } from '@/api/window';
-import { reportOf, runBatchWithSudo, withSudo } from '@/api/sudo';
-import { batchOutcome, itemCount, summarizeBatch } from '@/model/batch';
+import { withSudo } from '@/api/sudo';
+import { itemCount, renumbered, reportOf } from '@/model/batch';
 import { deleteQuestion, splitForDelete } from '@/model/deleting';
 import type { Entry } from '@/model/entry';
 import { childPath, nameOf, parentOf, parseLocation } from '@/model/paths';
@@ -24,7 +24,7 @@ import {
 } from '@/model/undo';
 import { SYNTHETIC_ROOT } from '@/sources';
 import { useDialogs } from './dialogs';
-import { useJobs } from './jobs';
+import { failureOf, useJobs, type JobEnding } from './jobs';
 import { useLibrary } from './library';
 import { useNotices } from './notices';
 import { usePane, type PaneStore } from './pane';
@@ -180,15 +180,17 @@ export const useOperations = defineStore('operations', () => {
     const to = target;
     try {
       if (replace) {
-        // Replacing goes through a move, the one command that may overwrite.
+        // Replacing goes through a move, the one job that may overwrite.
         const items = [{ from: entry.path, to, overwrite: true }];
-        const result = await runBatchWithSudo(items, `Renaming ${quoted(entry.path)}`, (item) => [item.from, item.to], (batch, password) =>
-          call(commands.itemsMove([...batch], null, password, null)),
+        const label = `Renaming ${quoted(entry.path)}`;
+        const ended = await jobs.run(
+          { request: { kind: 'move', items }, label, detail: parent, immediate: true },
+          { asRoot: label },
         );
-        if (result.error) {
-          throw result.error;
+        if (ended.status !== 'completed') {
+          throw failureOf(ended);
         }
-        record({ kind: 'move', items, report: result.report });
+        record({ kind: 'move', items, report: reportOf(ended.outcome) ?? undefined });
       } else {
         await withSudo([entry.path, to], `Renaming ${quoted(entry.path)}`, (password) =>
           call(commands.entryRename(entry.path, to, password)),
@@ -277,56 +279,39 @@ export const useOperations = defineStore('operations', () => {
     }
     const toTrash = disposal === 'trash' && split.remote.length === 0;
     const label = toTrash ? `Moving ${itemCount(paths.length)} to the Trash` : `Deleting ${itemCount(paths.length)}`;
-    const id = jobs.begin({ operation: 'delete', label, detail: pane.location });
-    const run = (batch: readonly string[], password: string | null) =>
-      call(commands.itemsDelete([...batch], disposal, password));
+    const folder = pane.location;
+    const settle = async (ended: JobEnding): Promise<void> => {
+      const report = reportOf(ended.outcome);
+      if (report) {
+        record({ kind: 'delete', disposal, paths: report.items.map((item) => item.from), report: renumbered(report) });
+      }
+      await refreshShowing([folder]);
+    };
     try {
-      // Only a permanent delete of local items may retry with sudo.
-      const result =
-        disposal === 'permanent'
-          ? await runBatchWithSudo(paths, `Deleting ${itemCount(paths.length)}`, (path) => [path], run)
-          : await reportOf(run(paths, null));
-      finishBatch(id, result.report, result.error);
-      record({ kind: 'delete', disposal, paths, report: result.report });
+      // Only a permanent delete of local items may run again as root.
+      await jobs.run(
+        { request: { kind: 'delete', paths, disposal }, label, detail: folder },
+        { settle, ...(disposal === 'permanent' ? { asRoot: `Deleting ${itemCount(paths.length)}` } : {}) },
+      );
     } catch (failure) {
-      jobs.end(id, { status: 'failed', error: failure instanceof Error ? failure.message : String(failure) });
-    }
-    await refreshShowing([pane.location]);
-  }
-
-  /** Ends a batch job from its report: completed, cancelled, or failed with its failed items. */
-  function finishBatch(id: string, report: BatchReport_Serialize, error: PhyleError | null, retry?: () => void): void {
-    const summary = summarizeBatch(report);
-    if (error === null) {
-      jobs.end(id, { status: 'completed' });
-    } else if (report.cancelled || error.code === 'cancelled') {
-      jobs.end(id, { status: 'cancelled', failed: summary.failed });
-    } else {
-      // One item failing says why; more say how many.
-      const [only] = summary.failed;
-      const reason = summary.total === 1 && only ? only.reason : (batchOutcome(summary) ?? error.message);
-      jobs.end(id, {
-        status: 'failed',
-        error: reason,
-        failed: summary.failed,
-        ...(retry ? { retry } : {}),
-      });
+      notices.failed(`Couldn’t start ${label}`, failure);
     }
   }
 
-  /** Runs what undo or redo asks for. */
-  async function runAction(action: HistoryAction): Promise<void> {
-    switch (action.kind) {
-      case 'move':
-        await call(commands.itemsMove(action.items, null, null, null));
-        moveTags(action.items.map(({ from, to }) => ({ from, to })));
-        return;
-      case 'trash':
-        await call(commands.itemsDelete(action.paths, 'trash', null));
-        return;
-      case 'restore':
-        await call(commands.itemsRestore(action.paths));
-        return;
+  /** Runs what undo or redo asks for as a job that starts at once, named `label`. */
+  async function runAction(action: HistoryAction, label: string): Promise<void> {
+    const request: JobRequest_Deserialize =
+      action.kind === 'move'
+        ? { kind: 'move', items: action.items }
+        : action.kind === 'trash'
+          ? { kind: 'delete', paths: action.paths, disposal: 'trash' }
+          : { kind: 'restore', paths: action.paths };
+    const ended = await jobs.run({ request, label, immediate: true });
+    if (ended.status !== 'completed') {
+      throw failureOf(ended);
+    }
+    if (action.kind === 'move') {
+      moveTags(action.items.map(({ from, to }) => ({ from, to })));
     }
   }
 
@@ -345,9 +330,10 @@ export const useOperations = defineStore('operations', () => {
       return;
     }
     // "Undo Move of “a.txt”" names what is undone after its first word.
-    const what = undoLabel(history.value).slice('Undo '.length);
+    const label = undoLabel(history.value);
+    const what = label.slice('Undo '.length);
     try {
-      await runAction(step.inverse);
+      await runAction(step.inverse, label);
       history.value = step.state;
       notices.show(`Undone: ${what}`);
     } catch (failure) {
@@ -362,9 +348,10 @@ export const useOperations = defineStore('operations', () => {
       notices.show('Nothing to redo');
       return;
     }
-    const what = redoLabel(history.value, settings.settings.deleteMode).slice('Redo '.length);
+    const label = redoLabel(history.value, settings.settings.deleteMode);
+    const what = label.slice('Redo '.length);
     try {
-      await runAction(step.inverse);
+      await runAction(step.inverse, label);
       history.value = step.state;
       notices.show(`Redone: ${what}`);
     } catch (failure) {
@@ -382,7 +369,6 @@ export const useOperations = defineStore('operations', () => {
     record,
     refreshShowing,
     moveTags,
-    finishBatch,
     rename,
     create,
     remove,

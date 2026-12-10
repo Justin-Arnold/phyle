@@ -5,7 +5,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 
@@ -274,4 +277,55 @@ fn phyles_own_file_is_never_set_aside() {
 
     assert_eq!(count_rows(&reopened, "bookmarks"), 4);
     assert!(!scratch.folder.join("phyle.db.old").exists());
+}
+
+/// The commands' way in: asking returns at once even while another thread
+/// holds the connection, as a commit waiting on a busy disk does, and the
+/// work runs once the connection is free.
+#[test]
+fn work_in_the_background_never_holds_up_the_thread_asking() {
+    let scratch = Scratch::new("in-background");
+    let store = fresh(&scratch);
+    let (held, holding) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let holder = {
+        let store = store.clone();
+        thread::spawn(move || {
+            let _connection = raw(&store);
+            held.send(()).expect("say the store is held");
+            // Asking on this thread's terms would wait out the whole 10 s.
+            let _ = released.recv_timeout(Duration::from_secs(10));
+        })
+    };
+    holding.recv().expect("wait for the store to be held");
+
+    let asked = Instant::now();
+    let done = Arc::new(AtomicBool::new(false));
+    let pushed = store.in_background({
+        let done = done.clone();
+        move |db| {
+            let pushed = db.push_recent("/srv/one".into(), "one".into());
+            done.store(true, Ordering::SeqCst);
+            pushed
+        }
+    });
+    assert!(
+        asked.elapsed() < Duration::from_secs(5),
+        "asking waited for the store"
+    );
+    assert!(
+        !done.load(Ordering::SeqCst),
+        "the work ran around the held store"
+    );
+
+    release.send(()).expect("release the store");
+    holder.join().expect("the holder finishes");
+    tauri::async_runtime::block_on(pushed).expect("the work runs once the store is free");
+    let paths: Vec<String> = store
+        .recents()
+        .expect("list recents")
+        .into_iter()
+        .map(|recent| recent.path)
+        .collect();
+    assert_eq!(paths, ["/srv/one"]);
 }

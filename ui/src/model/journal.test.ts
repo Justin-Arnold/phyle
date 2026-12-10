@@ -27,6 +27,10 @@ function runningJob(fields: Partial<Job> = {}): Job {
     label: 'Copying 3 items',
     detail: 'To /mnt/backup',
     status: 'running',
+    counting: false,
+    failed: [],
+    canRetry: false,
+    canRetryAsRoot: false,
     progress: {
       ...emptyProgress(),
       processedBytes: 400,
@@ -467,9 +471,13 @@ describe('jobsFromJournal', () => {
         currentBytes: 50,
         currentTotalBytes: 100,
       },
+      counting: false,
       createdAt: 1_733_550_000_000,
       updatedAt: 1_733_550_004_000,
       finishedAt: 1_733_550_004_000,
+      failed: [],
+      canRetry: false,
+      canRetryAsRoot: false,
     });
 
     expect(jobs[0]).toMatchObject({
@@ -523,9 +531,13 @@ describe('jobsFromJournal', () => {
       detail: '',
       status: 'interrupted',
       progress: { ...emptyProgress(), processedEntries: 2 },
+      counting: false,
       createdAt: 50,
       updatedAt: 50,
       finishedAt: 50,
+      failed: [],
+      canRetry: false,
+      canRetryAsRoot: false,
     });
   });
 
@@ -568,9 +580,13 @@ describe('round trips', () => {
       detail: '',
       status: 'completed',
       progress: { ...emptyProgress(), currentPath: '/home/justin/photos' },
+      counting: false,
       createdAt: 10,
       updatedAt: 20,
       finishedAt: 20,
+      failed: [],
+      canRetry: false,
+      canRetryAsRoot: false,
     });
   });
 

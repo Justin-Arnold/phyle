@@ -104,14 +104,11 @@ pub async fn measure(job: &JobCtx, remotes: &Remotes, paths: Vec<String>) -> Res
     }
 
     if local.is_empty() {
-        job.progress(
-            "measure",
-            Progress {
-                processed_bytes: sizes.logical_bytes,
-                processed_entries: sizes.items(),
-                ..Progress::default()
-            },
-        );
+        job.progress(Progress {
+            processed_bytes: sizes.logical_bytes,
+            processed_entries: sizes.items(),
+            ..Progress::default()
+        });
         return Ok(sizes);
     }
 
@@ -147,15 +144,12 @@ struct Tally {
 
 impl Tally {
     fn report(&self, job: &JobCtx, at: Option<&Path>) {
-        job.progress(
-            "measure",
-            Progress {
-                processed_bytes: self.sizes.logical_bytes,
-                processed_entries: self.entries,
-                current_path: at.map(|path| path.to_string_lossy().into_owned()),
-                ..Progress::default()
-            },
-        );
+        job.progress(Progress {
+            processed_bytes: self.sizes.logical_bytes,
+            processed_entries: self.entries,
+            current_path: at.map(|path| path.to_string_lossy().into_owned()),
+            ..Progress::default()
+        });
     }
 
     fn add_bytes(&mut self, metadata: &Metadata) {

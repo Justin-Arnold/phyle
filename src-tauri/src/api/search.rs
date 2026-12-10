@@ -20,6 +20,5 @@ pub async fn search_run(
     index: State<'_, NameIndex>,
 ) -> Result<SearchResults> {
     let job = JobCtx::new(app, jobs.inner().clone(), job_id);
-    let _guard = job.guard();
     search::run(&job, &remotes, &index, root, query, options).await
 }

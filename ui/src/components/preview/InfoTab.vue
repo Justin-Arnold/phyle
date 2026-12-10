@@ -1,7 +1,7 @@
 <script setup vapor lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { commands, type EntryDetails_Serialize, type GitStatus_Serialize, type Sizes } from '@/api/bindings';
-import { call, PhyleError } from '@/api/call';
+import { call } from '@/api/call';
 import { inDesktopApp } from '@/api/window';
 import { itemCount } from '@/model/batch';
 import { formatDuration, imageShape, typeLabel } from '@/model/details';
@@ -181,18 +181,15 @@ async function measure(): Promise<void> {
   }
   const only = items.length === 1 ? items[0] : undefined;
   const label = only ? `Measuring “${only.name}”` : `Measuring ${itemCount(items.length)}`;
-  const id = jobs.begin({ operation: 'folder-size', label });
-  measuring.value = id;
+  measuring.value = label;
   const mine = asked;
   try {
-    const found = await call(commands.itemsMeasure(items.map((entry) => entry.path), id));
-    jobs.end(id, { status: 'completed' });
-    if (mine === asked) {
-      sizes.value = found;
+    const ended = await jobs.run({ request: { kind: 'measure', paths: items.map((entry) => entry.path) }, label });
+    if (mine === asked && ended.outcome?.kind === 'measured') {
+      sizes.value = ended.outcome.sizes;
     }
   } catch (failure) {
-    const cancelled = failure instanceof PhyleError && failure.code === 'cancelled';
-    jobs.end(id, cancelled ? { status: 'cancelled' } : { status: 'failed', error: failure instanceof Error ? failure.message : String(failure) });
+    notices.failed(`Couldn’t start ${label}`, failure);
   } finally {
     measuring.value = null;
   }
