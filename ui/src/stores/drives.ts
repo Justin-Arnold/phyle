@@ -1,25 +1,14 @@
 import { defineStore } from 'pinia';
 import { computed, shallowRef, watch } from 'vue';
-import { commands, type Drive_Serialize, type RemoteHealth_Serialize } from '@/api/bindings';
+import { commands, events, type Drive_Serialize, type RemoteDependents, type RemoteHealth_Serialize, type RemoteStatus } from '@/api/bindings';
 import { call, PhyleError } from '@/api/call';
-import { remoteHome, trustHostKey } from '@/api/hostKey';
+import { MOST_KEYS, remoteHome, trustHostKey } from '@/api/hostKey';
 import { inDesktopApp } from '@/api/window';
 import { driveFor, mountPointOf } from '@/model/mounts';
-import { isSameOrInside, parseLocation } from '@/model/paths';
-import {
-  dueRemotes,
-  healthSchedule,
-  nextWake,
-  recordCheck,
-  remoteStatus,
-  setInUse,
-  setRemotes,
-  type HealthSchedule,
-  type RemoteStatus,
-} from '@/model/remoteHealth';
+import { isSameOrInside, nameRemotesWith, parseLocation } from '@/model/paths';
 import { useDialogs } from './dialogs';
 import { useNotices } from './notices';
-import { usePane } from './pane';
+import { reloadRemote, usePane } from './pane';
 import { useWorkspace } from './workspace';
 
 /** How often the list of drives is read again, for drives plugged in or out. */
@@ -45,21 +34,49 @@ export function remoteIdOf(path: string): string | null {
 
 const quoted = (text: string) => `“${text}”`;
 
+/** “Its 3 favourites, 12 recent places and 2 tags go too.”, or '' when nothing goes with a remote. */
+export function goingWith({ favorites, recents, tags }: RemoteDependents): string {
+  const counted = (count: number, one: string, many: string) => (count === 0 ? null : `${count} ${count === 1 ? one : many}`);
+  const parts = [counted(favorites, 'favourite', 'favourites'), counted(recents, 'recent place', 'recent places'), counted(tags, 'tag', 'tags')].filter(
+    (part): part is string => part !== null,
+  );
+  if (parts.length === 0) {
+    return '';
+  }
+  const listed = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+  return `Its ${listed} go${parts.length === 1 && (favorites + recents + tags) === 1 ? 'es' : ''} too.`;
+}
+
+/**
+ * Whichever of two reports of a remote's health is newer by when it was
+ * checked; `heard` on a tie, since what the backend sent last is current.
+ */
+export function newerHealth(heard: RemoteHealth_Serialize | undefined, listed: RemoteHealth_Serialize | null): RemoteHealth_Serialize | null {
+  if (heard === undefined) {
+    return listed;
+  }
+  if (listed === null) {
+    return heard;
+  }
+  return (listed.checkedAt ?? -1) > (heard.checkedAt ?? -1) ? listed : heard;
+}
+
 /**
  * The drives and saved remotes the sidebar lists. Drives are read again every
- * few seconds; each remote's connection is checked on the health schedule,
- * more often while a tab uses it.
+ * few seconds. The backend checks remotes' connections and says when their
+ * health changes.
  */
 export const useDrives = defineStore('drives', () => {
   const dialogs = useDialogs();
   const notices = useNotices();
   const drives = shallowRef<readonly Drive_Serialize[]>([]);
   const working = shallowRef<ReadonlyMap<string, DriveWork>>(new Map());
-  const schedule = shallowRef<HealthSchedule>(healthSchedule());
-  /** The latest health each remote's check reported, by id. */
+  /** Each remote's health as the backend last said it, by id. */
   const health = shallowRef<ReadonlyMap<string, RemoteHealth_Serialize>>(new Map());
+  /** The remotes open tabs show, as last told to the backend. */
+  let shown = '';
   let refreshTimer: ReturnType<typeof setInterval> | null = null;
-  let checkTimer: ReturnType<typeof setTimeout> | null = null;
+  let stopListening: (() => void) | null = null;
 
   const devices = computed(() => drives.value.filter((drive) => drive.capabilities === null));
   const remotes = computed<RemoteEntry[]>(() =>
@@ -68,11 +85,27 @@ export const useDrives = defineStore('drives', () => {
       if (id === null) {
         return [];
       }
-      const latest = health.value.get(id) ?? drive.health;
-      const checking = schedule.value.remotes.get(id)?.status === 'checking';
-      return [{ id, drive, status: checking ? 'checking' : remoteStatus(latest?.status), message: latest?.message ?? null }];
+      const latest = newerHealth(health.value.get(id), drive.health);
+      return [{ id, drive, status: latest?.status ?? 'unknown', message: latest?.message ?? null }];
     }),
   );
+
+  /**
+   * Each saved remote's name by its id: what its top shows as wherever a
+   * path is named. The same map while no name changes, so what shows them
+   * isn't drawn again on every read of the drives.
+   */
+  const names = computed<ReadonlyMap<string, string>>((before) => {
+    const now = new Map(remotes.value.map((remote) => [remote.id, remote.drive.name] as const));
+    const same = before !== undefined && before.size === now.size && [...now].every(([id, name]) => before.get(id) === name);
+    return same ? before : now;
+  });
+  nameRemotesWith((id) => names.value.get(id) ?? id);
+
+  /** Keeps `report` as the remote's health. */
+  function heard(id: string, report: RemoteHealth_Serialize): void {
+    health.value = new Map(health.value).set(id, report);
+  }
 
   /** Which drive is busy, by its device path, or its path for remotes. */
   const keyOf = (drive: Drive_Serialize) => drive.devicePath ?? drive.path;
@@ -93,55 +126,33 @@ export const useDrives = defineStore('drives', () => {
     } catch {
       return;
     }
-    const ids = remotes.value.map((remote) => remote.id);
-    schedule.value = setRemotes(schedule.value, ids);
-    planChecks();
   }
 
-  /** Sets the timer for the next remote due a check. */
-  function planChecks(): void {
-    if (checkTimer !== null) {
-      clearTimeout(checkTimer);
-      checkTimer = null;
-    }
-    const wake = nextWake(schedule.value);
-    if (wake === null) {
-      return;
-    }
-    checkTimer = setTimeout(
-      () => {
-        checkTimer = null;
-        for (const id of dueRemotes(schedule.value, Date.now())) {
-          void check(id);
-        }
-        planChecks();
-      },
-      Math.max(0, wake - Date.now()),
-    );
-  }
-
-  /** Checks one remote's connection now. */
+  /** Checks one remote's connection now, as the user asked. */
   async function check(id: string): Promise<void> {
-    schedule.value = recordCheck(schedule.value, id, 'checking', Date.now());
-    let result: RemoteHealth_Serialize;
     try {
-      result = (await call(commands.remoteTest(id))).health;
+      heard(id, (await call(commands.remoteTest(id))).health);
     } catch (failure) {
-      const message = failure instanceof Error ? failure.message : String(failure);
-      const code = failure instanceof PhyleError ? failure.code : null;
-      const status = code === 'remote_login_refused' ? 'authRequired' : code === 'remote_host_key_unknown' ? 'untrusted' : 'error';
-      result = { status, message, checkedAt: Date.now() };
+      notices.failed('Couldn’t check the connection', failure);
     }
-    schedule.value = recordCheck(schedule.value, id, result.status, Date.now());
-    health.value = new Map(health.value).set(id, result);
-    planChecks();
   }
 
-  /** Starts reading drives, checking remotes, and telling the backend which remotes are in use. */
+  /** Starts reading drives, hearing remotes' health and changes, and telling the backend which remotes open tabs show. */
   function start(): void {
     if (!inDesktopApp() || refreshTimer !== null) {
       return;
     }
+    void Promise.all([
+      events.remoteHealth.listen(({ payload }) => heard(payload.id, payload.health)),
+      events.remotesChanged.listen(() => void refresh()),
+    ]).then((unlistens) => {
+      const unlisten = () => unlistens.forEach((each) => each());
+      if (refreshTimer === null) {
+        unlisten();
+      } else {
+        stopListening = unlisten;
+      }
+    });
     void refresh();
     refreshTimer = setInterval(() => {
       if (!document.hidden) {
@@ -154,28 +165,24 @@ export const useDrives = defineStore('drives', () => {
       () => [...left.tabList, ...right.tabList].map((tab) => remoteIdOf(tab.location)).filter((id): id is string => id !== null),
       (ids) => {
         const inUse = [...new Set(ids)].sort();
-        const before = [...schedule.value.inUse].sort();
-        if (inUse.join('\n') === before.join('\n')) {
+        if (inUse.join('\n') === shown) {
           return;
         }
-        schedule.value = setInUse(schedule.value, inUse);
-        planChecks();
+        shown = inUse.join('\n');
         void call(commands.remoteSetOpen(inUse)).catch(() => {});
       },
       { immediate: true },
     );
   }
 
-  /** Stops the timers `start` set. */
+  /** Stops what `start` started. */
   function stop(): void {
     if (refreshTimer !== null) {
       clearInterval(refreshTimer);
       refreshTimer = null;
     }
-    if (checkTimer !== null) {
-      clearTimeout(checkTimer);
-      checkTimer = null;
-    }
+    stopListening?.();
+    stopListening = null;
   }
 
   /** Asks for the drive's passphrase and unlocks it; the unlocked drive, or null if cancelled or refused. */
@@ -310,22 +317,68 @@ export const useDrives = defineStore('drives', () => {
     useWorkspace().openHere(await remoteHome(remote.id, remote.drive.path), inNewTab);
   }
 
-  /** Shows the key of a remote's SFTP server and, if the user trusts it, checks the remote again. */
+  /**
+   * Shows the key of a remote's SFTP server and, if the user trusts it,
+   * checks the remote again. A connection through jump hosts can meet a new
+   * key at each, so each is shown in turn.
+   */
   async function trust(id: string): Promise<void> {
     try {
-      if (await trustHostKey(id)) {
-        await check(id);
+      for (let asked = 0; asked < MOST_KEYS; asked += 1) {
+        if (!(await trustHostKey(id))) {
+          return;
+        }
+        const report = (await call(commands.remoteTest(id))).health;
+        heard(id, report);
+        if (report.status !== 'untrusted') {
+          return;
+        }
       }
     } catch (failure) {
       notices.failed('Couldn’t trust the server’s key', failure);
     }
   }
 
-  /** Forgets a saved remote, after asking. */
+  /**
+   * Signs in to remote `id` on purpose, answering what its server asks, such
+   * as a code; the connection it makes stays for what's opened next. True
+   * once it's signed in; a refusal shows as a notice.
+   */
+  async function signIn(id: string): Promise<boolean> {
+    const name = remotes.value.find((each) => each.id === id)?.drive.name ?? id;
+    try {
+      const report = (await call(commands.remoteTest(id))).health;
+      heard(id, report);
+      if (report.status === 'connected' || report.status === 'idle') {
+        return true;
+      }
+      notices.failed(`Couldn’t sign in to ${name}`, report.message ?? 'The server didn’t let Phyle in.');
+    } catch (failure) {
+      notices.failed(`Couldn’t sign in to ${name}`, failure);
+    }
+    return false;
+  }
+
+  /**
+   * Forgets a saved remote, after asking and saying what goes with it. Tabs
+   * showing it go to the home folder.
+   */
   async function disconnect(remote: RemoteEntry): Promise<void> {
+    let going: RemoteDependents = { favorites: 0, recents: 0, tags: 0 };
+    try {
+      going = await call(commands.remoteDependents(remote.id));
+    } catch {
+      // The question still asks, without the counts.
+    }
     const ok = await dialogs.confirm({
       title: `Remove ${quoted(remote.drive.name)}?`,
-      description: 'The saved remote and its password are deleted from Phyle. The files on it are left alone.',
+      description: [
+        'The saved remote and its password are deleted from Phyle.',
+        goingWith(going),
+        'The files on it are left alone.',
+      ]
+        .filter(Boolean)
+        .join(' '),
       confirmLabel: 'Remove Remote',
       danger: true,
     });
@@ -334,10 +387,12 @@ export const useDrives = defineStore('drives', () => {
     }
     try {
       await call(commands.remoteDelete(remote.id));
-      await refresh();
     } catch (failure) {
       notices.failed(`Couldn’t remove ${quoted(remote.drive.name)}`, failure);
+      return;
     }
+    await refresh();
+    await reloadRemote(remote.id, useWorkspace().home);
   }
 
   return {
@@ -355,6 +410,7 @@ export const useDrives = defineStore('drives', () => {
     mountFor,
     openRemote,
     trust,
+    signIn,
     disconnect,
   };
 });

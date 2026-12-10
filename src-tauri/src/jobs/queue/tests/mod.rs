@@ -210,7 +210,8 @@ impl Noted {
                 | Note::Items { id: of, .. }
                 | Note::Placing { id: of, .. }
                 | Note::Cursor { id: of, .. }
-                | Note::Forget { id: of } => of == id,
+                | Note::Forget { id: of }
+                | Note::Unresumable { id: of } => of == id,
                 Note::MoveTags { .. } => false,
             })
             .cloned()
@@ -1172,6 +1173,21 @@ fn a_sudo_retry_is_for_items_on_this_computer() {
 }
 
 #[test]
+fn a_password_sent_with_a_remote_item_is_refused_not_dropped() {
+    let (queue, runner, _sent) = scripted(&[]);
+    let mut start = copying(&["/a"]);
+    if let JobRequest::Copy(transfer) = &mut start.request {
+        transfer.items[0].to = "remote://nas/a".to_string();
+    }
+
+    let error = block_on(queue.start(start, Some("pw".to_string()))).expect_err("refused");
+
+    assert_eq!(error.kind, ErrorKind::InvalidInput);
+    assert!(runner.runs.lock().unwrap().is_empty());
+    assert!(queue.list().is_empty());
+}
+
+#[test]
 fn a_job_is_in_the_journal_before_anything_is_sent_about_it() {
     let h = harness();
     let id = h.start("a/1");
@@ -1367,4 +1383,145 @@ fn an_interrupted_job_holds_no_disk_and_ignores_pause_and_cancel() {
         h.noted.of("copy-1").as_slice(),
         [Note::Dismissed { .. }]
     ));
+}
+
+#[test]
+fn a_job_s_remotes_include_those_it_measures() {
+    let measure = JobRequest::Measure(super::request::Measure {
+        paths: vec!["remote://nas/films".to_string(), "/home".to_string()],
+    });
+    assert!(measure.paths().is_empty(), "a measure never waits its turn");
+    assert_eq!(measure.remote_ids(), HashSet::from(["nas".to_string()]));
+
+    let mut start = copying(&["remote://box/a"]);
+    if let JobRequest::Copy(transfer) = &mut start.request {
+        transfer.items[0].to = "remote://nas/a".to_string();
+    }
+    assert_eq!(
+        start.request.remote_ids(),
+        HashSet::from(["box".to_string(), "nas".to_string()])
+    );
+}
+
+#[test]
+fn unfinished_jobs_count_their_remotes_as_in_use() {
+    let h = harness();
+    let running = h.start("remote://nas/a");
+    h.reaches(&running, JobStatus::Running);
+    // The fake runner puts both in one place, so this one waits its turn.
+    let paused = h.start("remote://box/b");
+    h.reaches(&paused, JobStatus::Queued);
+    h.queue.pause(&paused);
+    h.reaches(&paused, JobStatus::Paused);
+    assert_eq!(
+        h.queue.remotes_in_use(),
+        HashSet::from(["nas".to_string(), "box".to_string()])
+    );
+
+    h.gates.release("remote://nas/a");
+    h.reaches(&running, JobStatus::Completed);
+    assert_eq!(
+        h.queue.remotes_in_use(),
+        HashSet::from(["box".to_string()]),
+        "a finished job uses nothing"
+    );
+    h.queue.cancel(&paused);
+}
+
+#[test]
+fn a_running_job_keeps_its_remote_from_changing() {
+    let h = harness();
+    let running = h.start("remote://nas/a");
+    h.reaches(&running, JobStatus::Running);
+
+    for elsewhere in [false, true] {
+        let error = h.queue.remote_free("nas", elsewhere).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::RemoteBusy);
+        assert!(
+            error.message.contains("Deleting remote://nas/a"),
+            "{}",
+            error.message
+        );
+    }
+    assert!(
+        h.queue.remote_free("nas_2", true).is_ok(),
+        "another remote is free"
+    );
+    let mut ran = false;
+    let refused = h.queue.while_remote_free("nas", false, || {
+        ran = true;
+        Ok(())
+    });
+    assert!(refused.is_err() && !ran, "the change never runs");
+
+    h.gates.release("remote://nas/a");
+    h.reaches(&running, JobStatus::Completed);
+    assert!(h.queue.remote_free("nas", true).is_ok());
+}
+
+#[test]
+fn a_waiting_job_stops_only_a_change_of_place() {
+    let h = harness();
+    let first = h.start("remote://box/a");
+    h.reaches(&first, JobStatus::Running);
+    // The fake runner puts both in one place, so this one waits its turn.
+    let waiting = h.start("remote://nas/b");
+    h.reaches(&waiting, JobStatus::Queued);
+    h.queue.pause(&waiting);
+    h.reaches(&waiting, JobStatus::Paused);
+
+    assert!(
+        h.queue.remote_free("nas", false).is_ok(),
+        "new credentials are fine"
+    );
+    let error = h.queue.remote_free("nas", true).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::RemoteBusy);
+    assert!(error.message.contains("waiting"), "{}", error.message);
+    assert_eq!(
+        h.queue.while_remote_free("nas", false, || Ok(7)).unwrap(),
+        7
+    );
+
+    h.queue.cancel(&waiting);
+    h.gates.release("remote://box/a");
+    h.reaches(&first, JobStatus::Completed);
+}
+
+#[test]
+fn interrupted_jobs_on_a_remote_that_moved_lose_resume_for_good() {
+    const COPY: &str = r#"{"v":1,"kind":"copy","maxConcurrency":null}"#;
+    let h = harness();
+    h.queue.restore(vec![
+        stored("on-nas", Some(COPY), &["remote://nas/a"]),
+        stored("on-nas-2", Some(COPY), &["remote://nas_2/a"]),
+    ]);
+    let can_resume = |id: &str| h.queue.state(id).expect("listed").can_resume;
+    assert!(can_resume("on-nas") && can_resume("on-nas-2"));
+
+    h.queue.unresume_on("nas");
+
+    assert!(!can_resume("on-nas"), "it can't resume");
+    assert_eq!(
+        h.status("on-nas"),
+        Some(JobStatus::Interrupted),
+        "but stays to dismiss"
+    );
+    assert!(can_resume("on-nas-2"), "another remote's job is left alone");
+    assert!(h
+        .noted
+        .of("on-nas")
+        .iter()
+        .any(|note| matches!(note, Note::Unresumable { .. })));
+    let deadline = Instant::now() + PATIENCE;
+    while !h
+        .gates
+        .discarded
+        .lock()
+        .unwrap()
+        .contains(&"on-nas".to_string())
+    {
+        assert!(Instant::now() < deadline, "what it left wasn't cleared up");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(block_on(h.queue.resume_interrupted("on-nas", None)).is_err());
 }

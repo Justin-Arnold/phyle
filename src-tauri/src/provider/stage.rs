@@ -8,6 +8,8 @@
 //! stage file. A job's item names its stage, so the job can find it; other
 //! writes use `.phyle-stage-<32 hex>`.
 
+use std::time::SystemTime;
+
 use bytes::Bytes;
 
 use super::Provider;
@@ -32,6 +34,8 @@ pub struct Staged {
     writer: Box<dyn super::WriteFile>,
     stage: Option<String>,
     target: String,
+    /// The modified time to give the file once it's written.
+    modified: Option<SystemTime>,
 }
 
 /// Opens `target` on `provider` for writing. With `replace`, the file is
@@ -55,6 +59,7 @@ pub async fn open(
             writer,
             stage: None,
             target: target.to_string(),
+            modified: None,
         });
     }
 
@@ -86,6 +91,7 @@ pub async fn open(
                 writer,
                 stage: Some(stage),
                 target: target.to_string(),
+                modified: None,
             }),
             Err(error) => {
                 let _ = provider.remove_file(&stage).await;
@@ -111,6 +117,7 @@ pub async fn open(
                     writer,
                     stage: Some(stage),
                     target: target.to_string(),
+                    modified: None,
                 })
             }
             Err(error) if error.kind == ErrorKind::Exists => continue,
@@ -129,6 +136,12 @@ pub async fn open(
 }
 
 impl Staged {
+    /// Gives the file the modified time `at` once it's written, as far as
+    /// the service can: one it refuses leaves the time the file got.
+    pub fn keep_modified(&mut self, at: Option<SystemTime>) {
+        self.modified = at;
+    }
+
     /// Writes the next chunk.
     pub async fn write(&mut self, provider: &dyn Provider, bytes: Bytes) -> Result<()> {
         self.writer
@@ -143,8 +156,9 @@ impl Staged {
         self.drop_stage(provider).await;
     }
 
-    /// Closes the file, checks the service stored `expected` bytes, and puts
-    /// a staged file in place of the old one. `hook` is asked at
+    /// Closes the file, checks the service stored `expected` bytes, gives it
+    /// the time [`Staged::keep_modified`] asked for, and puts a staged file
+    /// in place of the old one. `hook` is asked at
     /// [`Point::Close`] and [`Point::Commit`].
     pub async fn finish<H>(
         mut self,
@@ -188,6 +202,12 @@ impl Staged {
         if !stored.is_file() || stored.size != expected {
             self.drop_stage(provider).await;
             return Err(length_error(&uri, expected, stored.size));
+        }
+
+        // Set once the file is closed, so a write can't stamp over it; a
+        // rename keeps it.
+        if let Some(at) = self.modified {
+            let _ = provider.set_modified(&written, at).await;
         }
 
         if let Some(stage) = self.stage.clone() {

@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::net::IpAddr;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::provider::sftp::target::Target as SftpTarget;
 use crate::provider::smb::is_smb_scheme;
@@ -20,7 +20,9 @@ const MAX_SERVERS: usize = 100;
 const NAME_MAX: usize = 64;
 
 /// What a service is reached with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, specta::Type)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, specta::Type,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum ServiceKind {
     Smb,
@@ -110,6 +112,28 @@ pub struct NetworkService {
     pub remote: Option<String>,
 }
 
+/// Where SFTP remotes' SSH settings send them, by the remotes' ids.
+pub type SshHosts = HashMap<String, SshHost>;
+
+/// Where an SFTP remote's SSH settings send it: the host name and port
+/// `ssh -G` gives for what it saves, which may be an alias such as `agents`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SshHost {
+    /// What was asked: the remote's server, port and user, as saved. An
+    /// edit changes them, and the answer no longer counts.
+    pub asked: Asked,
+    pub hostname: String,
+    pub port: u16,
+}
+
+/// An SFTP remote's server, port and user, as saved.
+pub type Asked = (String, Option<u16>, Option<String>);
+
+/// What an SFTP remote asks `ssh -G` about.
+pub fn asked_of(target: &SftpTarget) -> Asked {
+    (target.host.clone(), target.port, target.user.clone())
+}
+
 /// Everything mDNS has seen and not seen go.
 #[derive(Debug, Default)]
 pub struct Servers {
@@ -173,7 +197,14 @@ impl Servers {
     }
 
     /// The servers, one per host, by name, each matched against `saved`.
+    #[cfg(test)]
     pub fn list(&self, saved: &[RemoteConfig]) -> Vec<NetworkServer> {
+        self.list_with(saved, &SshHosts::new())
+    }
+
+    /// The servers, one per host, by name, each matched against `saved`,
+    /// with SFTP remotes where `ssh` says their SSH settings send them.
+    pub fn list_with(&self, saved: &[RemoteConfig], ssh: &SshHosts) -> Vec<NetworkServer> {
         let mut hosts: HashMap<&str, Vec<&Advert>> = HashMap::new();
         for advert in self.adverts.values() {
             hosts.entry(advert.host.as_str()).or_default().push(advert);
@@ -197,7 +228,7 @@ impl Servers {
                         kind: advert.kind,
                         port: advert.port,
                         address: address(advert.kind, advert.port, &addresses, host),
-                        remote: matching(saved, advert.kind, advert.port, &addresses, host),
+                        remote: matching(saved, ssh, advert.kind, advert.port, &addresses, host),
                     });
                 }
                 NetworkServer {
@@ -232,6 +263,30 @@ fn ordered<'a>(addresses: impl Iterator<Item = &'a IpAddr>) -> Vec<IpAddr> {
     all
 }
 
+/// The address of a service on `host` by that name, when this computer finds
+/// the name at one of the server's `addresses`: it keeps working when the
+/// server's address changes. `found` is what the name resolved to here.
+pub fn named_address(
+    kind: ServiceKind,
+    port: u16,
+    host: &str,
+    addresses: &[String],
+    found: &[IpAddr],
+) -> Option<String> {
+    let host = host.trim_end_matches('.');
+    let known = found
+        .iter()
+        .any(|ip| addresses.iter().any(|address| address == &ip.to_string()));
+    if host.is_empty() || !known {
+        return None;
+    }
+    Some(if port == kind.default_port() {
+        format!("{}://{host}", kind.scheme())
+    } else {
+        format!("{}://{host}:{port}", kind.scheme())
+    })
+}
+
 /// What Connect to Server is given for a service: its first usable address,
 /// or the host's name, with the port when it isn't the protocol's own.
 fn address(kind: ServiceKind, port: u16, addresses: &[IpAddr], host: &str) -> String {
@@ -249,9 +304,11 @@ fn address(kind: ServiceKind, port: u16, addresses: &[IpAddr], host: &str) -> St
 
 /// The saved remote that is this service's server as a whole: an SMB remote
 /// with no share, or an SFTP remote, on one of its addresses or its name, at
-/// its port.
+/// its port. An SFTP remote is where its SSH settings in `ssh` send it, when
+/// they've been read for it as it's saved now.
 fn matching(
     saved: &[RemoteConfig],
+    ssh: &SshHosts,
     kind: ServiceKind,
     port: u16,
     addresses: &[IpAddr],
@@ -281,7 +338,14 @@ fn matching(
             ServiceKind::Sftp => {
                 config.scheme.eq_ignore_ascii_case("sftp")
                     && SftpTarget::of(config).is_ok_and(|target| {
-                        target.port.unwrap_or(22) == port && is_this(&target.host)
+                        let learned = ssh
+                            .get(&config.id)
+                            .filter(|learned| learned.asked == asked_of(&target));
+                        let (at, on) = match learned {
+                            Some(learned) => (learned.hostname.as_str(), learned.port),
+                            None => (target.host.as_str(), target.port.unwrap_or(22)),
+                        };
+                        on == port && is_this(at)
                     })
             }
         })

@@ -56,6 +56,9 @@ enum Command {
     Changed(Vec<PathBuf>),
     /// Something happened, the watcher couldn't say where.
     AllChanged,
+    /// Stop watching the copies from the remote with this id: it points
+    /// somewhere else now, or is gone.
+    Forget(String),
 }
 
 /// What happened to one remote file's local copy: `message` is the error
@@ -93,6 +96,12 @@ impl EditSync {
                 Ok(())
             },
         );
+    }
+
+    /// Stops watching the copies opened from the remote `id`, so a save
+    /// never goes to a server they didn't come from.
+    pub fn forget_remote(&self, id: &str) {
+        self.worker.send_if_running(Command::Forget(id.to_string()));
     }
 }
 
@@ -311,6 +320,9 @@ impl Tracker {
             Command::Watch(targets) => self.add(targets, watcher),
             Command::Changed(paths) => self.touch(&paths),
             Command::AllChanged => self.touch_all(),
+            Command::Forget(id) => self
+                .by_path
+                .retain(|_, tracked| tracked.target.remote.remote != id),
         }
     }
 

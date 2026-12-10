@@ -95,7 +95,7 @@ fn watchable(paths: Vec<String>) -> Result<Vec<PathBuf>> {
     for path in &paths {
         let path = path.trim();
 
-        if path.is_empty() || Location::has_remote_scheme(path) || Location::is_archive(path) {
+        if path.is_empty() || !matches!(Location::read(path), Ok(Location::Local(_))) {
             continue;
         }
 

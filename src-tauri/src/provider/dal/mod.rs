@@ -74,7 +74,14 @@ impl Dal {
         })
     }
 
+    /// The error for a failed call on `inner`: `kind`, unless the service
+    /// couldn't be reached at all.
     fn fault(&self, kind: ErrorKind, inner: &str, error: opendal::Error) -> Error {
+        let kind = if is_unreachable(&error) {
+            ErrorKind::RemoteUnreachable
+        } else {
+            kind
+        };
         Error::new(kind, error.to_string()).at(self.uri(inner))
     }
 
@@ -86,6 +93,26 @@ impl Dal {
             occupied(self.uri(inner))
         } else {
             self.fault(ErrorKind::RemoteFailed, inner, error)
+        }
+    }
+
+    /// Stats `inner`, then its folder form when the plain path isn't found,
+    /// with the path that answered. Object stores such as S3, B2 and Swift
+    /// keep a folder as a prefix with no object of its own, which only a
+    /// path ending in `/` finds; OpenDAL answers that by listing, so a
+    /// folder that isn't there is still not found.
+    async fn stat_either(&self, inner: &str) -> opendal::Result<(String, Metadata)> {
+        let path = object::clean(inner);
+        match self.op.stat(&path).await {
+            Ok(metadata) => Ok((path, metadata)),
+            Err(error) if error.kind() == DalErrorKind::NotFound && !path.is_empty() => {
+                let folder = object::folder(inner);
+                match self.op.stat(&folder).await {
+                    Ok(metadata) => Ok((folder, metadata)),
+                    Err(_) => Err(error),
+                }
+            }
+            Err(error) => Err(error),
         }
     }
 
@@ -122,14 +149,34 @@ impl Provider for Dal {
         under(self.mount.as_deref()?, &object::clean(inner))
     }
 
+    /// Checks the service answers at the remote's top. Since only the top is
+    /// asked, a refusal there means the sign-in was refused, and a top that
+    /// isn't there means the remote can't be reached.
     async fn check(&self) -> Result<()> {
+        // OpenDAL's check takes a missing top for an empty one, as object
+        // stores have no folders; a local folder that's gone is offline.
+        if let Some(mount) = &self.mount {
+            if !tokio::fs::metadata(mount)
+                .await
+                .is_ok_and(|meta| meta.is_dir())
+            {
+                return Err(Error::new(
+                    ErrorKind::RemoteUnreachable,
+                    format!("The folder {} isn't there.", mount.display()),
+                )
+                .at(remote_root_uri(&self.remote)));
+            }
+        }
         self.op.check().await.map_err(|error| {
+            let kind = match error.kind() {
+                DalErrorKind::PermissionDenied => ErrorKind::RemoteLoginRefused,
+                DalErrorKind::NotFound => ErrorKind::RemoteUnreachable,
+                _ if is_unreachable(&error) => ErrorKind::RemoteUnreachable,
+                _ => ErrorKind::RemoteFailed,
+            };
             Error::new(
-                ErrorKind::RemoteFailed,
-                format!(
-                    "Remote volume '{}' failed its connection check: {error}",
-                    self.name
-                ),
+                kind,
+                format!("“{}” failed its connection check: {error}", self.name),
             )
             .at(remote_root_uri(&self.remote))
         })
@@ -167,39 +214,37 @@ impl Provider for Dal {
             .filter(|entry| !object::same(entry.path(), &folder))
             .map(|entry| Walked {
                 inner: object::clean(entry.path()),
-                kind: kind_of(entry.metadata()),
+                kind: kind_of(entry.metadata(), entry.path()),
             })
             .collect())
     }
 
     async fn stat(&self, inner: &str) -> Result<Stat> {
-        self.op
-            .stat(&object::clean(inner))
+        self.stat_either(inner)
             .await
-            .map(|metadata| stat_of(&metadata))
+            .map(|(path, metadata)| stat_of(&metadata, &path))
             .map_err(|error| self.fault(ErrorKind::RemoteStatFailed, inner, error))
     }
 
     async fn lookup(&self, inner: &str) -> Result<Option<Stat>> {
-        match self.op.stat(&object::clean(inner)).await {
-            Ok(metadata) => Ok(Some(stat_of(&metadata))),
+        match self.stat_either(inner).await {
+            Ok((path, metadata)) => Ok(Some(stat_of(&metadata, &path))),
             Err(error) if error.kind() == DalErrorKind::NotFound => Ok(None),
             Err(error) => Err(self.fault(ErrorKind::RemoteStatFailed, inner, error)),
         }
     }
 
     async fn details(&self, inner: &str) -> Result<EntryDetails> {
-        let inner = object::clean(inner);
-        let metadata = self
-            .op
-            .stat(&inner)
+        let (stated, metadata) = self
+            .stat_either(inner)
             .await
-            .map_err(|error| self.fault(ErrorKind::RemoteStatFailed, &inner, error))?;
+            .map_err(|error| self.fault(ErrorKind::RemoteStatFailed, inner, error))?;
+        let inner = object::clean(inner);
         let extra = self.extra(&inner).await;
 
         Ok(details_of(
             self.uri(&inner),
-            &inner,
+            &stated,
             &metadata,
             extra.as_ref(),
         ))
@@ -298,14 +343,13 @@ impl Provider for Dal {
     }
 
     async fn delete(&self, inner: &str) -> Result<()> {
-        let path = object::clean(inner);
-        let metadata = self
-            .op
-            .stat(&path)
+        let (stated, metadata) = self
+            .stat_either(inner)
             .await
             .map_err(|error| self.fault(ErrorKind::RemoteStatFailed, inner, error))?;
+        let path = object::clean(inner);
 
-        if metadata.is_dir() {
+        if kind_of(&metadata, &stated) == EntryKind::Directory {
             self.op
                 .delete_with(&object::folder(inner))
                 .recursive(true)
@@ -372,6 +416,37 @@ impl WriteFile for DalWriter {
     }
 }
 
+/// Whether `error` came from not reaching the service at all: a connection
+/// refused, reset or timed out, or a name that didn't resolve.
+fn is_unreachable(error: &opendal::Error) -> bool {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(error);
+    while let Some(cause) = source {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            use std::io::ErrorKind as Io;
+            if matches!(
+                io.kind(),
+                Io::ConnectionRefused
+                    | Io::ConnectionReset
+                    | Io::ConnectionAborted
+                    | Io::NotConnected
+                    | Io::HostUnreachable
+                    | Io::NetworkUnreachable
+                    | Io::NetworkDown
+                    | Io::AddrNotAvailable
+                    | Io::TimedOut
+            ) {
+                return true;
+            }
+        }
+        let text = cause.to_string().to_ascii_lowercase();
+        if text.contains("dns error") || text.contains("failed to lookup address") {
+            return true;
+        }
+        source = cause.source();
+    }
+    false
+}
+
 /// Whether OpenDAL refused a write or copy because something is already at
 /// the destination: a failed `if_not_exists`, or a conflict the service
 /// reported.
@@ -382,17 +457,21 @@ fn is_conflict(error: &opendal::Error) -> bool {
     )
 }
 
-fn kind_of(metadata: &Metadata) -> EntryKind {
+/// What an item is. A service that can't say (GDrive Docs, Dropbox files
+/// without a size) reports an unknown mode: a path ending in `/` is a folder
+/// then, and anything else a file of unknown size.
+fn kind_of(metadata: &Metadata, path: &str) -> EntryKind {
     match metadata.mode() {
         EntryMode::DIR => EntryKind::Directory,
         EntryMode::FILE => EntryKind::File,
-        EntryMode::Unknown => EntryKind::Other,
+        EntryMode::Unknown if path.ends_with('/') => EntryKind::Directory,
+        EntryMode::Unknown => EntryKind::File,
     }
 }
 
-fn stat_of(metadata: &Metadata) -> Stat {
+fn stat_of(metadata: &Metadata, path: &str) -> Stat {
     Stat {
-        kind: kind_of(metadata),
+        kind: kind_of(metadata, path),
         size: metadata.content_length(),
         modified_at: modified_of(metadata),
     }
@@ -418,7 +497,7 @@ fn entry_of(remote: &str, entry: &opendal::Entry) -> Entry {
         is_hidden: name.starts_with('.'),
         name,
         path: uri_for(remote, &object::clean(entry.path())),
-        kind: kind_of(metadata),
+        kind: kind_of(metadata, entry.path()),
         size: metadata.is_file().then_some(metadata.content_length()),
         modified_at: modified_of(metadata),
         is_symlink: false,
@@ -436,7 +515,7 @@ fn details_of(
 ) -> EntryDetails {
     EntryDetails {
         path: uri,
-        kind: kind_of(metadata),
+        kind: kind_of(metadata, inner),
         size: metadata.is_file().then_some(metadata.content_length()),
         modified_at: modified_of(metadata),
         created_at: extra.and_then(|extra| extra.created_at),
@@ -489,6 +568,83 @@ mod tests {
             tag_color: None,
             error: None,
         }
+    }
+
+    fn memory() -> Dal {
+        Dal::open(&RemoteConfig {
+            id: "store".to_string(),
+            name: "Store".to_string(),
+            scheme: "memory".to_string(),
+            root: None,
+            options: Default::default(),
+        })
+        .expect("a memory store")
+    }
+
+    #[test]
+    fn a_folder_kept_only_as_a_prefix_stats_as_a_folder() {
+        tauri::async_runtime::block_on(async {
+            let store = memory();
+            store
+                .op
+                .write("photos/a.txt", "a")
+                .await
+                .expect("write a file in a prefix");
+            // Like S3, the store has no object for the folder itself.
+            assert_eq!(
+                store
+                    .op
+                    .stat("photos")
+                    .await
+                    .expect_err("no folder object")
+                    .kind(),
+                DalErrorKind::NotFound
+            );
+
+            assert_eq!(
+                store.stat("photos").await.expect("stat").kind,
+                EntryKind::Directory
+            );
+            assert_eq!(
+                store
+                    .lookup("/photos")
+                    .await
+                    .expect("lookup")
+                    .map(|stat| stat.kind),
+                Some(EntryKind::Directory)
+            );
+            assert_eq!(
+                store.details("photos").await.expect("details").kind,
+                EntryKind::Directory
+            );
+            assert!(store.lookup("nothing").await.expect("lookup").is_none());
+            assert_eq!(
+                store
+                    .lookup("photos/a.txt")
+                    .await
+                    .expect("lookup")
+                    .map(|stat| stat.kind),
+                Some(EntryKind::File)
+            );
+
+            store.delete("photos").await.expect("delete the folder");
+            assert!(store
+                .lookup("photos/a.txt")
+                .await
+                .expect("lookup")
+                .is_none());
+        });
+    }
+
+    #[test]
+    fn an_item_of_unknown_kind_is_a_folder_only_by_its_slash() {
+        let unknown = opendal::MetadataBuilder::unknown().build();
+        assert_eq!(kind_of(&unknown, "docs/"), EntryKind::Directory);
+        assert_eq!(kind_of(&unknown, "docs/plan"), EntryKind::File);
+        assert_eq!(
+            kind_of(&opendal::MetadataBuilder::dir().build(), "docs"),
+            EntryKind::Directory
+        );
     }
 
     #[test]

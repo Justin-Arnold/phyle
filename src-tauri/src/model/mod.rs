@@ -7,6 +7,6 @@ mod entry;
 mod progress;
 
 pub use batch::{BatchReport, ItemError, ItemReport, ItemStatus};
-pub use drive::{Drive, RemoteCaps, RemoteHealth};
+pub use drive::{Drive, RemoteCaps, RemoteHealth, RemoteStatus};
 pub use entry::{Entry, EntryDetails, EntryKind, Perms, Rwx};
 pub use progress::Progress;

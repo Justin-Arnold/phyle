@@ -1,35 +1,61 @@
 //! Remotes: their registry and settings, and reading and writing their files
 //! through OpenDAL, or natively over SFTP and SMB.
 
+pub mod health;
 pub mod manage;
+pub mod prompts;
+mod recorded;
 pub mod staging;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
 use crate::copier::Symlinks;
 use crate::error::{Error, ErrorKind, Result};
 use crate::jobs::TransferControl;
-use crate::model::{Drive, RemoteCaps, RemoteHealth};
+use crate::model::{Drive, RemoteCaps, RemoteHealth, RemoteStatus};
 use crate::provider::recent::Recent;
 use crate::provider::registry::{self, Conn, Connections};
 use crate::provider::sftp::known_hosts::HostKeys;
 use crate::provider::smb::is_smb_scheme;
 use crate::provider::Role;
 use crate::provider::{transfer, Provider};
+use health::Health;
+pub use health::{AppUsers, RemoteHealthChanged, Users};
+use recorded::Recorded;
 
 const REMOTE_PATH_PREFIX: &str = "remote://";
 #[derive(Debug, Default)]
 pub struct Remotes {
     volumes: Mutex<HashMap<String, RemoteConfig>>,
-    health: Mutex<HashMap<String, RemoteHealth>>,
+    health: Arc<Health>,
     active_ids: Mutex<HashSet<String>>,
     recent: Recent,
     connections: Arc<Connections>,
+    users: UsersSlot,
+}
+
+/// What uses remotes besides open tabs, set once the app is up.
+#[derive(Default)]
+struct UsersSlot(OnceLock<Arc<dyn Users>>);
+
+impl UsersSlot {
+    fn get(&self) -> Option<&Arc<dyn Users>> {
+        self.0.get()
+    }
+}
+
+impl std::fmt::Debug for UsersSlot {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(if self.0.get().is_some() {
+            "UsersSlot(set)"
+        } else {
+            "UsersSlot(unset)"
+        })
+    }
 }
 
 /// One remote's connection, reached when it's needed rather than held, so it
@@ -38,12 +64,22 @@ pub struct Remotes {
 pub struct Opener {
     connections: Arc<Connections>,
     config: RemoteConfig,
+    health: Arc<Health>,
 }
 
 impl Opener {
     /// The live provider for the remote, connecting if it has to.
     pub async fn connect(&self, role: Role) -> Result<Arc<dyn Provider>> {
-        self.connections.connect(&self.config, role).await
+        let provider = self
+            .connections
+            .connect(&self.config, role)
+            .await
+            .inspect_err(|error| self.health.used(&self.config.id, Err(error)))?;
+        Ok(Recorded::wrap(
+            provider,
+            &self.config.id,
+            self.health.clone(),
+        ))
     }
 }
 
@@ -57,6 +93,42 @@ pub struct RemoteConfig {
     pub root: Option<String>,
     #[serde(default)]
     pub options: HashMap<String, String>,
+}
+
+/// The payload of [`crate::events::REMOTES_CHANGED`]: a remote was added,
+/// edited or removed, so the window reads the remotes again, and the
+/// favourites, recent places and tags that went with a removed one.
+#[derive(Debug, Clone, Serialize, specta::Type)]
+pub struct RemotesChanged;
+
+/// A saved remote's settings for editing. Secrets are never given: each
+/// saved one is named in `secrets` instead.
+#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteSettings {
+    pub id: String,
+    pub name: String,
+    pub scheme: String,
+    pub root: Option<String>,
+    pub options: HashMap<String, String>,
+    /// The options whose secrets are saved.
+    pub secrets: Vec<String>,
+}
+
+/// An edit of a saved remote. Its id and protocol stay as they are.
+#[derive(Debug, Clone, Default, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteChanges {
+    pub name: String,
+    #[serde(default)]
+    pub root: Option<String>,
+    /// Options to set. One left out keeps its saved value, so a secret
+    /// field left blank keeps the saved secret.
+    #[serde(default)]
+    pub options: HashMap<String, String>,
+    /// Options to remove, secrets included.
+    #[serde(default)]
+    pub clear: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -91,12 +163,13 @@ pub struct RemoteRef {
 impl Remotes {
     pub fn register(&self, config: RemoteConfig) -> Result<RemoteInfo> {
         config.validate()?;
-        let info = config.info(self.health_for(&config.id)?);
+        let info = config.info(self.health.get(&config.id));
         let id = config.id.clone();
         self.connections.drop_if_changed(&config);
         let mut volumes = self.volumes.lock().map_err(lock_error)?;
         volumes.insert(config.id.clone(), config);
         drop(volumes);
+        self.health.add(&id);
         self.recent.forget_remote(&id);
         Ok(info)
     }
@@ -106,7 +179,7 @@ impl Remotes {
         let removed = volumes.remove(id).is_some();
         drop(volumes);
         self.connections.drop_remote(id);
-        self.health.lock().map_err(lock_error)?.remove(id);
+        self.health.remove(id);
         self.active_ids.lock().map_err(lock_error)?.remove(id);
         self.recent.forget_remote(id);
         Ok(removed)
@@ -114,13 +187,24 @@ impl Remotes {
 
     pub fn list(&self) -> Result<Vec<RemoteInfo>> {
         let volumes = self.volumes.lock().map_err(lock_error)?;
-        let health = self.health.lock().map_err(lock_error)?;
         let mut entries: Vec<_> = volumes
             .values()
-            .map(|config| config.info(health_for_id(&health, &config.id)))
+            .map(|config| config.info(self.health.get(&config.id)))
             .collect();
         entries.sort_by_key(|a| a.name.to_lowercase());
         Ok(entries)
+    }
+
+    /// Lets the remotes see what else uses them and read their saved
+    /// settings again, and sends each change of a remote's health to
+    /// `emit`. Called once, when the app starts.
+    pub fn install(
+        &self,
+        users: Arc<dyn Users>,
+        emit: impl Fn(&str, &RemoteHealth) + Send + Sync + 'static,
+    ) {
+        let _ = self.users.0.set(users);
+        self.health.on_change(emit);
     }
 
     /// Every saved remote's settings.
@@ -163,20 +247,21 @@ impl Remotes {
             .collect())
     }
 
-    pub fn health_for(&self, id: &str) -> Result<RemoteHealth> {
-        let health = self.health.lock().map_err(lock_error)?;
-        Ok(health_for_id(&health, id))
+    /// The remote's health.
+    pub fn health_of(&self, id: &str) -> RemoteHealth {
+        self.health.get(id)
     }
 
-    pub fn set_health(&self, id: &str, health: RemoteHealth) -> Result<()> {
-        self.health
-            .lock()
-            .map_err(lock_error)?
-            .insert(id.to_string(), health);
-        Ok(())
+    /// Records that the remote `id` was just checked and found `status`.
+    pub fn record_health(&self, id: &str, status: RemoteStatus, message: Option<String>) {
+        self.health.record(id, status, message);
     }
 
+    /// Sets the remotes open tabs show, and drops the connections of those
+    /// no tab shows any more, unless a job still works on them. Returns the
+    /// remotes released.
     pub fn set_active_ids(&self, ids: HashSet<String>) -> Result<Vec<RemoteConfig>> {
+        let jobs = self.jobs_in_use();
         let volumes = self.volumes.lock().map_err(lock_error)?;
         let next_active: HashSet<String> = ids
             .into_iter()
@@ -185,13 +270,18 @@ impl Remotes {
         let mut active_ids = self.active_ids.lock().map_err(lock_error)?;
         let released = active_ids
             .difference(&next_active)
+            .filter(|id| !jobs.contains(*id))
             .filter_map(|id| volumes.get(id).cloned())
             .collect::<Vec<_>>();
 
         *active_ids = next_active;
+        drop(active_ids);
+        drop(volumes);
         for config in &released {
             self.connections.drop_remote(&config.id);
         }
+        // Remotes in use are checked more often.
+        self.health.wake();
         Ok(released)
     }
 
@@ -199,15 +289,19 @@ impl Remotes {
         Ok(self.active_ids.lock().map_err(lock_error)?.contains(id))
     }
 
-    pub fn mark_idle(&self, id: &str, message: impl Into<String>) -> Result<()> {
-        self.set_health(
-            id,
-            RemoteHealth {
-                status: "idle".to_string(),
-                message: Some(message.into()),
-                checked_at: Some(current_unix_seconds()),
-            },
-        )
+    /// Shows the remote `id` idle: answering, with no connection kept.
+    pub fn mark_idle(&self, id: &str, message: impl Into<String>) {
+        self.health
+            .record(id, RemoteStatus::Idle, Some(message.into()));
+    }
+
+    /// Shows the remote `id` idle now that its connection is closed, if it
+    /// showed connected: one that showed offline or needing a sign-in
+    /// still does.
+    pub fn mark_closed(&self, id: &str, message: impl Into<String>) {
+        if self.health.get(id).status == RemoteStatus::Connected {
+            self.mark_idle(id, message);
+        }
     }
 
     /// Forgets what the remote said about `path`, its folder and everything
@@ -304,76 +398,17 @@ impl RemoteConfig {
     }
 }
 
-fn health_for_id(health: &HashMap<String, RemoteHealth>, id: &str) -> RemoteHealth {
-    health
-        .get(id)
-        .cloned()
-        .unwrap_or_else(remote_health_unknown)
-}
-
-fn remote_health_unknown() -> RemoteHealth {
-    RemoteHealth {
-        status: "unknown".to_string(),
-        message: None,
-        checked_at: None,
-    }
-}
-
-fn remote_health_connected() -> RemoteHealth {
-    RemoteHealth {
-        status: "connected".to_string(),
-        message: None,
-        checked_at: Some(current_unix_seconds()),
-    }
-}
-
-fn remote_health_error(error: &Error) -> RemoteHealth {
-    RemoteHealth {
-        status: remote_error_health_status(error).to_string(),
-        message: Some(error.message.clone()),
-        checked_at: Some(current_unix_seconds()),
-    }
-}
-
-fn remote_error_health_status(error: &Error) -> &'static str {
-    match error.kind {
-        ErrorKind::RemoteLoginRefused => return "authRequired",
-        ErrorKind::RemoteHostKeyUnknown => return "untrusted",
-        ErrorKind::RemoteHostKeyChanged => return "error",
-        _ => {}
-    }
-
-    let text = format!("{} {}", error.kind, error.message).to_ascii_lowercase();
-
-    if text.contains("auth")
-        || text.contains("credential")
-        || text.contains("password")
-        || text.contains("permission denied")
-        || text.contains("denied")
-    {
-        "authRequired"
-    } else {
-        "error"
-    }
-}
-
-fn current_unix_seconds() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
-
 fn remote_sidebar_detail(remote: &RemoteInfo) -> String {
     let protocol = remote.scheme.to_uppercase();
-    let status = match remote.health.status.as_str() {
-        "connected" => "Connected",
-        "idle" => "Idle",
-        "checking" => "Checking",
-        "authRequired" => "Auth required",
-        "untrusted" => "Server key not trusted",
-        "error" => "Offline",
-        _ => "Not checked",
+    let status = match remote.health.status {
+        RemoteStatus::Connected => "Connected",
+        RemoteStatus::Idle => "Idle",
+        RemoteStatus::Checking => "Checking",
+        RemoteStatus::Offline => "Offline",
+        RemoteStatus::AuthRequired => "Auth required",
+        RemoteStatus::Untrusted => "Server key not trusted",
+        RemoteStatus::Error => "Error",
+        RemoteStatus::Unknown => "Not checked",
     };
 
     format!("{protocol} • {status}")
@@ -406,10 +441,22 @@ pub fn remote_root_uri(id: &str) -> String {
 }
 
 impl Remotes {
-    /// The live provider for the remote `id`.
+    /// The live provider for the remote `id`, whose calls are recorded in
+    /// the remote's health.
     pub(crate) async fn provider(&self, id: &str, role: Role) -> Result<Arc<dyn Provider>> {
         let config = self.config(id)?;
-        self.connections.connect(&config, role).await
+        let provider = self
+            .connections
+            .connect(&config, role)
+            .await
+            .inspect_err(|error| self.health.used(id, Err(error)))?;
+        Ok(Recorded::wrap(provider, id, self.health.clone()))
+    }
+
+    /// The live provider for the remote `id`, as the registry holds it.
+    #[cfg(test)]
+    pub(crate) async fn unrecorded(&self, id: &str, role: Role) -> Result<Arc<dyn Provider>> {
+        self.connections.connect(&self.config(id)?, role).await
     }
 
     /// A way to reach the remote `id` later, as it's set up now.
@@ -417,6 +464,7 @@ impl Remotes {
         Ok(Opener {
             connections: self.connections.clone(),
             config: self.config(id)?,
+            health: self.health.clone(),
         })
     }
 
@@ -429,6 +477,42 @@ impl Remotes {
     /// SFTP server keys waiting for the user to trust them.
     pub fn host_keys(&self) -> &Arc<HostKeys> {
         self.connections.host_keys()
+    }
+
+    /// Who answers what a server asks at a login, such as a code.
+    pub fn asker(&self) -> Option<Arc<dyn crate::provider::prompt::Asker>> {
+        self.connections.asker()
+    }
+
+    /// Lets the remote `id` ask the person again at once, as they sign in on
+    /// purpose.
+    pub fn allow_asking(&self, id: &str) {
+        if let Some(asker) = self.asker() {
+            asker.allow(id);
+        }
+    }
+
+    /// Sets who answers what a server asks at a login. Called once, when
+    /// the app starts.
+    pub fn set_asker(&self, asker: Arc<dyn crate::provider::prompt::Asker>) {
+        self.connections.set_asker(asker);
+    }
+
+    /// Puts `config` live in place of the remote's settings, with `conn`,
+    /// made and checked for it, as its connection, both at once: a listing
+    /// that starts meanwhile finds either the old remote or the new one,
+    /// never the new settings without their connection.
+    pub(crate) fn replace(&self, config: RemoteConfig, conn: Conn) -> Result<()> {
+        config.validate()?;
+        let id = config.id.clone();
+        self.connections.swap(&config.clone(), conn, || {
+            if let Ok(mut volumes) = self.volumes.lock() {
+                volumes.insert(id.clone(), config);
+            }
+        });
+        self.health.add(&id);
+        self.recent.forget_remote(&id);
+        Ok(())
     }
 
     /// Drops the live connection to the remote `id`, if there is one.
@@ -459,7 +543,7 @@ impl Remotes {
             return Ok(None);
         }
 
-        let conn = registry::open(config, self.host_keys().clone()).await?;
+        let conn = registry::open(config, self.host_keys().clone(), self.asker()).await?;
         match conn.for_role(Role::Browse).check().await {
             Ok(()) => Ok(Some(conn)),
             Err(error) => {
@@ -475,30 +559,12 @@ impl Remotes {
         self.connections.adopt(config, conn);
     }
 
-    /// Checks the registered remote `id` and records how it went.
-    pub async fn check_health(&self, id: &str) -> Result<RemoteInfo> {
-        let config = self.config(id)?;
-        self.set_health(
-            id,
-            RemoteHealth {
-                status: "checking".to_string(),
-                message: None,
-                checked_at: None,
-            },
-        )?;
-
-        let health = match self.check(&config).await {
-            Ok(()) => remote_health_connected(),
-            Err(error) => remote_health_error(&error),
-        };
-
-        self.set_health(id, health.clone())?;
-        Ok(config.info(health))
-    }
-
-    /// Drops connections nothing has used for a while.
+    /// Drops connections nothing has used for a while, except those of
+    /// remotes in use, and shows those remotes idle.
     pub fn sweep_connections(&self) {
-        self.connections.sweep(registry::IDLE);
+        for id in self.connections.sweep(registry::IDLE, &self.in_use()) {
+            self.mark_closed(&id, "Closed after 5 minutes unused.");
+        }
     }
 
     pub async fn rename(&self, from: RemoteRef, to: RemoteRef) -> Result<()> {
@@ -763,11 +829,17 @@ mod tests {
 
     #[test]
     fn server_key_failures_get_their_own_health() {
-        let status = |kind| remote_error_health_status(&Error::new(kind, "password prompt"));
+        let status = |kind| RemoteStatus::of_check(&Error::new(kind, "password prompt"));
 
-        assert_eq!(status(ErrorKind::RemoteHostKeyUnknown), "untrusted");
-        assert_eq!(status(ErrorKind::RemoteHostKeyChanged), "error");
-        assert_eq!(status(ErrorKind::RemoteLoginRefused), "authRequired");
+        assert_eq!(
+            status(ErrorKind::RemoteHostKeyUnknown),
+            RemoteStatus::Untrusted
+        );
+        assert_eq!(status(ErrorKind::RemoteHostKeyChanged), RemoteStatus::Error);
+        assert_eq!(
+            status(ErrorKind::RemoteLoginRefused),
+            RemoteStatus::AuthRequired
+        );
     }
 
     #[test]
@@ -903,7 +975,7 @@ mod tests {
             vec!["Alpha", "Zeta"]
         );
         assert_eq!(volumes[0].path, "remote://alpha/");
-        assert_eq!(volumes[0].health.status, "unknown");
+        assert_eq!(volumes[0].health.status, RemoteStatus::Unknown);
         assert!(volumes[0].capabilities.can_read);
         assert!(volumes[0].capabilities.has_posix_permissions);
         assert!(volumes[0].capabilities.is_mount_backed);
@@ -920,8 +992,8 @@ mod tests {
             volume_entries[0]
                 .health
                 .as_ref()
-                .map(|health| health.status.as_str()),
-            Some("unknown")
+                .map(|health| health.status),
+            Some(RemoteStatus::Unknown)
         );
         assert!(volume_entries[0]
             .capabilities
@@ -1425,7 +1497,13 @@ mod tests {
         );
 
         let mut measure = Measured::default();
-        tauri::async_runtime::block_on(at(&state, "remote://test/").measure(&mut measure));
+        let job = crate::jobs::JobCtx::detached(crate::jobs::Jobs::default(), None);
+        tauri::async_runtime::block_on(at(&state, "remote://test/").measure(
+            &job,
+            &mut measure,
+            |_, _| {},
+        ))
+        .expect("the remote folder should measure");
         assert_eq!(measure.files, 2);
         assert_eq!(measure.directories, 2);
         assert_eq!(measure.logical_bytes, 18);

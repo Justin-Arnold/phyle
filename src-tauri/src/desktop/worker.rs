@@ -49,6 +49,16 @@ impl<C: Send + 'static> LazyWorker<C> {
         Err(Error::new(ErrorKind::Watch, format!("{unavailable}.")))
     }
 
+    /// Hands `command` to the worker if one runs; otherwise drops it, since
+    /// there's nothing for it to change.
+    pub fn send_if_running(&self, command: C) {
+        if let Ok(stored) = self.sender.lock() {
+            if let Some(sender) = stored.as_ref() {
+                let _ = sender.send(command);
+            }
+        }
+    }
+
     /// The running worker's sender, starting the worker if there is none.
     fn sender(
         &self,

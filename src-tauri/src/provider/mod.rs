@@ -21,6 +21,7 @@ pub mod dal;
 pub mod disk;
 pub mod listing;
 pub mod object;
+pub mod prompt;
 pub mod read_ahead;
 pub mod recent;
 pub mod registry;
@@ -36,6 +37,7 @@ pub use at::{open, open_remote, At, Head, Measured, Role};
 
 use std::ops::Range;
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -185,6 +187,13 @@ pub trait Provider: Send + Sync {
     /// [`ErrorKind::Unsupported`] when the service can't.
     async fn copy_here(&self, from: &str, _to: &str, _if_absent: bool) -> Result<()> {
         Err(self.unsupported("Copying on the server", from))
+    }
+
+    /// Gives the closed file `inner` the modified time `at`, refusing with
+    /// [`ErrorKind::Unsupported`] when the service can't. A copy calls it
+    /// once its file is written, so the copy keeps its source's time.
+    async fn set_modified(&self, inner: &str, _at: SystemTime) -> Result<()> {
+        Err(self.unsupported("Setting a modified time", inner))
     }
 
     /// Deletes the item `inner`, and a folder's contents with it.

@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use crate::archive::ArchiveRef;
+use crate::error::{Error, ErrorKind, Result};
 use crate::remote::RemoteRef;
 
 const REMOTE_SCHEME: &str = "remote://";
@@ -32,6 +33,21 @@ impl Location {
         Self::Local(PathBuf::from(path))
     }
 
+    /// Reads `path` strictly: a path that starts with the remote scheme but
+    /// names no remote is refused rather than read as a local path, so every
+    /// caller agrees on what's remote.
+    pub fn read(path: &str) -> Result<Self> {
+        let location = Self::parse(path);
+        if matches!(location, Self::Local(_)) && path.starts_with(REMOTE_SCHEME) {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "This remote path doesn't name a remote.",
+            )
+            .at(path));
+        }
+        Ok(location)
+    }
+
     /// True when `path` parses as an archive entry.
     pub fn is_archive(path: &str) -> bool {
         ArchiveRef::parse(path).is_some()
@@ -44,12 +60,6 @@ impl Location {
             let id = rest.split_once('/').map_or(rest, |(id, _)| id);
             !id.is_empty()
         })
-    }
-
-    /// True when `path` merely starts with the remote scheme, well formed or
-    /// not.
-    pub fn has_remote_scheme(path: &str) -> bool {
-        path.starts_with(REMOTE_SCHEME)
     }
 }
 
@@ -85,6 +95,26 @@ mod tests {
         ] {
             assert!(!Location::is_archive(uri), "{uri}");
         }
+    }
+
+    #[test]
+    fn reading_refuses_a_remote_path_that_names_no_remote() {
+        for path in ["remote://", "remote:///a.txt"] {
+            assert_eq!(
+                Location::read(path).expect_err(path).kind,
+                ErrorKind::InvalidInput
+            );
+            // Parsing keeps reading it as a local path, as it always has.
+            assert!(matches!(Location::parse(path), Location::Local(_)));
+        }
+        assert!(matches!(
+            Location::read("remote://nas/a.txt"),
+            Ok(Location::Remote(_))
+        ));
+        assert!(matches!(
+            Location::read("/tmp/wow!/file.txt"),
+            Ok(Location::Local(_))
+        ));
     }
 
     #[test]

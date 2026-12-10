@@ -3,7 +3,7 @@ import { userEvent } from 'vitest/browser';
 import { createPinia, setActivePinia } from 'pinia';
 import { createVaporApp } from 'vue';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
-import type { HostKey, Identities_Serialize, RemoteCaps, RemoteConfig_Deserialize } from '@/api/bindings';
+import type { HostKey, Identities_Serialize, RemoteCaps, RemoteChanges_Deserialize, RemoteConfig_Deserialize, RemoteSettings_Serialize } from '@/api/bindings';
 import { usePane } from '@/stores/pane';
 import { useRemoteDialog } from '@/stores/remoteDialog';
 import '@/theme/app.css';
@@ -34,7 +34,11 @@ const CAPS: RemoteCaps = {
 };
 
 let calls: Call[];
-/** What `remote_save` does with a config; by default it saves it. */
+/** The saved remotes' settings `remote_get` gives, by id. */
+let settings: Record<string, RemoteSettings_Serialize>;
+/** What `remote_update` does with an edit; by default it saves it. */
+let update: (id: string, changes: RemoteChanges_Deserialize) => Promise<unknown>;
+/** What `remote_add` does with a config; by default it saves it. */
 let save: (config: RemoteConfig_Deserialize) => Promise<unknown>;
 /** The server key waiting to be trusted, and where a remote opens, by id. */
 let hostKey: HostKey | null;
@@ -80,6 +84,8 @@ async function pick(name: string): Promise<void> {
 beforeEach(() => {
   calls = [];
   save = async (config) => saved(config);
+  settings = {};
+  update = async (id, changes) => saved({ id, name: changes.name, scheme: settings[id]?.scheme ?? 'smb', root: changes.root ?? null });
   hostKey = null;
   homes = {};
   sshKeys = { agent: [], agentError: null, files: [] };
@@ -87,8 +93,12 @@ beforeEach(() => {
     const args = (payload ?? {}) as Record<string, unknown>;
     calls.push({ cmd, args });
     switch (cmd) {
-      case 'remote_save':
+      case 'remote_add':
         return save(args.config as RemoteConfig_Deserialize);
+      case 'remote_get':
+        return settings[args.id as string] ?? Promise.reject({ code: 'remote_config', message: 'No such remote.', path: null });
+      case 'remote_update':
+        return update(args.id as string, args.changes as RemoteChanges_Deserialize);
       case 'remote_home':
         return homes[args.id as string] ?? `remote://${args.id as string}/`;
       case 'remote_host_key':
@@ -152,8 +162,8 @@ describe('Connect to Server', () => {
     expect(field('remote-name')?.placeholder).toBe('media on nas');
 
     await click(buttonNamed('Connect'));
-    await expect.poll(() => callsOf('remote_save').length).toBe(1);
-    expect(callsOf('remote_save')[0]?.config).toEqual({
+    await expect.poll(() => callsOf('remote_add').length).toBe(1);
+    expect(callsOf('remote_add')[0]?.config).toEqual({
       id: 'media-on-nas',
       name: 'media on nas',
       scheme: 'smb',
@@ -164,7 +174,7 @@ describe('Connect to Server', () => {
     await expect.poll(() => usePane('left').location).toBe('remote://media-on-nas/');
     // The sidebar reads the remotes again after the save.
     const order = calls.map((call) => call.cmd);
-    expect(order.lastIndexOf('drives_list')).toBeGreaterThan(order.indexOf('remote_save'));
+    expect(order.lastIndexOf('drives_list')).toBeGreaterThan(order.indexOf('remote_add'));
   });
 
   it('connects to an SMB server alone, named after it', async () => {
@@ -177,8 +187,8 @@ describe('Connect to Server', () => {
     expect(dialog()?.textContent).toContain('Leave empty for all the server’s shares.');
 
     await click(buttonNamed('Connect'));
-    await expect.poll(() => callsOf('remote_save').length).toBe(1);
-    expect(callsOf('remote_save')[0]?.config).toEqual({
+    await expect.poll(() => callsOf('remote_add').length).toBe(1);
+    expect(callsOf('remote_add')[0]?.config).toEqual({
       id: '10-0-0-20',
       name: '10.0.0.20',
       scheme: 'smb',
@@ -195,8 +205,8 @@ describe('Connect to Server', () => {
     await fill('remote-address-username', 'justin');
     await fill('remote-address-password', 'hunter2');
     await click(buttonNamed('Connect'));
-    await expect.poll(() => callsOf('remote_save').length).toBe(1);
-    expect(callsOf('remote_save')[0]?.config).toMatchObject({
+    await expect.poll(() => callsOf('remote_add').length).toBe(1);
+    expect(callsOf('remote_add')[0]?.config).toMatchObject({
       name: 'truenas',
       scheme: 'smb',
       options: { endpoint: 'smb://10.0.0.20', username: 'justin', password: 'hunter2' },
@@ -214,8 +224,8 @@ describe('Connect to Server', () => {
     await fill('remote-address-password', 'hunter2');
     await fill('remote-name', 'Photos');
     await userEvent.keyboard('{Enter}');
-    await expect.poll(() => callsOf('remote_save').length).toBe(1);
-    expect(callsOf('remote_save')[0]?.config).toEqual({
+    await expect.poll(() => callsOf('remote_add').length).toBe(1);
+    expect(callsOf('remote_add')[0]?.config).toEqual({
       id: 'photos',
       name: 'Photos',
       scheme: 'smb',
@@ -242,7 +252,7 @@ describe('Connect to Server', () => {
     await expect.poll(() => dialog()?.textContent ?? '').toContain('Choose a share for the folder.');
     expect(document.activeElement?.id).toBe('remote-smb-share');
     expect(field('remote-smb-share')?.getAttribute('aria-invalid')).toBe('true');
-    expect(callsOf('remote_save')).toEqual([]);
+    expect(callsOf('remote_add')).toEqual([]);
   });
 
   it('says “Connecting…” while the connection is checked', async () => {
@@ -254,7 +264,7 @@ describe('Connect to Server', () => {
     await expect.poll(() => buttonNamed('Connecting…')?.disabled).toBe(true);
     finish();
     await expect.poll(dialog).toBeNull();
-    expect(callsOf('remote_save')[0]?.config).toMatchObject({ scheme: 'ftp', options: { endpoint: 'ftp://ftp.example.com' } });
+    expect(callsOf('remote_add')[0]?.config).toMatchObject({ scheme: 'ftp', options: { endpoint: 'ftp://ftp.example.com' } });
   });
 
   it('shows a failed connection in the backend’s words, and stays open', async () => {
@@ -299,8 +309,8 @@ describe('Connect to Server, SFTP', () => {
     await signIn('ssh');
     await expect.poll(() => field('remote-sftp-password')).toBeNull();
     await click(buttonNamed('Connect'));
-    await expect.poll(() => callsOf('remote_save').length).toBe(1);
-    expect(callsOf('remote_save')[0]?.config).toMatchObject({ scheme: 'sftp', root: null, options: { endpoint: 'ssh://agents', auth: 'ssh' } });
+    await expect.poll(() => callsOf('remote_add').length).toBe(1);
+    expect(callsOf('remote_add')[0]?.config).toMatchObject({ scheme: 'sftp', root: null, options: { endpoint: 'ssh://agents', auth: 'ssh' } });
   });
 
   it('lists the agent’s keys and signs in with the one chosen', async () => {
@@ -324,8 +334,8 @@ describe('Connect to Server, SFTP', () => {
     expect(callsOf('ssh_identities').at(-1)).toEqual({ server: 'box' });
     await userEvent.selectOptions(select('remote-sftp-agentKey') as HTMLSelectElement, 'SHA256:bbbbbbbbbbbbbbbbbbbb');
     await click(buttonNamed('Connect'));
-    await expect.poll(() => callsOf('remote_save').length).toBe(1);
-    expect(callsOf('remote_save')[0]?.config).toMatchObject({
+    await expect.poll(() => callsOf('remote_add').length).toBe(1);
+    expect(callsOf('remote_add')[0]?.config).toMatchObject({
       options: { endpoint: 'ssh://box', port: '2222', auth: 'agent', identity: 'SHA256:bbbbbbbbbbbbbbbbbbbb' },
     });
   });
@@ -361,8 +371,8 @@ describe('Connect to Server, SFTP', () => {
     await fill('remote-sftp-passphrase', 'open sesame');
     expect(field('remote-sftp-passphrase')?.type).toBe('password');
     await click(buttonNamed('Connect'));
-    await expect.poll(() => callsOf('remote_save').length).toBe(1);
-    expect(callsOf('remote_save')[0]?.config).toMatchObject({ options: { auth: 'key', key: '~/.ssh/id_locked', passphrase: 'open sesame' } });
+    await expect.poll(() => callsOf('remote_add').length).toBe(1);
+    expect(callsOf('remote_add')[0]?.config).toMatchObject({ options: { auth: 'key', key: '~/.ssh/id_locked', passphrase: 'open sesame' } });
   });
 
   it('asks to trust a new server’s key, then saves it and opens the login folder', async () => {
@@ -402,6 +412,89 @@ describe('Connect to Server, SFTP', () => {
     await click(trustButton('Cancel'));
     await expect.poll(() => dialog()?.querySelector('[role=alert]')?.textContent?.trim()).toBe('Phyle hasn’t connected to box before.');
     expect(callsOf('remote_trust_host_key')).toEqual([]);
-    expect(callsOf('remote_save').length).toBe(1);
+    expect(callsOf('remote_add').length).toBe(1);
+  });
+});
+
+describe('Editing a saved remote', () => {
+  const NAS: RemoteSettings_Serialize = {
+    id: 'nas',
+    name: 'NAS',
+    scheme: 'smb',
+    root: 'photos',
+    options: { endpoint: 'smb://nas/media', username: 'justin' },
+    secrets: ['password'],
+  };
+  const KEY: HostKey = { host: 'box', port: 22, algorithm: 'ssh-ed25519', fingerprint: 'SHA256:7xq2pL0mVd9fYc3kR4sT8uWbN1eHgJ6aZoQiXyMvC5E' };
+  const trustDialog = () => [...document.querySelectorAll<HTMLElement>('[role=dialog]')].find((each) => each.textContent?.includes('Trust this server?')) ?? null;
+  const trustButton = (name: string) =>
+    [...(trustDialog()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((button) => button.textContent?.trim() === name) ?? null;
+
+  it('fills the form from the saved settings, keeps the saved password, and saves the change', async () => {
+    settings = { nas: NAS };
+    await useRemoteDialog().edit('nas');
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('Edit “NAS”');
+    expect([...document.querySelectorAll('[role=tab]')].map((tab) => tab.textContent?.trim())).toEqual(['SMBWindows and NAS shares']);
+    expect(field('remote-smb-host')?.value).toBe('nas');
+    expect(field('remote-smb-share')?.value).toBe('media');
+    expect(field('remote-smb-folder')?.value).toBe('photos');
+    expect(field('remote-smb-username')?.value).toBe('justin');
+    expect(field('remote-smb-password')?.value).toBe('');
+    expect(field('remote-smb-password')?.placeholder).toBe('Saved, leave blank to keep');
+    expect(field('remote-name')?.value).toBe('NAS');
+
+    await fill('remote-smb-share', 'films');
+    await click(buttonNamed('Save'));
+
+    await expect.poll(() => callsOf('remote_update').length).toBe(1);
+    expect(callsOf('remote_update')[0]).toEqual({
+      id: 'nas',
+      changes: { name: 'NAS', root: 'photos', options: { endpoint: 'smb://nas/films', username: 'justin' }, clear: [] },
+    });
+    await expect.poll(dialog).toBeNull();
+    expect(callsOf('remote_add')).toEqual([]);
+  });
+
+  it('stays open with the backend’s reason when a job holds the remote', async () => {
+    settings = { nas: NAS };
+    update = async () => {
+      throw { code: 'remote_busy', message: 'Wait for “Copying 3 items” to finish first.', path: null };
+    };
+    await useRemoteDialog().edit('nas');
+    await fill('remote-smb-host', 'nas2');
+    await click(buttonNamed('Save'));
+    await expect.poll(() => dialog()?.querySelector('[role=alert]')?.textContent?.trim()).toBe('Wait for “Copying 3 items” to finish first.');
+    expect(buttonNamed('Save')?.disabled).toBe(false);
+  });
+
+  it('asks to trust a jump host’s key, then the server’s', async () => {
+    settings = { box: { id: 'box', name: 'Box', scheme: 'sftp', root: null, options: { endpoint: 'ssh://box', auth: 'ssh' }, secrets: [] } };
+    let tries = 0;
+    update = async (id, changes) => {
+      tries += 1;
+      if (tries <= 2) {
+        hostKey = { ...KEY, host: tries === 1 ? 'jump' : 'box' };
+        throw { code: 'remote_host_key_unknown', message: 'Phyle hasn’t connected to this server before.', path: null };
+      }
+      return saved({ id, name: changes.name, scheme: 'sftp', root: null });
+    };
+    await useRemoteDialog().edit('box');
+    await fill('remote-sftp-port', '2222');
+    await click(buttonNamed('Save'));
+    await expect.poll(() => trustDialog()?.textContent ?? '').toContain('jump');
+    await click(trustButton('Trust and connect'));
+    await expect.poll(() => callsOf('remote_trust_host_key').length).toBe(1);
+    await expect.poll(() => trustDialog()?.textContent ?? '').toContain('box');
+    await click(trustButton('Trust and connect'));
+    await expect.poll(dialog).toBeNull();
+    expect(tries).toBe(3);
+    expect(callsOf('remote_trust_host_key').length).toBe(2);
+  });
+
+  it('won’t open on settings the form can’t show', async () => {
+    settings = { dav: { id: 'dav', name: 'Dav', scheme: 'webdav', root: null, options: {}, secrets: ['endpoint'] } };
+    await useRemoteDialog().edit('dav');
+    expect(useRemoteDialog().isOpen).toBe(false);
+    expect(callsOf('remote_get')).toEqual([{ id: 'dav' }]);
   });
 });

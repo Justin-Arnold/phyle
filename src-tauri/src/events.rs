@@ -13,6 +13,8 @@ use crate::desktop::{ButtonLayoutChanged, FolderChanged, QuitAsked};
 use crate::jobs::queue::{JobChanged, TagsMoved};
 use crate::launch::{EditSyncDone, EditSyncFailed};
 use crate::network::NetworkChanged;
+use crate::remote::prompts::{RemotePrompt, RemotePromptClosed};
+use crate::remote::{RemoteHealthChanged, RemotesChanged};
 use crate::search::SearchBatch;
 
 /// A job's state changed: [`JobChanged`].
@@ -33,6 +35,14 @@ pub const NETWORK_CHANGED: &str = "network:changed";
 pub const QUIT_ASKED: &str = "quit:asked";
 /// Tags moved with the items a job moved: [`TagsMoved`].
 pub const TAGS_MOVED: &str = "tags:moved";
+/// A remote's connection health changed: [`RemoteHealthChanged`].
+pub const REMOTE_HEALTH: &str = "remote:health";
+/// A remote was added, edited or removed: [`RemotesChanged`].
+pub const REMOTES_CHANGED: &str = "remotes:changed";
+/// A server asks the person something at a login: [`RemotePrompt`].
+pub const REMOTE_PROMPT: &str = "remote:prompt";
+/// A server's questions were withdrawn: [`RemotePromptClosed`].
+pub const REMOTE_PROMPT_CLOSED: &str = "remote:prompt-closed";
 
 impl Event for JobChanged {
     const NAME: &'static str = JOB_CHANGED;
@@ -70,6 +80,22 @@ impl Event for TagsMoved {
     const NAME: &'static str = TAGS_MOVED;
 }
 
+impl Event for RemoteHealthChanged {
+    const NAME: &'static str = REMOTE_HEALTH;
+}
+
+impl Event for RemotesChanged {
+    const NAME: &'static str = REMOTES_CHANGED;
+}
+
+impl Event for RemotePrompt {
+    const NAME: &'static str = REMOTE_PROMPT;
+}
+
+impl Event for RemotePromptClosed {
+    const NAME: &'static str = REMOTE_PROMPT_CLOSED;
+}
+
 /// Every event, for the bindings and for mounting at start.
 pub fn all() -> Events {
     collect_events![
@@ -82,6 +108,10 @@ pub fn all() -> Events {
         NetworkChanged,
         QuitAsked,
         TagsMoved,
+        RemoteHealthChanged,
+        RemotesChanged,
+        RemotePrompt,
+        RemotePromptClosed,
     ]
 }
 

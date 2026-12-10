@@ -25,8 +25,10 @@ impl Medium {
     /// The medium behind `path`. The path need not exist yet; its nearest
     /// existing ancestor decides.
     pub fn of(path: &str) -> Self {
-        if Location::has_remote_scheme(path) {
-            return Self::Remote;
+        match Location::read(path) {
+            Ok(Location::Remote(_)) => return Self::Remote,
+            Ok(Location::Local(_)) => {}
+            Ok(Location::Archive(_)) | Err(_) => return Self::Unknown,
         }
 
         let target = nearest_existing(Path::new(path));

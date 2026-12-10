@@ -40,11 +40,24 @@ const name = ref('');
 const problems = ref<Problems>({});
 /** Whether Connect has been pressed; from then on, problems follow the fields as they change. */
 const checked = ref(false);
+/** The fields whose secret a remote being edited has saved: blank, they keep it. */
+const saved = shallowRef<ReadonlySet<FieldKey>>(new Set());
 
-/** Starts the form afresh, with the address and name the dialog was opened with. */
+/** What a field with a saved secret shows while blank. */
+const SAVED = 'Saved, leave blank to keep';
+
+/** The providers offered: a remote being edited keeps its own. */
+const providers = computed(() => {
+  const edited = dialog.editing;
+  return edited === null ? PROVIDERS : PROVIDERS.filter((spec) => spec.id === edited.provider);
+});
+
+/** Starts the form afresh, with the address and name the dialog was opened with, or the settings of the remote being edited. */
 function reset(): void {
-  Object.assign(values, emptyValues(), { address: dialog.address });
-  provider.value = 'address';
+  const edited = dialog.editing;
+  Object.assign(values, emptyValues(), edited === null ? { address: dialog.address } : edited.values);
+  provider.value = edited === null ? 'address' : edited.provider;
+  saved.value = edited === null ? new Set() : edited.saved;
   name.value = dialog.name;
   problems.value = {};
   checked.value = false;
@@ -67,7 +80,7 @@ watch(
   [provider, values],
   () => {
     if (checked.value) {
-      problems.value = formProblems(provider.value, values);
+      problems.value = formProblems(provider.value, values, saved.value);
     }
   },
   { deep: true },
@@ -135,7 +148,7 @@ watch(
 );
 
 /** The fields to show for a provider, as what's chosen so far allows. */
-const fieldsOf = (spec: ProviderSpec) => shownFields(spec, values, sshKeys.value, home.value);
+const fieldsOf = (spec: ProviderSpec) => shownFields(spec, values, sshKeys.value, home.value, saved.value);
 
 /** A key file found, as the key file field suggests it. */
 function keyFileLabel(file: Identities_Serialize['files'][number]): string {
@@ -209,7 +222,7 @@ async function connect(): Promise<void> {
     return;
   }
   checked.value = true;
-  const found = formProblems(provider.value, values);
+  const found = formProblems(provider.value, values, saved.value);
   problems.value = found;
   if (Object.keys(found).length > 0) {
     focusFirstProblem();
@@ -233,6 +246,19 @@ function onOpenAutoFocus(event: Event): void {
   event.preventDefault();
   document.querySelector<HTMLElement>('[data-remote-dialog] [role=tabpanel] input')?.focus();
 }
+
+const title = computed(() => (dialog.editing === null ? 'Connect to Server' : `Edit “${dialog.editing.settings.name}”`));
+const description = computed(() =>
+  dialog.editing === null
+    ? 'Phyle checks the connection, then keeps the server in the sidebar. Passwords and keys go to the system keyring.'
+    : 'Phyle checks the new settings before saving them. A new name alone is saved at once.',
+);
+const submitLabel = computed(() => {
+  if (dialog.editing === null) {
+    return dialog.connecting ? 'Connecting…' : 'Connect';
+  }
+  return dialog.connecting ? 'Saving…' : 'Save';
+});
 
 const input =
   'h-8 w-full rounded-sm border bg-bg px-2 text-base text-fg outline-none placeholder:text-fg-faint focus:border-accent';
@@ -260,10 +286,10 @@ const primary =
           @submit.prevent="connect"
         >
           <DialogTitle class="text-md font-semibold text-fg">
-            Connect to Server
+            {{ title }}
           </DialogTitle>
           <DialogDescription class="mt-1 text-sm text-fg-muted">
-            Phyle checks the connection, then keeps the server in the sidebar. Passwords and keys go to the system keyring.
+            {{ description }}
           </DialogDescription>
           <TabsRoot
             :model-value="provider"
@@ -276,7 +302,7 @@ const primary =
               aria-label="Provider"
             >
               <TabsTrigger
-                v-for="spec in PROVIDERS"
+                v-for="spec in providers"
                 :key="spec.id"
                 :value="spec.id"
                 :class="tab"
@@ -287,7 +313,7 @@ const primary =
             </TabsList>
             <div class="flex min-w-0 flex-1 flex-col">
               <TabsContent
-                v-for="spec in PROVIDERS"
+                v-for="spec in providers"
                 :key="spec.id"
                 :value="spec.id"
                 class="grid grid-cols-2 content-start gap-x-3 gap-y-2 outline-none"
@@ -326,6 +352,7 @@ const primary =
                       type="password"
                       autocomplete="off"
                       spellcheck="false"
+                      :placeholder="saved.has(field.key) ? SAVED : undefined"
                       :class="[input, problems[field.key] ? 'border-danger' : 'border-line']"
                       :aria-invalid="problems[field.key] ? 'true' : undefined"
                       :aria-describedby="describedBy(spec.id, field)"
@@ -372,7 +399,7 @@ const primary =
                         autocapitalize="off"
                         spellcheck="false"
                         :list="`${idOf(spec.id, field.key)}-found`"
-                        :placeholder="field.placeholder"
+                        :placeholder="saved.has(field.key) ? SAVED : field.placeholder"
                         :class="[input, problems[field.key] ? 'border-danger' : 'border-line']"
                         :aria-invalid="problems[field.key] ? 'true' : undefined"
                         :aria-describedby="describedBy(spec.id, field)"
@@ -476,7 +503,7 @@ const primary =
               :class="primary"
               :disabled="dialog.connecting"
             >
-              {{ dialog.connecting ? 'Connecting…' : 'Connect' }}
+              {{ submitLabel }}
             </button>
           </div>
         </form>

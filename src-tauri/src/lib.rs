@@ -142,7 +142,7 @@ pub fn run() {
                 ),
             }
             app.manage(queue);
-            sweep_connections(app.handle().clone());
+            watch_remotes(app.handle().clone());
             desktop::buttons::watch(app.handle().clone());
             desktop::window::open(app)?;
             Ok(())
@@ -186,13 +186,32 @@ fn hand_off(db: &Db) -> ! {
     }
 }
 
-/// Drops remote connections nothing has used for a while, once a minute.
-fn sweep_connections(app: tauri::AppHandle) {
+/// Lets the remotes see the jobs and the saved settings, sends their health
+/// to the window as it changes, puts what servers ask at a login to the
+/// person, and starts checking them.
+fn watch_remotes(app: tauri::AppHandle) {
+    let shown = app.clone();
+    let prompts = Arc::new(remote::prompts::Prompts::new(move |seen| match seen {
+        remote::prompts::Shown::Asked(prompt) => events::emit(&shown, prompt),
+        remote::prompts::Shown::Closed(closed) => events::emit(&shown, closed),
+    }));
+    app.manage(prompts.clone());
+    app.state::<Remotes>().set_asker(prompts);
+
+    let handle = app.clone();
+    app.state::<Remotes>().install(
+        Arc::new(remote::AppUsers::new(app.clone())),
+        move |id, health| {
+            events::emit(
+                &handle,
+                remote::RemoteHealthChanged {
+                    id: id.to_string(),
+                    health: health.clone(),
+                },
+            )
+        },
+    );
     tauri::async_runtime::spawn(async move {
-        let mut ticks = tokio::time::interval(provider::registry::SWEEP_EVERY);
-        loop {
-            ticks.tick().await;
-            app.state::<Remotes>().sweep_connections();
-        }
+        app.state::<Remotes>().monitor().await;
     });
 }

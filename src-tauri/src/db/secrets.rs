@@ -60,7 +60,7 @@ impl KeyForms {
 }
 
 /// Whether a remote option holds a secret, by its key or by its value.
-pub(super) fn is_secret_option(key: &str, value: &str) -> bool {
+pub(crate) fn is_secret_option(key: &str, value: &str) -> bool {
     KeyForms::of(key).names_secret() || url_has_secret(value)
 }
 

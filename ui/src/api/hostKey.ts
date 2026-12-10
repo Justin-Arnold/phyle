@@ -28,6 +28,27 @@ export async function trustHostKey(id: string): Promise<boolean> {
   return true;
 }
 
+/** How many server keys one connection may ask to trust in turn: a jump host's, then the next, up to the server's. */
+export const MOST_KEYS = 6;
+
+/**
+ * Runs `attempt`. While it fails on a server key that isn't trusted yet and
+ * `current()` says it's still wanted, shows the key waiting for the remote
+ * `id` and, once it's trusted, runs `attempt` again: a connection through
+ * jump hosts can meet a new key at each.
+ */
+export async function trustingKeys<T>(id: string, attempt: () => Promise<T>, current: () => boolean = () => true): Promise<T> {
+  for (let asked = 0; ; asked += 1) {
+    try {
+      return await attempt();
+    } catch (error) {
+      if (asked >= MOST_KEYS || !isUnknownHostKey(error) || !current() || !(await trustHostKey(id)) || !current()) {
+        throw error;
+      }
+    }
+  }
+}
+
 /**
  * Where the remote `id` opens: the login folder of an SFTP server with no
  * folder set, otherwise its root, `fallback`, which is also used when the

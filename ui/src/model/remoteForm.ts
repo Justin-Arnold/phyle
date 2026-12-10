@@ -1,7 +1,7 @@
 // The Connect to Server form: the providers it offers and the fields each
 // one asks for, checking what was typed, reading a server address such as
 // `smb://nas/share`, and turning the fields into the remote the backend
-// saves with `remote_save`.
+// adds with `remote_add`.
 //
 // What the backend reads from a remote's options (src-tauri/src/remote/):
 //
@@ -27,8 +27,12 @@
 //
 // Passwords and keys go to the backend in the options like any other value;
 // the backend files every secret option in the system keyring.
+//
+// Editing a saved remote fills the same form from its settings, which never
+// hold a secret: a field whose secret is saved is left blank, and a blank
+// one keeps the saved secret.
 
-import type { RemoteConfig_Deserialize } from '@/api/bindings';
+import type { RemoteChanges_Deserialize, RemoteConfig_Deserialize, RemoteSettings_Serialize } from '@/api/bindings';
 
 /** A provider the dialog offers. `address` reads a typed address into one of the others. */
 export type ProviderId = 'address' | 'smb' | 'sftp' | 'ftp' | 'webdav' | 's3' | 'b2' | 'swift';
@@ -112,6 +116,19 @@ export type AddressReading =
 export type BuiltRemote =
   | { readonly ok: true; readonly config: RemoteConfig_Deserialize }
   | { readonly ok: false; readonly problems: Problems };
+
+/** A saved remote's settings read into the form, with the fields whose secret is saved; or why they can't be. */
+export type EditForm =
+  | { readonly ok: true; readonly provider: ServiceId; readonly values: FormValues; readonly saved: ReadonlySet<FieldKey> }
+  | { readonly ok: false; readonly reason: string };
+
+/** The edited form turned into the changes to save, or why it can't be. */
+export type EditedRemote =
+  | { readonly ok: true; readonly changes: RemoteChanges_Deserialize }
+  | { readonly ok: false; readonly problems: Problems };
+
+/** No fields with a saved secret, as when adding a remote. */
+const NONE_SAVED: ReadonlySet<FieldKey> = new Set();
 
 const field = (
   key: FieldKey,
@@ -321,15 +338,21 @@ export function isEncryptedKey(keyFile: string, keys: SshKeys | null, home = '')
 /**
  * The fields of `spec` to show for what's chosen: a field with `when` only
  * while its condition holds. A passphrase shows only for a key file found to
- * be encrypted, or once one has been typed.
+ * be encrypted, once one has been typed, or when one is `saved`.
  */
-export function shownFields(spec: ProviderSpec, values: FormValues, keys: SshKeys | null = null, home = ''): FieldSpec[] {
+export function shownFields(
+  spec: ProviderSpec,
+  values: FormValues,
+  keys: SshKeys | null = null,
+  home = '',
+  saved: ReadonlySet<FieldKey> = NONE_SAVED,
+): FieldSpec[] {
   return spec.fields.filter((each) => {
     if (each.when && !each.when.is.includes(values[each.when.key])) {
       return false;
     }
     if (each.key === 'passphrase') {
-      return values.passphrase !== '' || isEncryptedKey(values.keyFile, keys, home);
+      return values.passphrase !== '' || saved.has('passphrase') || isEncryptedKey(values.keyFile, keys, home);
     }
     return true;
   });
@@ -592,17 +615,20 @@ function valueProblem(key: FieldKey, text: string, provider: ServiceId): string 
   }
 }
 
-/** Why the fields of one provider can't be used, by field. Empty when they can. */
-export function serviceProblems(provider: ServiceId, values: FormValues): Problems {
+/**
+ * Why the fields of one provider can't be used, by field. Empty when they
+ * can. A field left blank whose secret is `saved` counts as filled.
+ */
+export function serviceProblems(provider: ServiceId, values: FormValues, saved: ReadonlySet<FieldKey> = NONE_SAVED): Problems {
   const problems: Problems = {};
-  const filled = (key: FieldKey) => values[key].trim() !== '';
-  for (const spec of shownFields(providerSpec(provider), values)) {
+  const filled = (key: FieldKey) => values[key].trim() !== '' || saved.has(key);
+  for (const spec of shownFields(providerSpec(provider), values, null, '', saved)) {
     if (spec.kind === 'switch') {
       continue;
     }
     const text = values[spec.key].trim();
     if (text === '') {
-      if (spec.required) {
+      if (spec.required && !saved.has(spec.key)) {
         problems[spec.key] = `${spec.label} is needed.`;
       }
       continue;
@@ -632,9 +658,9 @@ export function serviceProblems(provider: ServiceId, values: FormValues): Proble
 }
 
 /** Why the form can't be used, by field, for any provider. Empty when it can. */
-export function formProblems(provider: ProviderId, values: FormValues): Problems {
+export function formProblems(provider: ProviderId, values: FormValues, saved: ReadonlySet<FieldKey> = NONE_SAVED): Problems {
   if (provider !== 'address') {
-    return serviceProblems(provider, values);
+    return serviceProblems(provider, values, saved);
   }
   const reading = readAddress(values.address);
   if (!reading.ok) {
@@ -871,7 +897,7 @@ function serviceConfig(provider: ServiceId, values: FormValues): Pick<RemoteConf
 }
 
 /**
- * The remote the form describes, ready for `remote_save`: named `name`, or
+ * The remote the form describes, ready for `remote_add`: named `name`, or
  * the default name when that's blank, with an id none of `taken` has.
  */
 export function buildRemote(provider: ProviderId, values: FormValues, name: string, taken: ReadonlySet<string>): BuiltRemote {
@@ -888,4 +914,169 @@ export function buildRemote(provider: ProviderId, values: FormValues, name: stri
     ok: true,
     config: { id: remoteId(chosen, taken), name: chosen, ...serviceConfig(resolved.provider, resolved.values) },
   };
+}
+
+/**
+ * Each provider's fields whose value the backend keeps in the keyring, and
+ * the option each is saved as. An SFTP key file's path is kept there too,
+ * though it's no secret, and comes back unless the keyring is locked.
+ */
+const KEPT_FIELDS: Record<ServiceId, Partial<Record<FieldKey, string>>> = {
+  smb: { password: 'password' },
+  sftp: { password: 'password', passphrase: 'passphrase', keyFile: 'key' },
+  ftp: { password: 'password' },
+  webdav: { password: 'password' },
+  s3: { secretAccessKey: 'secret_access_key' },
+  b2: { applicationKey: 'application_key' },
+  swift: { token: 'token' },
+};
+
+const SERVICES: ReadonlySet<string> = new Set(Object.keys(KEPT_FIELDS));
+
+/** A URL, or null when `text` isn't one. */
+function urlOf(text: string | undefined): URL | null {
+  try {
+    return text ? new URL(text) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A URL's server as the Server field takes it: an IPv6 address without its brackets. */
+const serverOf = (url: URL) => (url.hostname.startsWith('[') ? url.hostname.slice(1, -1) : url.hostname);
+
+/**
+ * A saved remote's settings read back into the form: the reverse of what
+ * adding it built. Its secrets aren't in them, so their fields stay blank
+ * and are named in `saved`. Settings the form can't show, such as an
+ * address with a password in it, can't be edited.
+ */
+export function formFromSettings(settings: RemoteSettings_Serialize): EditForm {
+  const scheme = settings.scheme.toLowerCase();
+  if (!SERVICES.has(scheme)) {
+    return { ok: false, reason: `Phyle can’t edit ${settings.scheme} remotes.` };
+  }
+  const provider = scheme as ServiceId;
+  const kept = KEPT_FIELDS[provider];
+  const keptOptions = new Set(Object.values(kept));
+  const unreadable: EditForm = {
+    ok: false,
+    reason: 'Its settings hold more than this form shows, so it can’t be edited here. Remove it and connect to it again.',
+  };
+  if (settings.secrets.some((key) => !keptOptions.has(key))) {
+    return unreadable;
+  }
+  const option = (key: string) => settings.options[key] ?? '';
+  const folder = settings.root ?? '';
+  const values = emptyValues();
+  switch (provider) {
+    case 'smb': {
+      const url = urlOf(settings.options.endpoint);
+      if (!url) {
+        return unreadable;
+      }
+      Object.assign(values, {
+        host: serverOf(url),
+        port: url.port,
+        share: pathParts(url.pathname)[0] ?? '',
+        folder,
+        username: option('username'),
+        domain: option('domain'),
+      });
+      break;
+    }
+    case 'sftp': {
+      const url = urlOf(settings.options.endpoint);
+      if (!url) {
+        return unreadable;
+      }
+      const auth = option('auth');
+      Object.assign(values, {
+        host: serverOf(url),
+        port: option('port') || url.port,
+        username: option('user'),
+        signIn: SIGN_IN_CHOICES.some((choice) => choice.value === auth) ? auth : 'ssh',
+        keyFile: option('key'),
+        agentKey: option('identity'),
+        folder,
+      });
+      break;
+    }
+    case 'ftp': {
+      const url = urlOf(settings.options.endpoint);
+      if (!url) {
+        return unreadable;
+      }
+      Object.assign(values, {
+        host: serverOf(url),
+        port: url.port,
+        secure: url.protocol === 'ftps:' ? 'true' : '',
+        username: option('user'),
+        folder,
+      });
+      break;
+    }
+    case 'webdav':
+      Object.assign(values, { url: option('endpoint'), username: option('username') });
+      break;
+    case 's3':
+      Object.assign(values, {
+        bucket: option('bucket'),
+        region: option('region'),
+        endpoint: option('endpoint'),
+        accessKeyId: option('access_key_id'),
+        folder,
+      });
+      break;
+    case 'b2':
+      Object.assign(values, {
+        bucket: option('bucket'),
+        bucketId: option('bucket_id'),
+        keyId: option('application_key_id'),
+        folder,
+      });
+      break;
+    case 'swift':
+      Object.assign(values, { endpoint: option('endpoint'), container: option('container'), folder });
+      break;
+  }
+  const saved = new Set(
+    (Object.entries(kept) as [FieldKey, string][]).filter(([, key]) => settings.secrets.includes(key)).map(([field]) => field),
+  );
+  return { ok: true, provider, values, saved };
+}
+
+/**
+ * The changes the edited form makes to the saved remote `settings`. A field
+ * left blank whose secret is `saved` keeps it, so it isn't sent. Any option
+ * the form no longer sets is cleared, so a secret the chosen sign-in doesn't
+ * use, such as an SFTP password once signing in with a key, goes too.
+ */
+export function changesFrom(
+  provider: ServiceId,
+  values: FormValues,
+  name: string,
+  settings: RemoteSettings_Serialize,
+  saved: ReadonlySet<FieldKey>,
+): EditedRemote {
+  const problems = serviceProblems(provider, values, saved);
+  if (Object.keys(problems).length > 0) {
+    return { ok: false, problems };
+  }
+  const chosen = name.trim() || defaultName(provider, values);
+  if (chosen === '') {
+    return { ok: false, problems: { name: 'Name is needed.' } };
+  }
+  const config = serviceConfig(provider, values);
+  const options = config.options ?? {};
+  const kept = KEPT_FIELDS[provider];
+  const keeping = new Set(
+    shownFields(providerSpec(provider), values, null, '', saved)
+      .filter((field) => saved.has(field.key) && values[field.key].trim() === '')
+      .map((field) => kept[field.key])
+      .filter((key): key is string => key !== undefined),
+  );
+  const before = new Set([...Object.keys(settings.options), ...settings.secrets]);
+  const clear = [...before].filter((key) => !(key in options) && !keeping.has(key)).sort();
+  return { ok: true, changes: { name: chosen, root: config.root ?? null, options, clear } };
 }

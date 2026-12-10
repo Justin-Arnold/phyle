@@ -448,6 +448,23 @@ impl JobCtx {
         self.control().map_or(Ok(()), |control| control.check(path))
     }
 
+    /// Runs `work`, but gives up with a cancel error as soon as the job is
+    /// cancelled, rather than waiting for `work` to come back. A job without
+    /// an id never stops.
+    pub async fn unless_cancelled<T>(
+        &self,
+        at: Option<&Path>,
+        work: impl std::future::Future<Output = Result<T>>,
+    ) -> Result<T> {
+        let Some(control) = self.control() else {
+            return work.await;
+        };
+        tokio::select! {
+            done = work => done,
+            () = control.cancelled() => Err(control::cancelled(at)),
+        }
+    }
+
     /// Whether the job was cancelled, without waiting out a pause: for async
     /// code that must not block a runtime worker.
     pub fn cancelling(&self) -> bool {

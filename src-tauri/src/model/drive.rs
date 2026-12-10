@@ -37,10 +37,34 @@ pub struct RemoteCaps {
 }
 
 /// The last known connection state of a remote.
-#[derive(Debug, Clone, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteHealth {
-    pub status: String,
+    pub status: RemoteStatus,
     pub message: Option<String>,
+    /// When it was last checked or used, in seconds since the Unix epoch.
     pub checked_at: Option<u64>,
+}
+
+/// How a remote's connection stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RemoteStatus {
+    /// Not checked yet.
+    #[default]
+    Unknown,
+    /// A check the user asked for is running.
+    Checking,
+    /// Connected and answering.
+    Connected,
+    /// Answering, with no connection kept open.
+    Idle,
+    /// The server can't be reached, or the folder behind it isn't there.
+    Offline,
+    /// The server refused the sign-in.
+    AuthRequired,
+    /// The SFTP server's key isn't trusted yet.
+    Untrusted,
+    /// Anything else that went wrong, such as a server key that changed.
+    Error,
 }

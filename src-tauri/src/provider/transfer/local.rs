@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use crate::copier::{StagedReplace, Symlinks};
 use crate::error::{Error, ErrorKind, Result};
@@ -110,6 +111,8 @@ pub struct Download {
     file: Option<File>,
     stage: Option<StagedReplace>,
     destination: PathBuf,
+    /// The modified time to give the file once it's written.
+    modified: Option<SystemTime>,
 }
 
 impl Download {
@@ -133,6 +136,7 @@ impl Download {
             file: Some(file),
             stage,
             destination: destination.to_path_buf(),
+            modified: None,
         })
     }
 
@@ -153,13 +157,25 @@ impl Download {
         })
     }
 
-    /// Flushes the file, syncs a staged one, and puts it in place.
+    /// Gives the file the modified time `at` once it's written, unless the
+    /// filesystem refuses it.
+    pub fn keep_modified(&mut self, at: Option<SystemTime>) {
+        self.modified = at;
+    }
+
+    /// Flushes the file, gives it its time, syncs a staged one, and puts it
+    /// in place.
     pub fn finish(self) -> Result<()> {
+        let modified = self.modified;
         self.finish_with(
-            |file, staged, destination| {
+            move |file, staged, destination| {
                 file.flush().map_err(|error| {
                     Error::io("Unable to flush destination file", destination, error)
                 })?;
+
+                if let Some(at) = modified {
+                    let _ = file.set_modified(at);
+                }
 
                 if staged {
                     file.sync_all().map_err(|error| {

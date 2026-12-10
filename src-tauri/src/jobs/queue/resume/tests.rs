@@ -771,3 +771,120 @@ fn dismissing_removes_the_jobs_stages_on_a_remote_too() {
         vec![".phyle-copy-90-0.tmp".to_string(), "kept.flac".to_string()]
     );
 }
+
+/// Remotes with `nas`, an `fs` remote served from `served`.
+fn nas_at(served: &Path) -> Remotes {
+    let remotes = Remotes::default();
+    remotes
+        .register(crate::remote::RemoteConfig {
+            id: "nas".into(),
+            name: "NAS".into(),
+            scheme: "fs".into(),
+            root: Some(text(served)),
+            options: Default::default(),
+        })
+        .expect("registered");
+    remotes
+}
+
+fn touch(path: &Path, at: std::time::SystemTime) {
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_modified(at))
+        .unwrap();
+}
+
+#[test]
+fn a_copy_to_or_from_a_remote_placed_before_a_crash_is_done_when_its_size_and_time_match() {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let root = Scratch::new("resume-remote");
+    let (local, served) = (root.join("local"), root.join("served"));
+    fs::create_dir_all(&local).unwrap();
+    fs::create_dir_all(&served).unwrap();
+    let remotes = nas_at(&served);
+    let then = UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+    let item = |from: String, to: String| BatchItem {
+        from,
+        to,
+        overwrite: false,
+        symlink_mode: Default::default(),
+    };
+
+    // Up: a local file kept to the nanosecond, its copy to the second.
+    fs::write(local.join("up.flac"), b"song").unwrap();
+    touch(&local.join("up.flac"), then + Duration::from_millis(300));
+    fs::write(served.join("up.flac"), b"song").unwrap();
+    touch(&served.join("up.flac"), then);
+    // Down: the same, the other way.
+    fs::write(served.join("down.flac"), b"tune").unwrap();
+    touch(&served.join("down.flac"), then);
+    fs::write(local.join("down.flac"), b"tune").unwrap();
+    touch(&local.join("down.flac"), then);
+    // Someone else's file at the destination: another age.
+    fs::write(local.join("theirs.flac"), b"mine").unwrap();
+    touch(&local.join("theirs.flac"), then);
+    fs::write(served.join("theirs.flac"), b"them").unwrap();
+    touch(&served.join("theirs.flac"), then + Duration::from_secs(9));
+
+    let request = JobRequest::Copy(Transfer {
+        items: vec![
+            item(text(&local.join("up.flac")), "remote://nas/up.flac".into()),
+            item(
+                "remote://nas/down.flac".into(),
+                text(&local.join("down.flac")),
+            ),
+            item(
+                text(&local.join("theirs.flac")),
+                "remote://nas/theirs.flac".into(),
+            ),
+        ],
+        max_concurrency: Some(1),
+    });
+    let items: Vec<StoredItem> = (0..3)
+        .map(|position| {
+            let names = ["up", "down", "theirs"];
+            let (from, to) = match position {
+                1 => (
+                    "remote://nas/down.flac".to_string(),
+                    text(&local.join("down.flac")),
+                ),
+                _ => (
+                    text(&local.join(format!("{}.flac", names[position as usize]))),
+                    format!("remote://nas/{}.flac", names[position as usize]),
+                ),
+            };
+            StoredItem {
+                position,
+                source: from,
+                target: Some(to),
+                ..kept(position, &local, None)
+            }
+        })
+        .collect();
+    let job = job_for(&items);
+    let kept = Kept {
+        items,
+        cursor: None,
+    };
+    let outcome = block_on(resume(&job, &remotes, request, &kept, None)).expect("resumed");
+
+    assert_eq!(
+        &statuses(&outcome)[..2],
+        [ItemStatus::Completed, ItemStatus::Completed]
+    );
+    let Outcome::Batch { report } = &outcome else {
+        unreachable!()
+    };
+    assert_eq!(
+        report.items[2].errors[0].kind,
+        ErrorKind::Exists,
+        "another file at the destination runs again and is refused"
+    );
+    assert_eq!(
+        fs::read(served.join("theirs.flac")).unwrap(),
+        b"them",
+        "never replaced"
+    );
+}

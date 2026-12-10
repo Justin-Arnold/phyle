@@ -1,8 +1,11 @@
 //! What the UI asks a job to do.
 
+use std::collections::HashSet;
+
 use serde::Deserialize;
 
 use crate::archive::PackOptions;
+use crate::remote::RemoteRef;
 use crate::transfer::{BatchItem, Disposal};
 
 /// A job to start: what it does, and how the jobs list names it.
@@ -192,6 +195,21 @@ impl JobRequest {
                 .collect(),
             Self::Measure(_) => Vec::new(),
         }
+    }
+
+    /// The remotes the job works on, Measure's included, which keeps its
+    /// paths out of [`JobRequest::paths`] so it never waits its turn.
+    pub fn remote_ids(&self) -> HashSet<String> {
+        let measured = match self {
+            Self::Measure(measure) => measure.paths.clone(),
+            _ => Vec::new(),
+        };
+        self.paths()
+            .iter()
+            .chain(&measured)
+            .filter_map(|path| RemoteRef::parse(path))
+            .map(|remote| remote.remote)
+            .collect()
     }
 
     /// How many items the job was given.

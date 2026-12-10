@@ -16,6 +16,9 @@ import OpenWithView from './OpenWithView.vue';
 const dialogs = useDialogs();
 const text = ref('');
 const field = useTemplateRef<HTMLInputElement>('field');
+/** What's typed into each of a server's questions, in order. */
+const replies = ref<string[]>([]);
+const form = useTemplateRef<HTMLFormElement>('form');
 
 const request = computed(() => dialogs.current);
 const open = computed(() => request.value !== null);
@@ -39,6 +42,14 @@ const words = computed(() => {
       confirmLabel: 'Trust and connect',
     };
   }
+  if (current.kind === 'sign-in') {
+    const said = [current.name, current.instruction].map((each) => each.trim()).filter((each) => each !== '');
+    return {
+      title: `Sign in to ${current.remote}`,
+      description: said.length > 0 ? said.join(' — ') : 'The server asks for more to sign in.',
+      confirmLabel: 'Sign in',
+    };
+  }
   return {
     title: current.title,
     description: current.description,
@@ -50,6 +61,7 @@ const words = computed(() => {
 // field always starts empty, and what was typed goes once it's answered.
 watch(request, (next) => {
   text.value = next?.kind === 'prompt' ? next.value : '';
+  replies.value = next?.kind === 'sign-in' ? next.prompts.map(() => '') : [];
 });
 
 function onOpenChange(next: boolean): void {
@@ -73,6 +85,12 @@ function onOpenAutoFocus(event: Event): void {
     event.preventDefault();
     const list = document.querySelector<HTMLElement>('[data-open-with-list]');
     (list?.querySelector<HTMLElement>('[aria-selected=true]') ?? list)?.focus();
+    return;
+  }
+  if (current?.kind === 'sign-in') {
+    // The first question takes focus.
+    event.preventDefault();
+    form.value?.querySelector<HTMLInputElement>('input')?.focus();
     return;
   }
   if (current?.kind !== 'prompt' && current?.kind !== 'password') {
@@ -99,6 +117,11 @@ function submit(): void {
     if (typed !== '') {
       dialogs.answer(typed);
     }
+  } else if (current?.kind === 'sign-in') {
+    // An empty answer is still an answer: some servers ask only for Enter.
+    const typed = replies.value;
+    replies.value = [];
+    dialogs.answer(typed);
   } else if (current?.kind === 'confirm' || current?.kind === 'host-key') {
     dialogs.answer(true);
   }
@@ -143,6 +166,7 @@ const primary =
         />
         <form
           v-else-if="words"
+          ref="form"
           @submit.prevent="submit"
         >
           <DialogTitle class="text-md font-semibold text-fg">
@@ -165,8 +189,25 @@ const primary =
               Trust it only if that’s the server’s key. Phyle adds it to ~/.ssh/known_hosts, where ssh trusts it too.
             </p>
           </template>
+          <template v-if="request.kind === 'sign-in'">
+            <label
+              v-for="(question, index) in request.prompts"
+              :key="index"
+              class="mt-3 block text-sm text-fg"
+              data-sign-in-question
+            >
+              {{ question.text.trim() || 'Answer' }}
+              <input
+                v-model="replies[index]"
+                :type="question.echo ? 'text' : 'password'"
+                autocomplete="off"
+                spellcheck="false"
+                class="mt-1 h-8 w-full rounded-sm border border-line bg-bg px-2 text-base text-fg outline-none focus:border-accent"
+              >
+            </label>
+          </template>
           <input
-            v-if="request.kind === 'prompt'"
+            v-else-if="request.kind === 'prompt'"
             ref="field"
             v-model="text"
             class="mt-3 h-8 w-full rounded-sm border border-line bg-bg px-2 text-base text-fg outline-none focus:border-accent"

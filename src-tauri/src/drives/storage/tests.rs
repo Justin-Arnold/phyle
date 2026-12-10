@@ -18,8 +18,9 @@ fn remote_paths_classify_as_remote() {
 }
 
 #[test]
-fn a_bare_remote_scheme_classifies_as_remote() {
-    assert_eq!(Medium::of("remote://"), Medium::Remote);
+fn a_remote_path_that_names_no_remote_is_not_read_as_a_local_path() {
+    assert_eq!(Medium::of("remote://"), Medium::Unknown);
+    assert_eq!(Medium::of("remote:///dir"), Medium::Unknown);
 }
 
 #[test]

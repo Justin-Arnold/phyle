@@ -52,20 +52,27 @@ export const useLibrary = defineStore('library', () => {
 
   let following = false;
 
-  /** Reads the tags again whenever a job moves some with its items. */
-  function followTagMoves(): void {
+  /**
+   * Reads the tags again whenever a job moves some with its items, and
+   * everything again when a remote is added, edited or removed: a removed
+   * one takes its favourites, recent places and tags with it.
+   */
+  function follow(): void {
     if (following) {
       return;
     }
     following = true;
     void events.tagsMoved.listen(() => void loadTags().catch(() => {}));
+    void events.remotesChanged.listen(
+      () => void Promise.all([loadFavorites(), loadRecents(), loadTags()]).catch(() => {}),
+    );
   }
 
   async function load(): Promise<void> {
     if (!inDesktopApp()) {
       return;
     }
-    followTagMoves();
+    follow();
     await Promise.all([loadFavorites(), loadRecents(), loadTags()]).catch((failure: unknown) =>
       notices.failed('Couldn’t read the sidebar', failure),
     );

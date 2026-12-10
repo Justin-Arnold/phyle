@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { userEvent } from 'vitest/browser';
-import { createVaporApp, nextTick, reactive } from 'vue';
+import { createVaporApp, nextTick, reactive, ref } from 'vue';
+import { nameRemotesWith } from '@/model/paths';
 import '@/theme/app.css';
 import PathBar from './PathBar.vue';
 
@@ -94,6 +95,21 @@ describe('the path bar', () => {
     state.location = 'remote://nas/photos';
     await nextTick();
     expect(crumbs().map((crumb) => crumb.textContent?.trim())).toEqual(['nas', 'photos']);
+  });
+
+  it('names a remote’s top as the remote is named, and follows a rename', async () => {
+    const names = ref<ReadonlyMap<string, string>>(new Map([['nas', 'NAS - Media']]));
+    nameRemotesWith((id) => names.value.get(id) ?? id);
+    try {
+      state.location = 'remote://nas/photos';
+      await nextTick();
+      expect(crumbs().map((crumb) => crumb.textContent?.trim())).toEqual(['NAS - Media', 'photos']);
+      names.value = new Map([['nas', 'Films']]);
+      await nextTick();
+      expect(crumbs().map((crumb) => crumb.textContent?.trim())).toEqual(['Films', 'photos']);
+    } finally {
+      nameRemotesWith((id) => id);
+    }
   });
 
   it('keeps the current folder in view when the crumbs don’t fit', async () => {

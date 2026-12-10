@@ -194,6 +194,20 @@ impl Queue {
         sudo: Option<String>,
         wait: bool,
     ) -> Result<(JobState, Option<oneshot::Receiver<JobState>>)> {
+        // Only this computer's items can run as root: a password sent with a
+        // remote item would otherwise be dropped without a word.
+        if sudo.is_some()
+            && !start
+                .request
+                .paths()
+                .iter()
+                .all(|path| retry::is_local(path))
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Only items on this computer can be worked on as an administrator.",
+            ));
+        }
         let places = self.shared.runner.places(&start.request).await;
         let shared = &self.shared;
         let (id, created_at) = {
@@ -356,6 +370,75 @@ impl Queue {
             let runner = self.shared.runner.clone();
             tauri::async_runtime::spawn(async move {
                 for (id, request, kept) in unresumable {
+                    runner.discard(id, request, kept).await;
+                }
+            });
+        }
+    }
+
+    /// The remotes that unfinished jobs work on: running, queued or paused,
+    /// and not interrupted.
+    pub fn remotes_in_use(&self) -> HashSet<String> {
+        self.shared
+            .lock()
+            .entries
+            .iter()
+            .filter(|entry| !entry.status.is_finished())
+            .flat_map(|entry| entry.start.request.remote_ids())
+            .collect()
+    }
+
+    /// Refuses with [`ErrorKind::RemoteBusy`] while a job works on the remote
+    /// `id`: one running, and, when `elsewhere` (the remote is to point at
+    /// another place), one queued or paused too, so no job spans two
+    /// servers.
+    pub fn remote_free(&self, id: &str, elsewhere: bool) -> Result<()> {
+        busy_on(&self.shared.lock(), id, elsewhere)
+    }
+
+    /// Runs `change` once no job holds the remote `id` as
+    /// [`Queue::remote_free`] says, holding the queue so none starts
+    /// meanwhile. `change` mustn't wait on the queue.
+    pub fn while_remote_free<T>(
+        &self,
+        id: &str,
+        elsewhere: bool,
+        change: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let board = self.shared.lock();
+        busy_on(&board, id, elsewhere)?;
+        let changed = change();
+        drop(board);
+        changed
+    }
+
+    /// Takes Resume away from the interrupted jobs on the remote `id`, which
+    /// now points somewhere else or is gone, and clears up what they left.
+    /// They stay listed, to dismiss.
+    pub fn unresume_on(&self, id: &str) {
+        let shared = &self.shared;
+        let mut board = shared.lock();
+        let mut cleared = Vec::new();
+        for entry in &mut board.entries {
+            if entry.status == JobStatus::Interrupted
+                && entry.resumable
+                && entry.start.request.remote_ids().contains(id)
+            {
+                entry.resumable = false;
+                shared.journal.note(Note::Unresumable {
+                    id: entry.id.clone(),
+                });
+                shared.emitter.changed(&entry.state(false));
+                if let Some(kept) = &entry.kept {
+                    cleared.push((entry.id.clone(), entry.start.request.clone(), kept.clone()));
+                }
+            }
+        }
+        drop(board);
+        if !cleared.is_empty() {
+            let runner = shared.runner.clone();
+            tauri::async_runtime::spawn(async move {
+                for (id, request, kept) in cleared {
                     runner.discard(id, request, kept).await;
                 }
             });
@@ -682,6 +765,39 @@ impl Queue {
         };
         change(shared, &mut board, index);
         shared.flush(&mut board);
+    }
+}
+
+/// The refusal while a job on the remote `id` stops it changing: see
+/// [`Queue::remote_free`].
+fn busy_on(board: &Board, id: &str, elsewhere: bool) -> Result<()> {
+    for entry in &board.entries {
+        let running = entry.status.holds_places();
+        let waiting = matches!(entry.status, JobStatus::Queued | JobStatus::Paused);
+        if !(running || (elsewhere && waiting)) || !entry.start.request.remote_ids().contains(id) {
+            continue;
+        }
+        let label = entry.start.label.trim();
+        let job = if label.is_empty() {
+            "the job on it".to_string()
+        } else {
+            format!("“{label}”")
+        };
+        let message = if running {
+            format!("Wait for {job} to finish first.")
+        } else {
+            format!("{job} is waiting to use it. Let it finish or cancel it first.")
+        };
+        return Err(Error::new(ErrorKind::RemoteBusy, upper_first(&message)));
+    }
+    Ok(())
+}
+
+fn upper_first(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
     }
 }
 

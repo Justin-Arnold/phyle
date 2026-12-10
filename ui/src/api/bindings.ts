@@ -90,6 +90,13 @@ export const commands = {
 	networkBrowse: (on: boolean, options?: InvokeOptions) => typedError<NetworkServer_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("network_browse", { on }, options)),
 	/**  What's found now, matched against the remotes as they are now. */
 	networkServers: (options?: InvokeOptions) => typedError<NetworkServer_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("network_servers", undefined, options)),
+	/**
+	 *  The address to connect to the found server `id`'s `kind` service at
+	 *  `port` with: its `.local` name when this computer resolves it, so the
+	 *  saved remote keeps working when the server's address changes; otherwise
+	 *  its address. `None` once the server is gone.
+	 */
+	networkConnectAddress: (id: string, kind: ServiceKind, port: number, options?: InvokeOptions) => typedError<string | null, CommandError_Serialize>(__TAURI_INVOKE("network_connect_address", { id, kind, port }, options)),
 	launchDefault: (path: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_default", { path }, options)),
 	launchChoices: (path: string, options?: InvokeOptions) => typedError<AppChoices_Serialize, CommandError_Serialize>(__TAURI_INVOKE("launch_choices", { path }, options)),
 	launchWith: (path: string, appId: string, remember: boolean, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_with", { path, appId, remember }, options)),
@@ -111,9 +118,37 @@ export const commands = {
 	 *  next close asks again.
 	 */
 	appKeepRunning: (options?: InvokeOptions) => __TAURI_INVOKE<void>("app_keep_running", undefined, options),
-	remoteSave: (config: RemoteConfig_Deserialize, options?: InvokeOptions) => typedError<RemoteInfo_Serialize, CommandError_Serialize>(__TAURI_INVOKE("remote_save", { config }, options)),
+	/**
+	 *  Adds a new remote, after checking it connects. A remote whose id is
+	 *  taken is refused with `remote_exists`.
+	 */
+	remoteAdd: (config: RemoteConfig_Deserialize, options?: InvokeOptions) => typedError<RemoteInfo_Serialize, CommandError_Serialize>(__TAURI_INVOKE("remote_add", { config }, options)),
+	/**
+	 *  The saved remote `id`'s settings, for editing. Secrets are never sent:
+	 *  the options that have one saved are named instead.
+	 */
+	remoteGet: (id: string, options?: InvokeOptions) => typedError<RemoteSettings_Serialize, CommandError_Serialize>(__TAURI_INVOKE("remote_get", { id }, options)),
+	/**
+	 *  Edits the saved remote `id`: see [`manage::update`]. Refused with
+	 *  `remote_busy` while a job on it stops the edit.
+	 */
+	remoteUpdate: (id: string, changes: RemoteChanges_Deserialize, options?: InvokeOptions) => typedError<RemoteInfo_Serialize, CommandError_Serialize>(__TAURI_INVOKE("remote_update", { id, changes }, options)),
+	/**
+	 *  Removes the remote `id`, with its favourites, recent places and tags.
+	 *  Refused with `remote_busy` while a job on it runs.
+	 */
 	remoteDelete: (id: string, options?: InvokeOptions) => typedError<boolean, CommandError_Serialize>(__TAURI_INVOKE("remote_delete", { id }, options)),
+	/**
+	 *  How many favourites, recent places and tags go with the remote `id` when
+	 *  it's removed.
+	 */
+	remoteDependents: (id: string, options?: InvokeOptions) => typedError<RemoteDependents, CommandError_Serialize>(__TAURI_INVOKE("remote_dependents", { id }, options)),
 	remoteTest: (id: string, options?: InvokeOptions) => typedError<RemoteInfo_Serialize, CommandError_Serialize>(__TAURI_INVOKE("remote_test", { id }, options)),
+	/**
+	 *  Answers the questions `request` a server asked at a login, or cancels
+	 *  them with no answers. False when nothing waits for them any more.
+	 */
+	remoteAnswer: (request: number, answers: string[] | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("remote_answer", { request, answers }, options),
 	remoteSetOpen: (ids: string[], options?: InvokeOptions) => typedError<RemoteRelease_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("remote_set_open", { ids }, options)),
 	/**
 	 *  Where the remote `id` opens, as a URI: an SFTP remote without a folder
@@ -146,6 +181,10 @@ export const events = {
 	jobChanged: makeEvent<JobChanged_Serialize, JobChanged_Deserialize>("job:changed"),
 	networkChanged: makeEvent<NetworkChanged_Serialize, NetworkChanged_Deserialize>("network:changed"),
 	quitAsked: makeEvent<QuitAsked, QuitAsked>("quit:asked"),
+	remoteHealth: makeEvent<RemoteHealthChanged_Serialize, RemoteHealthChanged_Deserialize>("remote:health"),
+	remotePrompt: makeEvent<RemotePrompt, RemotePrompt>("remote:prompt"),
+	remotePromptClosed: makeEvent<RemotePromptClosed, RemotePromptClosed>("remote:prompt-closed"),
+	remotesChanged: makeEvent<RemotesChanged, RemotesChanged>("remotes:changed"),
 	searchResults: makeEvent<SearchBatch_Serialize, SearchBatch_Deserialize>("search:results"),
 	tagsMoved: makeEvent<TagsMoved, TagsMoved>("tags:moved"),
 	watchChanged: makeEvent<FolderChanged, FolderChanged>("watch:changed"),
@@ -681,6 +720,11 @@ export type ErrorKind =
  *  share or folder.
  */
 "remote_login_refused" | 
+/**
+ *  The server asks for more to sign in, such as a second-factor code,
+ *  and nobody was there to answer.
+ */
+"remote_sign_in_needed" | 
 /**  A server could not be reached, or did not answer in time. */
 "remote_unreachable" | 
 /**
@@ -693,6 +737,13 @@ export type ErrorKind =
  *  the connection was refused.
  */
 "remote_host_key_changed" | 
+/**  A remote with that id is already saved. */
+"remote_exists" | 
+/**
+ *  A job on the remote is running or waiting, so its connection can't
+ *  change or it can't be removed yet.
+ */
+"remote_busy" | 
 /**  The encrypted drive did not accept the password. */
 "unlock_rejected" | 
 /**  Mounting, unlocking or ejecting a drive failed. */
@@ -1528,6 +1579,13 @@ export type Progress_Serialize = {
 	currentTotalBytes: number,
 };
 
+/**  One question, such as `Verification code:`. */
+export type Question = {
+	text: string,
+	/**  Whether the answer may be shown as it's typed. */
+	echo: boolean,
+};
+
 /**
  *  The payload of [`crate::events::QUIT_ASKED`]: closing waits for an
  *  answer, since this many jobs are going.
@@ -1560,6 +1618,35 @@ export type RemoteCaps = {
 	isMountBacked: boolean,
 };
 
+/**  An edit of a saved remote. Its id and protocol stay as they are. */
+export type RemoteChanges = RemoteChanges_Serialize | RemoteChanges_Deserialize;
+
+/**  An edit of a saved remote. Its id and protocol stay as they are. */
+export type RemoteChanges_Deserialize = {
+	name: string,
+	root?: string | null,
+	/**
+	 *  Options to set. One left out keeps its saved value, so a secret
+	 *  field left blank keeps the saved secret.
+	 */
+	options?: { [key in string]: string },
+	/**  Options to remove, secrets included. */
+	clear?: string[],
+};
+
+/**  An edit of a saved remote. Its id and protocol stay as they are. */
+export type RemoteChanges_Serialize = {
+	name: string,
+	root: string | null,
+	/**
+	 *  Options to set. One left out keeps its saved value, so a secret
+	 *  field left blank keeps the saved secret.
+	 */
+	options: { [key in string]: string },
+	/**  Options to remove, secrets included. */
+	clear: string[],
+};
+
 export type RemoteConfig = RemoteConfig_Serialize | RemoteConfig_Deserialize;
 
 export type RemoteConfig_Deserialize = {
@@ -1578,20 +1665,53 @@ export type RemoteConfig_Serialize = {
 	options: { [key in string]: string },
 };
 
+/**  What's kept of a remote that goes with it. */
+export type RemoteDependents = {
+	favorites: number,
+	recents: number,
+	tags: number,
+};
+
 /**  The last known connection state of a remote. */
 export type RemoteHealth = RemoteHealth_Serialize | RemoteHealth_Deserialize;
 
+/**
+ *  The payload of [`crate::events::REMOTE_HEALTH`]: a remote's health
+ *  changed.
+ */
+export type RemoteHealthChanged = RemoteHealthChanged_Serialize | RemoteHealthChanged_Deserialize;
+
+/**
+ *  The payload of [`crate::events::REMOTE_HEALTH`]: a remote's health
+ *  changed.
+ */
+export type RemoteHealthChanged_Deserialize = {
+	id: string,
+	health: RemoteHealth_Deserialize,
+};
+
+/**
+ *  The payload of [`crate::events::REMOTE_HEALTH`]: a remote's health
+ *  changed.
+ */
+export type RemoteHealthChanged_Serialize = {
+	id: string,
+	health: RemoteHealth_Serialize,
+};
+
 /**  The last known connection state of a remote. */
 export type RemoteHealth_Deserialize = {
-	status: string,
+	status: RemoteStatus,
 	message?: string | null,
+	/**  When it was last checked or used, in seconds since the Unix epoch. */
 	checkedAt?: number | null,
 };
 
 /**  The last known connection state of a remote. */
 export type RemoteHealth_Serialize = {
-	status: string,
+	status: RemoteStatus,
 	message: string | null,
+	/**  When it was last checked or used, in seconds since the Unix epoch. */
 	checkedAt: number | null,
 };
 
@@ -1617,6 +1737,27 @@ export type RemoteInfo_Serialize = {
 	health: RemoteHealth_Serialize,
 };
 
+/**  Questions for the person, from a remote's server. */
+export type RemotePrompt = {
+	/**  Which questions these are, for the answer. */
+	request: number,
+	/**  The remote signing in. */
+	id: string,
+	/**  What the server calls this round, often nothing. */
+	name: string,
+	/**  What the server says to do, often nothing. */
+	instruction: string,
+	prompts: Question[],
+};
+
+/**
+ *  Questions withdrawn, as the login stopped waiting for them: answered,
+ *  timed out, or given up by the server.
+ */
+export type RemotePromptClosed = {
+	request: number,
+};
+
 export type RemoteRelease = RemoteRelease_Serialize | RemoteRelease_Deserialize;
 
 export type RemoteRelease_Deserialize = {
@@ -1632,6 +1773,66 @@ export type RemoteRelease_Serialize = {
 	released: boolean,
 	message: string | null,
 };
+
+/**
+ *  A saved remote's settings for editing. Secrets are never given: each
+ *  saved one is named in `secrets` instead.
+ */
+export type RemoteSettings = RemoteSettings_Serialize | RemoteSettings_Deserialize;
+
+/**
+ *  A saved remote's settings for editing. Secrets are never given: each
+ *  saved one is named in `secrets` instead.
+ */
+export type RemoteSettings_Deserialize = {
+	id: string,
+	name: string,
+	scheme: string,
+	root?: string | null,
+	options: { [key in string]: string },
+	/**  The options whose secrets are saved. */
+	secrets: string[],
+};
+
+/**
+ *  A saved remote's settings for editing. Secrets are never given: each
+ *  saved one is named in `secrets` instead.
+ */
+export type RemoteSettings_Serialize = {
+	id: string,
+	name: string,
+	scheme: string,
+	root: string | null,
+	options: { [key in string]: string },
+	/**  The options whose secrets are saved. */
+	secrets: string[],
+};
+
+/**  How a remote's connection stands. */
+export type RemoteStatus = 
+/**  Not checked yet. */
+"unknown" | 
+/**  A check the user asked for is running. */
+"checking" | 
+/**  Connected and answering. */
+"connected" | 
+/**  Answering, with no connection kept open. */
+"idle" | 
+/**  The server can't be reached, or the folder behind it isn't there. */
+"offline" | 
+/**  The server refused the sign-in. */
+"authRequired" | 
+/**  The SFTP server's key isn't trusted yet. */
+"untrusted" | 
+/**  Anything else that went wrong, such as a server key that changed. */
+"error";
+
+/**
+ *  The payload of [`crate::events::REMOTES_CHANGED`]: a remote was added,
+ *  edited or removed, so the window reads the remotes again, and the
+ *  favourites, recent places and tags that went with a removed one.
+ */
+export type RemotesChanged = null;
 
 export type Rename = {
 	/**

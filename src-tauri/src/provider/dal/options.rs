@@ -22,6 +22,15 @@ pub fn build(config: &RemoteConfig) -> Result<Built> {
 
     if let Some(options) = local_options(config, &scheme)? {
         let mount = local_root(&options);
+        // OpenDAL would make a missing folder; a remote over one that's
+        // gone is offline instead.
+        if let Some(root) = mount.as_ref().filter(|root| !root.is_dir()) {
+            return Err(Error::new(
+                ErrorKind::RemoteUnreachable,
+                format!("The folder {} isn't there.", root.display()),
+            )
+            .at(remote_root_uri(&config.id)));
+        }
         let op = Operator::via_iter("fs", options).map_err(|error| init_error(config, error))?;
         return Ok(Built { op, mount });
     }

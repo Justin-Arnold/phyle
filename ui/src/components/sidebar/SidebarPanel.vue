@@ -5,6 +5,7 @@ import { useDrives } from '@/stores/drives';
 import { useLibrary } from '@/stores/library';
 import { useNetwork } from '@/stores/network';
 import { useNotices } from '@/stores/notices';
+import { useRemoteDialog } from '@/stores/remoteDialog';
 import { usePane } from '@/stores/pane';
 import { useSettings } from '@/stores/settings';
 import { useWorkspace } from '@/stores/workspace';
@@ -174,6 +175,11 @@ async function run(action: string, chosen: MenuTarget): Promise<void> {
       return drives.check(chosen.id);
     case 'trust':
       return drives.trust(chosen.id);
+    case 'sign-in':
+      await drives.signIn(chosen.id);
+      return;
+    case 'edit':
+      return useRemoteDialog().edit(chosen.id);
     case 'disconnect': {
       const remote = drives.remotes.find((each) => each.id === chosen.id);
       return remote ? drives.disconnect(remote) : undefined;

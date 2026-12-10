@@ -541,3 +541,126 @@ fn a_connection_made_while_saving_is_the_one_the_remote_then_uses() {
     assert!(run(transfer.stat("a")).unwrap().is_file());
     assert_eq!(server.connections(), 2);
 }
+
+#[test]
+fn a_server_s_share_names_are_kept_for_a_minute() {
+    let start = Instant::now();
+    let mut kept = super::Kept::default();
+    assert_eq!(kept.get(start), None);
+
+    kept.put(start, vec!["Media".to_string()]);
+    assert_eq!(kept.get(start), Some(vec!["Media".to_string()]));
+    assert_eq!(
+        kept.get(start + super::KEEP_SHARE_NAMES - Duration::from_millis(1)),
+        Some(vec!["Media".to_string()])
+    );
+    assert_eq!(kept.get(start + super::KEEP_SHARE_NAMES), None);
+}
+
+/// Gives the local file `path` the modified time `at`.
+fn touch(path: &std::path::Path, at: std::time::SystemTime) {
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_modified(at))
+        .unwrap();
+}
+
+fn modified(path: &std::path::Path) -> std::time::SystemTime {
+    fs::metadata(path).unwrap().modified().unwrap()
+}
+
+#[test]
+fn uploads_downloads_and_copies_on_the_server_keep_their_modified_times() {
+    use crate::backend::scratch::Scratch;
+    use crate::copier::Symlinks;
+    use crate::jobs::TransferControl;
+    use crate::provider::transfer;
+    use crate::remote::RemoteRef;
+    use std::sync::Arc;
+    use std::time::UNIX_EPOCH;
+
+    let server = shared_server!();
+    let one = server.folder("one", "times");
+    let real = server.share("one").join(&one);
+    let smb = open(server, "", None).unwrap();
+    let local = Scratch::new("smb-times");
+    let at = |name: &str| RemoteRef {
+        remote: "nas".to_string(),
+        inner: format!("one/{one}/{name}"),
+    };
+    let then = UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+    let ctl = TransferControl::default();
+
+    // Up, new and replacing; SMB keeps tenths of a microsecond.
+    let source = local.join("up.txt");
+    fs::write(&source, b"up").unwrap();
+    touch(&source, then + Duration::from_millis(700));
+    run(transfer::copy_up(
+        &smb,
+        &source,
+        &at("up.txt"),
+        false,
+        Symlinks::Preserve,
+        &ctl,
+    ))
+    .unwrap();
+    assert_eq!(
+        modified(&real.join("up.txt")),
+        then + Duration::from_millis(700)
+    );
+    touch(&source, then + Duration::from_secs(60));
+    run(transfer::copy_up(
+        &smb,
+        &source,
+        &at("up.txt"),
+        true,
+        Symlinks::Preserve,
+        &ctl,
+    ))
+    .unwrap();
+    assert_eq!(
+        modified(&real.join("up.txt")),
+        then + Duration::from_secs(60)
+    );
+
+    // Down, new and replacing; whole seconds, as SMB's times are read.
+    fs::write(real.join("down.txt"), b"down").unwrap();
+    touch(&real.join("down.txt"), then);
+    let target = local.join("down.txt");
+    run(transfer::copy_down(
+        &smb,
+        &at("down.txt"),
+        &target,
+        false,
+        &ctl,
+    ))
+    .unwrap();
+    assert_eq!(modified(&target), then);
+    touch(&real.join("down.txt"), then + Duration::from_secs(5));
+    run(transfer::copy_down(
+        &smb,
+        &at("down.txt"),
+        &target,
+        true,
+        &ctl,
+    ))
+    .unwrap();
+    assert_eq!(modified(&target), then + Duration::from_secs(5));
+
+    // A copy on the server within the share.
+    let target = smb.clone();
+    run(transfer::copy_across(
+        &smb,
+        &at("down.txt"),
+        &at("again.txt"),
+        || async move { Ok(Arc::new(target) as Arc<dyn Provider>) },
+        false,
+        &ctl,
+    ))
+    .unwrap();
+    assert_eq!(
+        modified(&real.join("again.txt")),
+        then + Duration::from_secs(5)
+    );
+}

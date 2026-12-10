@@ -169,6 +169,21 @@ impl Control {
         }
     }
 
+    /// Resolves once the job is cancelled: for racing a call that might not
+    /// come back, so a cancel needn't wait for it.
+    pub async fn cancelled(&self) {
+        let mut seen = self.seen.subscribe();
+        loop {
+            if seen.borrow_and_update().signal == Signal::Cancel {
+                return;
+            }
+            // The sender lives in `self`, so the channel can't close here.
+            if seen.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+
     /// Counts an async worker as parked until the returned guard drops, so a
     /// dropped future doesn't leave the job looking stopped.
     fn park(&self) -> Parked<'_> {

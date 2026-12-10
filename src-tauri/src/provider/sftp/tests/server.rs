@@ -9,7 +9,7 @@ use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use russh::keys::PublicKey;
 use russh::server::{self, Auth, ChannelOpenHandle, Msg, Response, Session};
@@ -47,6 +47,11 @@ pub struct Options {
     pub batch: usize,
     /// The seed of the server's own key.
     pub host_seed: u8,
+    /// Codes asked for by `keyboard-interactive` after a password or key is
+    /// taken, one a round, as a second factor.
+    pub codes: Vec<String>,
+    /// Whether it forwards `direct-tcpip` channels, as a jump host does.
+    pub forwards: bool,
 }
 
 impl Default for Options {
@@ -58,6 +63,8 @@ impl Default for Options {
             posix_rename: true,
             batch: 100,
             host_seed: 200,
+            codes: Vec::new(),
+            forwards: false,
         }
     }
 }
@@ -72,6 +79,8 @@ struct Shared {
     connections: AtomicUsize,
     open_handles: AtomicUsize,
     sessions: Mutex<Vec<server::Handle>>,
+    /// Each connection's task.
+    running: Mutex<Vec<JoinHandle<()>>>,
 }
 
 /// A running test server. It stops when dropped.
@@ -109,6 +118,7 @@ impl Server {
             connections: AtomicUsize::new(0),
             open_handles: AtomicUsize::new(0),
             sessions: Mutex::new(Vec::new()),
+            running: Mutex::new(Vec::new()),
         });
 
         let accepting = shared.clone();
@@ -118,15 +128,21 @@ impl Server {
                 let handler = SshSession {
                     shared: accepting.clone(),
                     channels: HashMap::new(),
+                    first_factor: false,
+                    round: 0,
                 };
                 let config = config.clone();
                 let sessions = accepting.clone();
-                tokio::spawn(async move {
-                    if let Ok(running) = server::run_stream(config, stream, handler).await {
-                        sessions.sessions.lock().unwrap().push(running.handle());
-                        let _ = running.await;
+                let running = tokio::spawn(async move {
+                    if let Ok((handle, session)) =
+                        server::start_stream(config, stream, handler).await
+                    {
+                        sessions.sessions.lock().unwrap().push(handle);
+                        // Dropping the session, as `hang_up` does, closes the socket.
+                        let _ = session.await;
                     }
                 });
+                accepting.running.lock().unwrap().push(running);
             }
         });
 
@@ -158,6 +174,14 @@ impl Server {
         self.shared.open_handles.load(Ordering::SeqCst)
     }
 
+    /// Closes every connection's socket without a word, as a server that
+    /// stopped waiting for a login does.
+    pub fn hang_up(&self) {
+        for running in self.shared.running.lock().unwrap().drain(..) {
+            running.abort();
+        }
+    }
+
     /// Ends every connection, as a server restart would.
     pub async fn drop_connections(&self) {
         let sessions: Vec<_> = self.shared.sessions.lock().unwrap().drain(..).collect();
@@ -182,11 +206,42 @@ impl Drop for Server {
 struct SshSession {
     shared: Arc<Shared>,
     channels: HashMap<ChannelId, Channel<Msg>>,
+    /// Whether a password or key was taken, and codes are asked next.
+    first_factor: bool,
+    /// Which code is asked next.
+    round: usize,
 }
 
 impl SshSession {
     fn note(&self, line: String) {
         self.shared.log.lock().unwrap().push(line);
+    }
+
+    /// Accepts a first factor, or takes it in part when codes come next.
+    fn first_taken(&mut self) -> Auth {
+        if self.shared.options.codes.is_empty() {
+            return Auth::Accept;
+        }
+        self.first_factor = true;
+        Auth::Reject {
+            proceed_with_methods: Some(russh::MethodSet::from(
+                &[russh::MethodKind::KeyboardInteractive][..],
+            )),
+            partial_success: true,
+        }
+    }
+
+    /// The question for the code `round`.
+    fn code_round(&self) -> Auth {
+        Auth::Partial {
+            name: "".into(),
+            instructions: if self.round == 0 {
+                "Open your authenticator.".into()
+            } else {
+                "".into()
+            },
+            prompts: vec![(format!("Code {}: ", self.round + 1).into(), false)].into(),
+        }
     }
 
     fn takes(&self, key: &PublicKey) -> bool {
@@ -205,7 +260,7 @@ impl server::Handler for SshSession {
         self.note("password".to_string());
         let taken = self.shared.options.password.as_deref() == Some(password);
         Ok(if user == USER && taken {
-            Auth::Accept
+            self.first_taken()
         } else {
             Auth::reject()
         })
@@ -231,7 +286,7 @@ impl server::Handler for SshSession {
     ) -> Result<Auth, Self::Error> {
         self.note(format!("publickey {}", fingerprint(key.public_key)));
         Ok(if user == USER && self.takes(key.public_key) {
-            Auth::Accept
+            self.first_taken()
         } else {
             Auth::reject()
         })
@@ -243,6 +298,27 @@ impl server::Handler for SshSession {
         _submethods: &str,
         response: Option<Response<'a>>,
     ) -> Result<Auth, Self::Error> {
+        if self.first_factor {
+            let codes = &self.shared.options.codes;
+            return Ok(match response {
+                None => {
+                    self.note("code".to_string());
+                    self.round = 0;
+                    self.code_round()
+                }
+                Some(mut response) => {
+                    let answer = response.next().unwrap_or_default();
+                    if answer.as_ref() != codes[self.round].as_bytes() {
+                        Auth::reject()
+                    } else if self.round + 1 < codes.len() {
+                        self.round += 1;
+                        self.code_round()
+                    } else {
+                        Auth::Accept
+                    }
+                }
+            });
+        }
         let Some(password) = self.shared.options.interactive_password.clone() else {
             return Ok(Auth::reject());
         };
@@ -258,12 +334,44 @@ impl server::Handler for SshSession {
             Some(mut response) => {
                 let answer = response.next().unwrap_or_default();
                 Ok(if user == USER && answer.as_ref() == password.as_bytes() {
-                    Auth::Accept
+                    self.first_taken()
                 } else {
                     Auth::reject()
                 })
             }
         }
+    }
+
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        host_to_connect: &str,
+        port_to_connect: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let Ok(port) = u16::try_from(port_to_connect) else {
+            return Ok(());
+        };
+        if !self.shared.options.forwards {
+            return Ok(());
+        }
+        let Ok(mut onward) = tokio::net::TcpStream::connect((host_to_connect, port)).await else {
+            return Ok(());
+        };
+        self.shared
+            .log
+            .lock()
+            .unwrap()
+            .push(format!("forward {host_to_connect}:{port}"));
+        reply.accept().await;
+        tokio::spawn(async move {
+            let mut stream = channel.into_stream();
+            let _ = tokio::io::copy_bidirectional(&mut stream, &mut onward).await;
+        });
+        Ok(())
     }
 
     async fn channel_open_session(
@@ -511,6 +619,17 @@ impl russh_sftp::server::Handler for Folder {
     ) -> Result<Status, Self::Error> {
         if let Some(mode) = attrs.permissions {
             fs::set_permissions(self.real(&path), fs::Permissions::from_mode(mode & 0o7777))
+                .map_err(failed)?;
+        }
+        if let (Some(atime), Some(mtime)) = (attrs.atime, attrs.mtime) {
+            let at = |seconds: u32| UNIX_EPOCH + Duration::from_secs(u64::from(seconds));
+            let times = fs::FileTimes::new()
+                .set_accessed(at(atime))
+                .set_modified(at(mtime));
+            OpenOptions::new()
+                .write(true)
+                .open(self.real(&path))
+                .and_then(|file| file.set_times(times))
                 .map_err(failed)?;
         }
         Ok(ok(id))

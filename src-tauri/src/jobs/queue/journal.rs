@@ -72,6 +72,9 @@ pub enum Note {
     MoveTags { moves: Vec<(String, String)> },
     /// A job's items are no longer needed: what it left was cleared up.
     Forget { id: String },
+    /// An interrupted job can't resume any more: its remote now points
+    /// somewhere else. Its items stay, to show until it's dismissed.
+    Unresumable { id: String },
 }
 
 impl Note {
@@ -335,6 +338,7 @@ fn write_note(batch: &Batch<'_>, note: &Note, at: i64) -> Result<()> {
         Note::Cursor { id, cursor } => batch.cursor(id, cursor),
         Note::MoveTags { moves } => batch.move_tags(moves),
         Note::Forget { id } => batch.forget_items(id),
+        Note::Unresumable { id } => batch.unresumable(id),
     }
 }
 

@@ -371,3 +371,97 @@ fn a_saved_sftp_remote_matches_by_host_and_port() {
     );
     assert_eq!(remote_of(&[smb("smb", "smb://10.0.0.62")]), None);
 }
+
+#[test]
+fn a_saved_sftp_remote_matches_where_its_ssh_settings_send_it() {
+    let mut servers = Servers::default();
+    servers.apply(resolved(
+        "hermes._ssh._tcp.local.",
+        ServiceKind::Sftp,
+        "hermes.local.",
+        22,
+        &["10.0.0.152"],
+    ));
+    let agents = sftp("agents", "agents", None);
+    let remote_of = |ssh: &SshHosts| {
+        servers.list_with(std::slice::from_ref(&agents), ssh)[0].services[0]
+            .remote
+            .clone()
+    };
+    let learned = |hostname: &str, port: u16, asked: Asked| {
+        SshHosts::from([(
+            "agents".to_string(),
+            SshHost {
+                asked,
+                hostname: hostname.to_string(),
+                port,
+            },
+        )])
+    };
+    let as_saved: Asked = ("agents".to_string(), None, None);
+
+    assert_eq!(
+        remote_of(&SshHosts::new()),
+        None,
+        "an alias alone names nothing here"
+    );
+    assert_eq!(
+        remote_of(&learned("10.0.0.152", 22, as_saved.clone())),
+        Some("agents".to_string())
+    );
+    assert_eq!(
+        remote_of(&learned("hermes.local", 22, as_saved.clone())),
+        Some("agents".to_string())
+    );
+    assert_eq!(
+        remote_of(&learned("10.0.0.152", 2222, as_saved)),
+        None,
+        "the settings' port counts"
+    );
+    assert_eq!(
+        remote_of(&learned("10.0.0.152", 22, ("box".to_string(), None, None))),
+        None,
+        "an answer for what the remote saved before an edit doesn't count"
+    );
+}
+
+#[test]
+fn a_found_server_is_named_by_its_local_name_only_where_it_resolves_to_it() {
+    let addresses = ["10.0.0.20".to_string(), "fd07::1".to_string()];
+    assert_eq!(
+        named_address(
+            ServiceKind::Smb,
+            445,
+            "truenas.local.",
+            &addresses,
+            &[ip("10.0.0.20")]
+        ),
+        Some("smb://truenas.local".to_string())
+    );
+    assert_eq!(
+        named_address(
+            ServiceKind::Sftp,
+            2222,
+            "box.local",
+            &addresses,
+            &[ip("fd07::1")]
+        ),
+        Some("sftp://box.local:2222".to_string())
+    );
+    assert_eq!(
+        named_address(ServiceKind::Smb, 445, "truenas.local", &addresses, &[]),
+        None,
+        "a name that doesn't resolve"
+    );
+    assert_eq!(
+        named_address(
+            ServiceKind::Smb,
+            445,
+            "truenas.local",
+            &addresses,
+            &[ip("10.0.0.99")]
+        ),
+        None,
+        "a name that resolves somewhere else"
+    );
+}

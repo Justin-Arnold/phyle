@@ -96,8 +96,8 @@ where
     })?
 }
 
-/// The paths trimmed, blank ones dropped, repeats kept. Any remote path, or
-/// one with `!/` in it like an archive entry, is refused.
+/// The paths trimmed, blank ones dropped, repeats kept. A remote item or an
+/// archive entry is refused, and so is a remote path that names no remote.
 fn local_paths(paths: Vec<String>) -> Result<Vec<String>> {
     let mut local = Vec::new();
 
@@ -108,7 +108,7 @@ fn local_paths(paths: Vec<String>) -> Result<Vec<String>> {
             continue;
         }
 
-        if Location::has_remote_scheme(path) || path.contains("!/") {
+        if !matches!(Location::read(path)?, Location::Local(_)) {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "Only local filesystem paths can be written to the system file clipboard.",

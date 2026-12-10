@@ -22,6 +22,7 @@ import { useDrives } from '@/stores/drives';
 import { useLayout } from '@/stores/layout';
 import { useWindowButtons } from '@/stores/windowButtons';
 import { useNetwork } from '@/stores/network';
+import { useSignIn } from '@/stores/signIn';
 import { useQuitting } from '@/stores/quitting';
 import { appCommandById, appKeymap, commandAvailable } from '@/commands/app';
 import { appCommandContext } from '@/commands/appContext';
@@ -121,6 +122,7 @@ onMounted(async () => {
   useDrives().start();
   useWindowButtons().start();
   useNetwork().start();
+  useSignIn().start();
   await settings.load();
   // The accent and light or dark follow the settings as they change.
   watch(() => settings.settings, (next) => applyAppearance(next), { immediate: true });

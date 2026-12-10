@@ -15,9 +15,13 @@ use tokio::sync::Notify;
 
 use crate::error::{Error, ErrorKind, Result};
 use crate::events::emit;
+use crate::provider::sftp::target::{settings as sftp_settings, Target as SftpTarget};
 use crate::remote::{RemoteConfig, Remotes};
 
-pub use servers::{NetworkServer, NetworkService, Seen, Servers, ServiceKind};
+pub use servers::{
+    asked_of, named_address, NetworkServer, NetworkService, Seen, Servers, ServiceKind, SshHost,
+    SshHosts,
+};
 
 /// The services looked for: SMB, and SSH for SFTP under both its names.
 pub const SERVICE_TYPES: [&str; 3] = [
@@ -41,6 +45,8 @@ pub struct NetworkChanged {
 #[derive(Default)]
 pub struct Discovery {
     running: Mutex<Option<Running>>,
+    /// Where SFTP remotes' SSH settings send them, read while looking.
+    ssh: Mutex<SshHosts>,
 }
 
 struct Running {
@@ -118,10 +124,103 @@ impl Discovery {
     /// What's found, each matched against the saved remotes `saved`.
     pub fn list(&self, saved: &[RemoteConfig]) -> Vec<NetworkServer> {
         match &*lock(&self.running) {
-            Some(running) => lock(&running.servers).list(saved),
+            Some(running) => lock(&running.servers).list_with(saved, &lock(&self.ssh)),
             None => Vec::new(),
         }
     }
+
+    /// Whether where the SFTP remote `id` goes is known for `asked`.
+    fn knows(&self, id: &str, asked: &servers::Asked) -> bool {
+        lock(&self.ssh)
+            .get(id)
+            .is_some_and(|learned| &learned.asked == asked)
+    }
+
+    /// Keeps where each SFTP remote `learned` names goes, and forgets the
+    /// remotes not in `ids`, which are gone.
+    fn learn(&self, ids: &[String], learned: Vec<(String, SshHost)>) {
+        let mut ssh = lock(&self.ssh);
+        ssh.retain(|id, _| ids.contains(id));
+        ssh.extend(learned);
+    }
+}
+
+/// Reads what the SSH settings say of each saved SFTP remote whose answer
+/// isn't known, so a remote saved by an alias matches the server the alias
+/// names; then sends the list again if anything was learned. Reads nothing
+/// while Phyle isn't looking.
+pub async fn learn_ssh_hosts<R: Runtime>(app: &AppHandle<R>) {
+    let discovery = app.state::<Discovery>();
+    if !discovery.is_looking() {
+        return;
+    }
+    let configs = app.state::<Remotes>().configs().unwrap_or_default();
+    let mut learned = Vec::new();
+    for config in &configs {
+        if !config.scheme.eq_ignore_ascii_case("sftp") {
+            continue;
+        }
+        let Ok(target) = SftpTarget::of(config) else {
+            continue;
+        };
+        let asked = asked_of(&target);
+        if discovery.knows(&config.id, &asked) {
+            continue;
+        }
+        if let Ok(settings) = sftp_settings(&target).await {
+            learned.push((
+                config.id.clone(),
+                SshHost {
+                    asked,
+                    hostname: settings.hostname,
+                    port: settings.port,
+                },
+            ));
+        }
+    }
+    let ids: Vec<String> = configs.into_iter().map(|config| config.id).collect();
+    let any = !learned.is_empty();
+    discovery.learn(&ids, learned);
+    if any {
+        announce(app);
+    }
+}
+
+/// How long a found server's `.local` name may take to resolve.
+const NAME_LIMIT: Duration = Duration::from_secs(2);
+
+/// The address Connect to Server is given for the `kind` service at `port`
+/// of the found server `id`: its `.local` name when this computer resolves
+/// that name to one of the server's addresses, else its address. `None`
+/// when no such server or service is found.
+pub async fn connect_address(
+    discovery: &Discovery,
+    id: &str,
+    kind: ServiceKind,
+    port: u16,
+) -> Option<String> {
+    let server = discovery
+        .list(&[])
+        .into_iter()
+        .find(|server| server.id == id)?;
+    let service = server
+        .services
+        .iter()
+        .find(|service| service.kind == kind && service.port == port)?;
+    let host = server.host.trim_end_matches('.').to_string();
+    let found: Vec<std::net::IpAddr> = match tokio::time::timeout(
+        NAME_LIMIT,
+        tokio::net::lookup_host((host.as_str(), port)),
+    )
+    .await
+    {
+        Ok(Ok(found)) => found.map(|socket| socket.ip()).collect(),
+        _ => Vec::new(),
+    };
+    Some(
+        named_address(kind, port, &host, &server.addresses, &found)
+            .unwrap_or_else(|| service.address.clone()),
+    )
 }
 
 /// The daemon Phyle looks with: on mDNS's own port, on every interface.

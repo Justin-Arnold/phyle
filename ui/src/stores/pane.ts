@@ -9,7 +9,7 @@ import {
 } from 'vue';
 import { commands } from '@/api/bindings';
 import { call, PhyleError } from '@/api/call';
-import { trustHostKey } from '@/api/hostKey';
+import { MOST_KEYS, trustHostKey } from '@/api/hostKey';
 import { sudoAllowed, withPassword } from '@/api/sudo';
 import { inDesktopApp } from '@/api/window';
 import { measureSpan } from '@/diagnostics/latency';
@@ -51,7 +51,7 @@ import {
 } from '@/model/tabs';
 import { emptyTypeAhead, typeAhead, type TypeAheadState } from '@/model/typeAhead';
 import { folderSource, SYNTHETIC_ROOT, type Listing } from '@/sources';
-import { useDrives } from './drives';
+import { remoteIdOf, useDrives } from './drives';
 import { useNotices } from './notices';
 import { useSettings } from './settings';
 
@@ -99,6 +99,8 @@ interface TabState {
   denied: boolean;
   /** The folder's SFTP server has a key that isn't trusted yet. */
   untrusted: boolean;
+  /** The folder's server asked for more to sign in, such as a code, and nobody answered. */
+  signInNeeded: boolean;
   sortKey: SortKey;
   sortDirection: SortDirection;
   query: string;
@@ -196,6 +198,7 @@ function definePane(id: PaneId) {
         error: null,
         denied: false,
         untrusted: false,
+        signInNeeded: false,
         sortKey: seed.sortKey ?? 'name',
         sortDirection: seed.sortDirection ?? 'asc',
         query: '',
@@ -321,6 +324,7 @@ function definePane(id: PaneId) {
         s.error = null;
         s.denied = false;
         s.untrusted = false;
+        s.signInNeeded = false;
       }
       const path = await fullPath(asked);
       if (request !== tab.latestRequest) {
@@ -455,6 +459,7 @@ function definePane(id: PaneId) {
           s.error = failure instanceof Error ? failure.message : String(failure);
           s.denied = code === 'denied' && sudoAllowed([path]);
           s.untrusted = code === 'remote_host_key_unknown';
+          s.signInNeeded = code === 'remote_sign_in_needed';
           if (path !== s.location) {
             // A folder that wouldn't open still becomes the tab's place, so the error shows where it belongs.
             s.location = path;
@@ -498,7 +503,11 @@ function definePane(id: PaneId) {
         return false;
       }
     }
-    /** Shows the key of the folder's SFTP server, and lists the folder again if the user trusts it. */
+    /**
+     * Shows the key of the folder's SFTP server, and lists the folder again
+     * if the user trusts it; then the next key on the way, if the server is
+     * reached through jump hosts.
+     */
     async function trustServerKey(): Promise<boolean> {
       const tab = active.value;
       const path = tab.state.location;
@@ -506,12 +515,28 @@ function definePane(id: PaneId) {
       if (remote?.kind !== 'remote') {
         return false;
       }
-      try {
-        if (!(await trustHostKey(remote.remoteId))) {
+      for (let asked = 0; asked < MOST_KEYS; asked += 1) {
+        try {
+          if (!(await trustHostKey(remote.remoteId))) {
+            return false;
+          }
+        } catch (failure) {
+          useNotices().failed('Couldn’t trust the server’s key', failure);
           return false;
         }
-      } catch (failure) {
-        useNotices().failed('Couldn’t trust the server’s key', failure);
+        const listed = await openIn(tab, path, { record: false });
+        if (listed || !tab.state.untrusted || tab.state.location !== path) {
+          return listed;
+        }
+      }
+      return false;
+    }
+    /** Signs in to the folder's server, answering what it asks, and lists the folder again once in. */
+    async function signIn(): Promise<boolean> {
+      const tab = active.value;
+      const path = tab.state.location;
+      const remote = parseLocation(path);
+      if (remote?.kind !== 'remote' || !(await useDrives().signIn(remote.remoteId))) {
         return false;
       }
       return openIn(tab, path, { record: false });
@@ -764,6 +789,27 @@ function definePane(id: PaneId) {
       }
     }
 
+    /**
+     * The tabs showing the remote `id`: the active one lists again, or opens
+     * `home` when the remote was removed; the others let go of their
+     * listing, to list afresh, or go to `home`, when next shown.
+     */
+    async function remoteChanged(id: string, home: string | null): Promise<void> {
+      const showing = order.value.ids
+        .map((tabId) => tabs.get(tabId))
+        .filter((tab): tab is Tab => tab !== undefined && remoteIdOf(tab.state.location) === id);
+      for (const tab of showing.filter((each) => each !== active.value)) {
+        tab.state.entries = [];
+        tab.state.expanded = noFolders;
+        if (home !== null) {
+          tab.state.location = home;
+        }
+      }
+      if (showing.includes(active.value)) {
+        await (home === null ? refresh() : open(home));
+      }
+    }
+
     /** Shows tab `tabId`, reloading its listing if it was let go. */
     function showTab(tabId: string): void {
       const next = activateTab(order.value, tabId);
@@ -919,6 +965,7 @@ function definePane(id: PaneId) {
       error: computed(() => state.value.error),
       denied: computed(() => state.value.denied),
       untrusted: computed(() => state.value.untrusted),
+      signInNeeded: computed(() => state.value.signInNeeded),
       sortKey: computed(() => state.value.sortKey),
       sortDirection: computed(() => state.value.sortDirection),
       query: computed(() => state.value.query),
@@ -940,6 +987,7 @@ function definePane(id: PaneId) {
       open,
       openAsAdministrator,
       trustServerKey,
+      signIn,
       refresh,
       goParent,
       goBack,
@@ -956,6 +1004,7 @@ function definePane(id: PaneId) {
       collapseFocused,
       showsFolder,
       reloadFolder,
+      remoteChanged,
       entriesIn,
       typeToSelect,
       // Tabs.
@@ -995,6 +1044,14 @@ export async function reloadShowing(folders: readonly (string | null)[]): Promis
       wanted.filter((folder) => pane.showsFolder(folder)).map((folder) => pane.reloadFolder(folder)),
     ),
   );
+}
+
+/**
+ * After the remote `id` changed, lists again what each pane's tabs show of
+ * it; after it was removed, sends them to `home` instead.
+ */
+export async function reloadRemote(id: string, home: string | null = null): Promise<void> {
+  await Promise.all([usePane('left'), usePane('right')].map((pane) => pane.remoteChanged(id, home)));
 }
 
 export type PaneStore = ReturnType<typeof usePane>;

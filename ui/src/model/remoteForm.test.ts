@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import type { RemoteConfig_Deserialize, RemoteSettings_Serialize } from '@/api/bindings';
 import {
   buildRemote,
+  changesFrom,
   defaultName,
+  formFromSettings,
   emptyValues,
   formProblems,
   keyType,
@@ -13,8 +16,10 @@ import {
   shortFingerprint,
   shownFields,
   splitServer,
+  type FieldKey,
   type FormValues,
   type ProviderId,
+  type ServiceId,
 } from './remoteForm';
 
 const form = (values: Partial<FormValues>): FormValues => ({ ...emptyValues(), ...values });
@@ -344,5 +349,115 @@ describe('buildRemote', () => {
 
   it('gives the problems instead when there are any', () => {
     expect(buildRemote('smb', form({ host: 'nas', folder: 'photos' }), '', new Set())).toEqual({ ok: false, problems: { share: 'Choose a share for the folder.' } });
+  });
+});
+
+/** The options the backend keeps in the keyring, and never gives back for editing. */
+const SECRET_OPTIONS = new Set(['password', 'passphrase', 'secret_access_key', 'application_key', 'token']);
+
+/** A saved remote's settings as `remote_get` gives them: its secrets named, not given. */
+function settingsOf(config: RemoteConfig_Deserialize): RemoteSettings_Serialize {
+  const options = Object.entries(config.options ?? {});
+  return {
+    id: config.id,
+    name: config.name,
+    scheme: config.scheme,
+    root: config.root ?? null,
+    options: Object.fromEntries(options.filter(([key]) => !SECRET_OPTIONS.has(key))),
+    secrets: options.map(([key]) => key).filter((key) => SECRET_OPTIONS.has(key)).sort(),
+  };
+}
+
+/** The form read back from `settings`, failing the test when it can't be. */
+function editing(settings: RemoteSettings_Serialize) {
+  const form = formFromSettings(settings);
+  if (!form.ok) {
+    throw new Error(`The settings were refused: ${form.reason}`);
+  }
+  return form;
+}
+
+/** The changes the form makes, failing the test when it has problems. */
+function changed(settings: RemoteSettings_Serialize, provider: ServiceId, values: FormValues, saved: ReadonlySet<FieldKey>, name = settings.name) {
+  const result = changesFrom(provider, values, name, settings, saved);
+  if (!result.ok) {
+    throw new Error(`The form was refused: ${JSON.stringify(result.problems)}`);
+  }
+  return result.changes;
+}
+
+describe('editing a saved remote', () => {
+  const ADDED: [ProviderId, Partial<FormValues>][] = [
+    ['smb', { host: 'nas', port: '1445', share: 'My Share', folder: 'photos/2024', username: 'justin', password: 'pw', domain: 'HOME' }],
+    ['smb', { host: 'fe80::1', username: 'guest' }],
+    ['sftp', { host: 'box', port: '2222', username: 'me', signIn: 'key', keyFile: '~/.ssh/id_box', passphrase: 'open', folder: '/srv' }],
+    ['sftp', { host: 'agents' }],
+    ['sftp', { host: 'box', signIn: 'agent', agentKey: 'SHA256:abc', folder: 'docs' }],
+    ['ftp', { host: 'ftp.example.com', port: '2121', secure: '', username: 'me', password: 'pw', folder: '/pub' }],
+    ['webdav', { url: 'https://cloud.example.com/dav/files/me', username: 'me', password: 'pw' }],
+    ['s3', { bucket: 'media', region: 'eu-west-1', endpoint: 'https://s3.example.com', accessKeyId: 'AKIA', secretAccessKey: 'shh', folder: 'backups' }],
+    ['b2', { bucket: 'media', bucketId: 'b1', keyId: 'k1', applicationKey: 'shh', folder: 'backups' }],
+    ['swift', { endpoint: 'https://swift.example.com/v1/AUTH_me', container: 'files', token: 'shh' }],
+  ];
+
+  it.each(ADDED)('reads %s settings back into the form, and changes nothing when nothing is changed', (provider, values) => {
+    const config = built(provider, values, 'Saved');
+    const settings = settingsOf(config);
+    const form = editing(settings);
+    expect(form.provider).toBe(provider);
+    const secretFields = (Object.keys(values) as FieldKey[]).filter((key) => ['password', 'passphrase', 'secretAccessKey', 'applicationKey', 'token'].includes(key));
+    expect([...form.saved].sort()).toEqual(secretFields.sort());
+    for (const key of secretFields) {
+      expect(form.values[key], key).toBe('');
+    }
+    const changes = changed(settings, form.provider, form.values, form.saved);
+    expect(changes).toEqual({ name: 'Saved', root: config.root ?? null, options: settings.options, clear: [] });
+  });
+
+  it('keeps a saved secret left blank, and sends one typed', () => {
+    const settings = settingsOf(built('smb', { host: 'nas', share: 'media', username: 'justin', password: 'old' }, 'NAS'));
+    const form = editing(settings);
+    expect(formProblems('smb', form.values, form.saved)).toEqual({});
+    const typed = changed(settings, 'smb', { ...form.values, password: 'new' }, form.saved);
+    expect(typed.options).toMatchObject({ password: 'new' });
+    expect(typed.clear).toEqual([]);
+  });
+
+  it('clears the secrets a new sign-in doesn’t use', () => {
+    const settings = settingsOf(built('sftp', { host: 'box', signIn: 'password', password: 'pw' }, 'Box'));
+    const form = editing(settings);
+    expect(form.saved).toEqual(new Set(['password']));
+    const changes = changed(settings, 'sftp', { ...form.values, signIn: 'key', keyFile: '~/.ssh/id_box' }, form.saved);
+    expect(changes.options).toEqual({ endpoint: 'ssh://box', auth: 'key', key: '~/.ssh/id_box' });
+    expect(changes.clear).toEqual(['password']);
+  });
+
+  it('clears a setting emptied, and keeps a saved passphrase on show', () => {
+    const settings = settingsOf(built('sftp', { host: 'box', port: '2222', signIn: 'key', keyFile: '~/.ssh/id_box', passphrase: 'open' }, 'Box'));
+    const form = editing(settings);
+    expect(shownFields(providerSpec('sftp'), form.values, null, '', form.saved).map((field) => field.key)).toContain('passphrase');
+    expect(changed(settings, 'sftp', { ...form.values, port: '' }, form.saved).clear).toEqual(['port']);
+  });
+
+  it('needs a required secret only when none is saved', () => {
+    const settings = settingsOf(built('b2', { bucket: 'media', bucketId: 'b1', keyId: 'k1', applicationKey: 'shh' }, 'B2'));
+    const form = editing(settings);
+    expect(formProblems('b2', form.values, form.saved)).toEqual({});
+    expect(formProblems('b2', form.values)).toEqual({ applicationKey: 'Application key is needed.' });
+  });
+
+  it('a key file the keyring couldn’t give back counts as saved', () => {
+    const settings = { ...settingsOf(built('sftp', { host: 'box', signIn: 'key', keyFile: '~/.ssh/id_box' }, 'Box')), options: { endpoint: 'ssh://box', auth: 'key' }, secrets: ['key'] };
+    const form = editing(settings);
+    expect(form.saved).toEqual(new Set(['keyFile']));
+    expect(formProblems('sftp', form.values, form.saved)).toEqual({});
+    expect(changed(settings, 'sftp', form.values, form.saved)).toMatchObject({ options: { endpoint: 'ssh://box', auth: 'key' }, clear: [] });
+  });
+
+  it('won’t edit settings the form can’t show', () => {
+    const dav = settingsOf(built('webdav', { url: 'https://cloud.example.com/dav' }, 'Dav'));
+    expect(formFromSettings({ ...dav, options: {}, secrets: ['endpoint'] }).ok).toBe(false);
+    expect(formFromSettings({ ...dav, scheme: 'gdrive' }).ok).toBe(false);
+    expect(formFromSettings({ ...settingsOf(built('smb', { host: 'nas' }, 'NAS')), options: {} }).ok).toBe(false);
   });
 });

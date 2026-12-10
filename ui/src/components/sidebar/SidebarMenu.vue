@@ -62,8 +62,10 @@ const groups = computed<Item[][]>(() => {
       const connection: Item[] = [{ action: 'check', label: 'Check connection' }];
       if (remote?.status === 'untrusted') {
         connection.unshift({ action: 'trust', label: 'Trust server key…' });
+      } else if (remote?.status === 'authRequired') {
+        connection.unshift({ action: 'sign-in', label: 'Sign in…' });
       }
-      return [open, connection, [{ action: 'disconnect', label: 'Remove remote…' }]];
+      return [open, connection, [{ action: 'edit', label: 'Edit…' }, { action: 'disconnect', label: 'Remove remote…' }]];
     }
     case 'network': {
       const server = network.servers.find((each) => each.id === target.id);

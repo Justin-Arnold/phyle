@@ -14,11 +14,12 @@ use bytes::Bytes;
 use futures::{StreamExt, TryStreamExt};
 
 use super::known_hosts::{self, fingerprint, HostKeys};
-use super::target::{Agent, Auth, Settings, Strict, Target};
+use super::target::{Agent, Auth, Proxy, Settings, Strict, Target};
 use super::Sftp;
 use crate::backend::scratch::Scratch;
 use crate::error::{ErrorKind, Result};
 use crate::model::EntryKind;
+use crate::provider::prompt::{quietly, Asker, Question, Questions, Unanswered};
 use crate::provider::stage;
 use crate::provider::tests::{
     reads_walks_and_lookups, renames_only_onto_free_names, run, single_operations,
@@ -36,6 +37,12 @@ struct Fixture {
     strict: Strict,
     agent: Agent,
     identity_files: Vec<PathBuf>,
+    /// Who answers what the server asks besides the sign-in.
+    asker: Option<Arc<dyn Asker>>,
+    /// The jump hosts on the way, as `follow` gives them.
+    through: Vec<Settings>,
+    /// The `ProxyCommand` the server is reached through.
+    proxy: Option<Proxy>,
 }
 
 impl Fixture {
@@ -61,6 +68,9 @@ impl Fixture {
             strict: Strict::Ask,
             agent: Agent::None,
             identity_files: Vec::new(),
+            asker: None,
+            through: Vec::new(),
+            proxy: None,
         }
     }
 
@@ -77,7 +87,37 @@ impl Fixture {
         settings.user_known_hosts = vec![self.known_hosts()];
         settings.global_known_hosts = Vec::new();
         settings.strict = self.strict;
+        settings.through = self.through.clone();
+        settings.proxy = self.proxy.clone();
         settings
+    }
+
+    /// Settings for `jump`, a jump host on the way, offering the key file
+    /// `key`, its key not trusted yet.
+    fn jump_settings(&self, jump: &Server, key: Option<&Path>) -> Settings {
+        let mut settings = Settings::defaults("127.0.0.1");
+        settings.user = USER.to_string();
+        settings.port = jump.port;
+        settings.identity_files = key.into_iter().map(Path::to_path_buf).collect();
+        settings.identities_only = true;
+        settings.agent = Agent::None;
+        settings.user_known_hosts = vec![self.known_hosts()];
+        settings.global_known_hosts = Vec::new();
+        settings.strict = self.strict;
+        settings
+    }
+
+    /// Sends the connection through `jump`, its key trusted.
+    fn through_trusted(&mut self, jump: &Server, key: Option<&Path>) {
+        let settings = self.jump_settings(jump, key);
+        known_hosts::append(
+            &self.known_hosts(),
+            &settings.known_hosts_name(),
+            &jump.host_key,
+            false,
+        )
+        .unwrap();
+        self.through = vec![settings];
     }
 
     fn target(&self, auth: Auth, root: Option<&str>) -> Target {
@@ -97,6 +137,7 @@ impl Fixture {
             self.target(auth, root),
             self.settings(),
             self.host_keys.clone(),
+            self.asker.clone(),
         ))
     }
 
@@ -654,4 +695,447 @@ fn a_connection_made_while_saving_is_the_one_the_remote_then_uses() {
     assert!(run(transfer.stat("home/tester/a")).unwrap().is_file());
     assert!(run(transfer.stat("home/tester/a")).unwrap().is_file());
     assert_eq!(fixture.server.connections(), 2);
+}
+
+/// Gives the local file `path` the modified time `at`.
+fn touch(path: &Path, at: std::time::SystemTime) {
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_modified(at))
+        .unwrap();
+}
+
+fn modified(path: &Path) -> std::time::SystemTime {
+    fs::metadata(path).unwrap().modified().unwrap()
+}
+
+#[test]
+fn uploads_downloads_and_replacements_keep_their_modified_times() {
+    use crate::copier::Symlinks;
+    use crate::jobs::TransferControl;
+    use crate::provider::transfer;
+    use crate::remote::RemoteRef;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let fixture = Fixture::start(Options::default());
+    let sftp = fixture.open_at("/data");
+    let local = Scratch::new("sftp-times");
+    let at = |inner: &str| RemoteRef {
+        remote: "box".to_string(),
+        inner: inner.to_string(),
+    };
+    let then = UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+    let ctl = TransferControl::default();
+
+    // Up, new and replacing; SFTP keeps whole seconds.
+    let source = local.join("up.txt");
+    fs::write(&source, b"up").unwrap();
+    touch(&source, then + Duration::from_millis(700));
+    run(transfer::copy_up(
+        &sftp,
+        &source,
+        &at("up.txt"),
+        false,
+        Symlinks::Preserve,
+        &ctl,
+    ))
+    .unwrap();
+    assert_eq!(modified(&fixture.server.real("/data/up.txt")), then);
+    touch(&source, then + Duration::from_secs(60));
+    run(transfer::copy_up(
+        &sftp,
+        &source,
+        &at("up.txt"),
+        true,
+        Symlinks::Preserve,
+        &ctl,
+    ))
+    .unwrap();
+    assert_eq!(
+        modified(&fixture.server.real("/data/up.txt")),
+        then + Duration::from_secs(60),
+        "a replacement keeps its source's time too"
+    );
+    let access = fs::metadata(fixture.server.real("/data/up.txt"))
+        .unwrap()
+        .accessed()
+        .unwrap();
+    assert!(
+        access > SystemTime::now() - Duration::from_secs(60),
+        "accessed now"
+    );
+
+    // Down, new and replacing.
+    let remote = fixture.server.real("/data/down.txt");
+    fs::write(&remote, b"down").unwrap();
+    touch(&remote, then);
+    let target = local.join("down.txt");
+    run(transfer::copy_down(
+        &sftp,
+        &at("down.txt"),
+        &target,
+        false,
+        &ctl,
+    ))
+    .unwrap();
+    assert_eq!(modified(&target), then);
+    touch(&remote, then + Duration::from_secs(5));
+    run(transfer::copy_down(
+        &sftp,
+        &at("down.txt"),
+        &target,
+        true,
+        &ctl,
+    ))
+    .unwrap();
+    assert_eq!(modified(&target), then + Duration::from_secs(5));
+
+    // Across, on one remote: streamed, as SFTP has no copy on the server.
+    let target = sftp.clone();
+    run(transfer::copy_across(
+        &sftp,
+        &at("down.txt"),
+        &at("again.txt"),
+        || async move { Ok(Arc::new(target) as Arc<dyn Provider>) },
+        false,
+        &ctl,
+    ))
+    .unwrap();
+    assert_eq!(
+        modified(&fixture.server.real("/data/again.txt")),
+        then + Duration::from_secs(5)
+    );
+}
+
+/// Answers a server's questions from a script, keeping what it was asked.
+#[derive(Default)]
+struct Scripted {
+    answers: std::sync::Mutex<std::collections::VecDeque<Result<Vec<String>, Unanswered>>>,
+    asked: std::sync::Mutex<Vec<(String, Questions)>>,
+    /// How long each answer takes.
+    delay: Duration,
+}
+
+impl Scripted {
+    fn answering(rounds: &[&[&str]]) -> Arc<Self> {
+        Self::with(
+            rounds
+                .iter()
+                .map(|round| Ok(round.iter().map(|answer| answer.to_string()).collect())),
+        )
+    }
+
+    fn with(answers: impl IntoIterator<Item = Result<Vec<String>, Unanswered>>) -> Arc<Self> {
+        Arc::new(Self {
+            answers: std::sync::Mutex::new(answers.into_iter().collect()),
+            ..Self::default()
+        })
+    }
+
+    fn asked(&self) -> Vec<(String, Questions)> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl Asker for Scripted {
+    async fn ask(&self, remote: &str, questions: Questions) -> Result<Vec<String>, Unanswered> {
+        self.asked
+            .lock()
+            .unwrap()
+            .push((remote.to_string(), questions));
+        tokio::time::sleep(self.delay).await;
+        let next = self.answers.lock().unwrap().pop_front();
+        next.unwrap_or(Err(Unanswered::Cancelled))
+    }
+}
+
+fn with_codes(codes: &[&str]) -> Options {
+    Options {
+        codes: codes.iter().map(|code| code.to_string()).collect(),
+        ..Options::default()
+    }
+}
+
+#[test]
+fn a_password_then_two_codes_asks_the_person_each_round_and_transfers_ask_no_more() {
+    let mut fixture = Fixture::start(with_codes(&["111111", "222222"]));
+    let asker = Scripted::answering(&[&["111111"], &["222222"]]);
+    fixture.asker = Some(asker.clone());
+    let sftp = fixture.open_at("/data");
+    fs::write(fixture.server.real("/data/a"), b"abc").unwrap();
+    assert_eq!(list(&sftp, "").len(), 1);
+
+    let asked = asker.asked();
+    assert_eq!(asked.len(), 2, "one question a round");
+    assert_eq!(asked[0].0, "box");
+    assert_eq!(asked[0].1.instruction, "Open your authenticator.");
+    assert_eq!(
+        asked[0].1.prompts,
+        [Question {
+            text: "Code 1: ".to_string(),
+            echo: false
+        }]
+    );
+    assert_eq!(asked[1].1.prompts[0].text, "Code 2: ");
+    assert_eq!(fixture.server.log(), ["password", "code"]);
+
+    // A transfer opens its channel on the same connection: no second code.
+    let transfer = sftp.for_role(Role::Transfer);
+    let reader = run(transfer.open_read("a")).unwrap();
+    assert_eq!(&run(reader.read(0..3)).unwrap()[..], b"abc");
+    assert_eq!(asker.asked().len(), 2);
+    assert_eq!(fixture.server.connections(), 1);
+}
+
+#[test]
+fn a_key_taken_in_part_carries_on_with_a_code() {
+    let key = keys::user(1);
+    let mut fixture = Fixture::start(Options {
+        password: None,
+        keys: vec![key.public_key().clone()],
+        ..with_codes(&["424242"])
+    });
+    let path = fixture.key_file("id_plain", &keys::openssh(&key));
+    let asker = Scripted::answering(&[&["424242"]]);
+    fixture.asker = Some(asker.clone());
+
+    fixture
+        .open(
+            Auth::Key {
+                path,
+                passphrase: None,
+            },
+            None,
+        )
+        .expect("a key, then a code");
+    assert_eq!(asker.asked().len(), 1);
+}
+
+#[test]
+fn a_code_nobody_can_answer_needs_a_sign_in() {
+    let mut fixture = Fixture::start(with_codes(&["111111"]));
+
+    let nobody = fixture.open(password(), None).err().unwrap();
+    assert_eq!(nobody.kind, ErrorKind::RemoteSignInNeeded);
+    assert!(nobody.message.contains("Sign in"), "{}", nobody.message);
+
+    // Quiet work never asks, even with someone to ask.
+    let asker = Scripted::answering(&[&["111111"]]);
+    fixture.asker = Some(asker.clone());
+    let quiet = run(quietly(Sftp::open_with(
+        fixture.target(password(), None),
+        fixture.settings(),
+        fixture.host_keys.clone(),
+        fixture.asker.clone(),
+    )))
+    .err()
+    .unwrap();
+    assert_eq!(quiet.kind, ErrorKind::RemoteSignInNeeded);
+    assert!(asker.asked().is_empty());
+
+    // A cancel, a wrong code and no answer in time.
+    fixture.asker = Some(Scripted::with([Err(Unanswered::Cancelled)]));
+    let cancelled = fixture.open(password(), None).err().unwrap();
+    assert_eq!(cancelled.kind, ErrorKind::RemoteSignInNeeded);
+    assert!(
+        cancelled.message.contains("cancelled"),
+        "{}",
+        cancelled.message
+    );
+
+    fixture.asker = Some(Scripted::answering(&[&["000000"]]));
+    let wrong = fixture.open(password(), None).err().unwrap();
+    assert_eq!(wrong.kind, ErrorKind::RemoteLoginRefused);
+
+    fixture.asker = Some(Scripted::with([Err(Unanswered::TimedOut)]));
+    let late = fixture.open(password(), None).err().unwrap();
+    assert_eq!(late.kind, ErrorKind::RemoteSignInNeeded);
+    assert!(late.message.contains("in time"), "{}", late.message);
+}
+
+#[test]
+fn a_server_that_hung_up_while_the_person_was_asked_needs_a_sign_in() {
+    let mut fixture = Fixture::start(with_codes(&["111111"]));
+    let asker = Arc::new(Scripted {
+        answers: std::sync::Mutex::new([Ok(vec!["111111".to_string()])].into()),
+        delay: Duration::from_millis(500),
+        ..Scripted::default()
+    });
+    fixture.asker = Some(asker.clone());
+
+    let started = std::time::Instant::now();
+    let error = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            assert!(eventually(|| !asker.asked().is_empty()));
+            fixture.server.hang_up();
+        });
+        fixture.open(password(), None).err().unwrap()
+    });
+
+    assert_eq!(error.kind, ErrorKind::RemoteSignInNeeded);
+    assert!(
+        error.message.contains("stopped waiting"),
+        "{}",
+        error.message
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "without waiting for the answer"
+    );
+}
+
+/// A jump host that takes `key` and forwards connections on.
+fn jump_server(options: Options) -> Server {
+    run(Server::start(Options {
+        forwards: true,
+        host_seed: 201,
+        ..options
+    }))
+}
+
+#[test]
+fn a_listing_and_a_copy_go_through_a_jump_host_logged_into_once() {
+    let key = keys::user(5);
+    let jump = jump_server(Options {
+        password: None,
+        keys: vec![key.public_key().clone()],
+        ..Options::default()
+    });
+    let mut fixture = Fixture::start(Options::default());
+    let key_file = fixture.key_file("id_jump", &keys::openssh(&key));
+    fixture.through_trusted(&jump, Some(&key_file));
+    fs::create_dir_all(fixture.server.real("/data")).unwrap();
+    fs::write(fixture.server.real("/data/a"), b"abc").unwrap();
+
+    let browse = fixture
+        .open(password(), Some("/data"))
+        .expect("through the jump host");
+    assert_eq!(list(&browse, "").len(), 1);
+    let transfer = browse.for_role(Role::Transfer);
+    let reader = run(transfer.open_read("a")).unwrap();
+    assert_eq!(&run(reader.read(0..3)).unwrap()[..], b"abc");
+    run(async {
+        let mut writer = transfer.open_write("b", true).await.unwrap();
+        writer.write(Bytes::from_static(b"up")).await.unwrap();
+        writer.close().await.unwrap();
+    });
+    assert_eq!(fs::read(fixture.server.real("/data/b")).unwrap(), b"up");
+
+    assert_eq!(jump.connections(), 1, "both roles share one login to it");
+    let forwarded = format!("forward 127.0.0.1:{}", fixture.server.port);
+    assert_eq!(
+        jump.log().iter().filter(|line| **line == forwarded).count(),
+        2,
+        "{:?}",
+        jump.log()
+    );
+    assert_eq!(fixture.server.connections(), 2);
+    assert_eq!(fixture.server.log(), ["password", "password"]);
+}
+
+#[test]
+fn each_new_key_on_the_way_is_held_for_trust_in_turn() {
+    let key = keys::user(5);
+    let jump = jump_server(Options {
+        password: None,
+        keys: vec![key.public_key().clone()],
+        ..Options::default()
+    });
+    let mut fixture = Fixture::start_unknown(Options::default());
+    let key_file = fixture.key_file("id_jump", &keys::openssh(&key));
+    fixture.through = vec![fixture.jump_settings(&jump, Some(&key_file))];
+
+    let first = fixture
+        .open(password(), None)
+        .err()
+        .expect("the jump host's key first");
+    assert_eq!(first.kind, ErrorKind::RemoteHostKeyUnknown);
+    let pending = fixture.host_keys.pending("box").expect("held");
+    assert_eq!(pending.port, jump.port);
+    assert_eq!(pending.fingerprint, fingerprint(&jump.host_key));
+    assert!(jump.log().is_empty(), "no login before its key is trusted");
+    fixture
+        .host_keys
+        .trust("box", &pending.fingerprint)
+        .unwrap();
+
+    let second = fixture
+        .open(password(), None)
+        .err()
+        .expect("then the server's");
+    assert_eq!(second.kind, ErrorKind::RemoteHostKeyUnknown);
+    let pending = fixture.host_keys.pending("box").expect("held");
+    assert_eq!(pending.port, fixture.server.port);
+    assert_eq!(pending.fingerprint, fingerprint(&fixture.server.host_key));
+    fixture
+        .host_keys
+        .trust("box", &pending.fingerprint)
+        .unwrap();
+
+    fixture.open(password(), None).expect("both trusted");
+    assert_eq!(fixture.server.log(), ["password"]);
+}
+
+#[test]
+fn a_jump_host_that_wants_a_password_or_a_code_is_refused_plainly() {
+    let key = keys::user(5);
+    let mut fixture = Fixture::start(Options::default());
+    let key_file = fixture.key_file("id_jump", &keys::openssh(&key));
+
+    let password_only = jump_server(Options::default());
+    fixture.through_trusted(&password_only, Some(&key_file));
+    let error = fixture.open(password(), None).err().unwrap();
+    assert_eq!(error.kind, ErrorKind::RemoteLoginRefused);
+    assert!(
+        error.message.contains("The jump host tester@127.0.0.1"),
+        "{}",
+        error.message
+    );
+    assert!(error.message.contains("keys only"), "{}", error.message);
+
+    let with_a_code = jump_server(Options {
+        password: None,
+        keys: vec![key.public_key().clone()],
+        codes: vec!["111111".to_string()],
+        ..Options::default()
+    });
+    fixture.through_trusted(&with_a_code, Some(&key_file));
+    fixture.asker = Some(Scripted::answering(&[&["111111"]]));
+    let error = fixture.open(password(), None).err().unwrap();
+    assert_eq!(error.kind, ErrorKind::RemoteLoginRefused);
+    assert!(error.message.contains("keys only"), "{}", error.message);
+    assert!(
+        fixture.server.log().is_empty(),
+        "the server itself wasn't reached"
+    );
+}
+
+#[test]
+fn a_proxy_command_carries_the_connection_and_its_complaint_is_shown() {
+    let mut fixture = Fixture::start(Options::default());
+    fixture.proxy = Some(Proxy::Command(
+        "bash -c 'exec 3<>/dev/tcp/%h/%p; cat <&3 & exec cat >&3'".to_string(),
+    ));
+    let sftp = fixture.open_at("/data");
+    fs::write(fixture.server.real("/data/a"), b"abc").unwrap();
+    assert_eq!(list(&sftp, "").len(), 1);
+    let transfer = sftp.for_role(Role::Transfer);
+    let reader = run(transfer.open_read("a")).unwrap();
+    assert_eq!(&run(reader.read(0..3)).unwrap()[..], b"abc");
+    assert_eq!(fixture.server.connections(), 2);
+
+    fixture.proxy = Some(Proxy::Command(
+        "echo 'no route to %h' >&2; exit 1".to_string(),
+    ));
+    let error = fixture.open(password(), None).err().unwrap();
+    assert_eq!(error.kind, ErrorKind::RemoteUnreachable);
+    assert!(
+        error
+            .message
+            .contains("Its ProxyCommand said: no route to 127.0.0.1"),
+        "{}",
+        error.message
+    );
 }

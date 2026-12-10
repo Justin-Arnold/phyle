@@ -3,19 +3,19 @@
 //! reads previews and search make.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use futures::future;
 use futures::stream::{self, StreamExt};
-use futures::{future, TryStreamExt};
 
 use super::archive::Archive;
 use super::disk::Disk;
 use super::{listing, object, transfer, Provider};
 use crate::backend::sort_listing;
 use crate::error::{Error, ErrorKind, Result};
-use crate::jobs::TransferControl;
+use crate::jobs::{JobCtx, TransferControl};
 use crate::location::Location;
 use crate::model::{Entry, EntryDetails, EntryKind};
 use crate::remote::{RemoteRef, Remotes};
@@ -59,6 +59,39 @@ pub struct Measured {
     pub symlinks: u64,
     pub skipped: u64,
     pub processed_entries: u64,
+}
+
+/// How many items a remote measure goes through between reports.
+pub const MEASURE_REPORT_EVERY: u64 = 64;
+
+/// `work`, given up with [`ErrorKind::TimedOut`] after [`listing::STALL`]
+/// without an answer.
+async fn within_stall<T>(
+    uri: &str,
+    work: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::time::timeout(listing::STALL, work)
+        .await
+        .unwrap_or_else(|_| {
+            Err(Error::new(
+                ErrorKind::TimedOut,
+                format!(
+                    "The server didn't answer for {} seconds.",
+                    listing::STALL.as_secs()
+                ),
+            )
+            .at(uri))
+        })
+}
+
+/// Whether a failure ends a measure rather than skipping one item: a
+/// cancel, or a server that stopped answering or can't be reached, where
+/// every item after would fail the same way.
+fn ends_measuring(error: &Error) -> bool {
+    matches!(
+        error.kind,
+        ErrorKind::Cancelled | ErrorKind::TimedOut | ErrorKind::RemoteUnreachable
+    )
 }
 
 /// Opens `path`: a local path on the disk (as root when `sudo` is given), an
@@ -311,35 +344,56 @@ impl<'a> At<'a> {
         transfer::count(&*self.provider, &self.inner, ctl).await
     }
 
-    /// Adds what's below the item to `measured`, one stat for each item. An
-    /// item that can't be read is counted as skipped.
-    pub async fn measure(&self, measured: &mut Measured) {
+    /// Adds what's below the item to `measured`, one stat for each item, as
+    /// part of `job`: it pauses and stops at each item, a cancel doesn't
+    /// wait for the server, and `report` hears the count every
+    /// [`MEASURE_REPORT_EVERY`] items. An item that can't be read is counted
+    /// as skipped. A server that sends nothing for [`listing::STALL`], or
+    /// can't be reached, ends it.
+    pub async fn measure(
+        &self,
+        job: &JobCtx,
+        measured: &mut Measured,
+        mut report: impl FnMut(&Measured, &str),
+    ) -> Result<()> {
         let mut pending = vec![object::clean(&self.inner)];
 
         while let Some(inner) = pending.pop() {
+            let uri = self.provider.uri(&inner);
+            let at = Path::new(&uri);
+            job.wait(Some(at)).await?;
             measured.processed_entries = measured.processed_entries.saturating_add(1);
-            let Ok(stat) = self.provider.stat(&inner).await else {
-                measured.skipped = measured.skipped.saturating_add(1);
-                continue;
+            if measured.processed_entries % MEASURE_REPORT_EVERY == 1 {
+                report(measured, &uri);
+            }
+
+            let stat = job
+                .unless_cancelled(Some(at), within_stall(&uri, self.provider.stat(&inner)))
+                .await;
+            let stat = match stat {
+                Ok(stat) => stat,
+                Err(error) if ends_measuring(&error) => return Err(error),
+                Err(_) => {
+                    measured.skipped = measured.skipped.saturating_add(1);
+                    continue;
+                }
             };
 
             match stat.kind {
                 EntryKind::Directory => {
                     measured.directories = measured.directories.saturating_add(1);
-                    let listing = match self.provider.list(&inner).await {
-                        Ok(listing) => listing.try_concat().await,
-                        Err(error) => Err(error),
-                    };
-                    let Ok(entries) = listing else {
-                        measured.skipped = measured.skipped.saturating_add(1);
-                        continue;
-                    };
-
-                    pending.extend(
-                        entries
-                            .iter()
-                            .map(|entry| object::join(&inner, &entry.name)),
-                    );
+                    let mut names = Vec::new();
+                    let listed = listing::pace(self.provider.list(&inner), &uri, |entries| {
+                        names.extend(entries.into_iter().map(|entry| entry.name));
+                        Ok(())
+                    });
+                    match job.unless_cancelled(Some(at), listed).await {
+                        Ok(()) => {
+                            pending.extend(names.iter().map(|name| object::join(&inner, name)));
+                        }
+                        Err(error) if ends_measuring(&error) => return Err(error),
+                        Err(_) => measured.skipped = measured.skipped.saturating_add(1),
+                    }
                 }
                 EntryKind::File => {
                     measured.files = measured.files.saturating_add(1);
@@ -349,6 +403,7 @@ impl<'a> At<'a> {
                 _ => measured.skipped = measured.skipped.saturating_add(1),
             }
         }
+        Ok(())
     }
 
     /// Downloads the remote file to a fresh temporary folder and returns
@@ -404,3 +459,6 @@ impl<'a> At<'a> {
         Ok(target)
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -759,6 +759,14 @@ onBeforeUnmount(() => {
         >
           Trust server key…
         </button>
+        <button
+          v-if="pane.signInNeeded && !pane.loading"
+          type="button"
+          class="pointer-events-auto h-7 rounded-md border border-line px-3 text-sm text-fg outline-none hover:bg-elevated focus-visible:border-accent"
+          @click="pane.signIn()"
+        >
+          Sign in…
+        </button>
       </div>
     </ContextMenuTrigger>
     <FileMenu

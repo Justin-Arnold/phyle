@@ -38,6 +38,8 @@ pub use journal::{
 };
 pub use prefs::{PrefKey, WindowSize};
 pub use recents::Recent;
+pub use remotes::RemoteDependents;
+pub(crate) use secrets::is_secret_option;
 pub use tags::TagShift;
 
 /// The open database. Commands share one connection behind a lock. Tag
@@ -102,6 +104,13 @@ impl Db {
     #[cfg(test)]
     pub(crate) fn open_scratch(path: PathBuf) -> Result<Self> {
         Self::open_with(path, Arc::new(credentials::NoKeyring))
+    }
+
+    /// Opens a store at `path` for tests outside the database's own, with
+    /// a keyring kept in memory.
+    #[cfg(test)]
+    pub(crate) fn open_scratch_with_secrets(path: PathBuf) -> Result<Self> {
+        Self::open_with(path, Arc::new(tests::MemoryKeyring::default()))
     }
 
     /// Whether this Phyle owns the store. Another Phyle already running on

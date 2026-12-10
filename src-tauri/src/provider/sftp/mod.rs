@@ -17,7 +17,9 @@ pub mod target;
 mod tests;
 
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use futures::{future, stream, StreamExt};
@@ -25,12 +27,13 @@ use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
 use tokio::sync::Mutex;
 
+use super::prompt::Asker;
 use super::{object, occupied, Caps, Listing, Provider, ReadFile, Role, Stat, Walked, WriteFile};
 use crate::backend::local::perms_from_mode;
 use crate::error::{Error, ErrorKind, Result};
 use crate::model::{Entry, EntryDetails, EntryKind};
 use crate::remote::{remote_root_uri, uri_for, RemoteConfig};
-use connect::{Channel, Connection};
+use connect::{Channel, Connection, Way};
 use files::{OpenDir, Pieces, Writer};
 use known_hosts::HostKeys;
 use target::{Settings, Target};
@@ -43,8 +46,12 @@ const TYPE_LINK: u32 = 0o120000;
 
 /// A live connection and its SFTP channel.
 struct Live {
-    connection: Connection,
+    /// Shared by both roles after a login that asked the person.
+    connection: Arc<Connection>,
     channel: Arc<Channel>,
+    /// The jump hosts or `ProxyCommand` the connection runs through, kept
+    /// while it's used.
+    way: Option<Arc<Way>>,
 }
 
 /// What every role's view of one remote shares.
@@ -52,12 +59,19 @@ pub struct Shared {
     target: Target,
     settings: Arc<Settings>,
     host_keys: Arc<HostKeys>,
+    /// Who answers what the server asks at a login, such as a code.
+    asker: Option<Arc<dyn Asker>>,
+    /// Whether a login asked the person: transfers then use browsing's
+    /// connection rather than log in again and ask again.
+    asked: AtomicBool,
     /// The root folder on the server, absolute.
     root: String,
     /// The login folder, absolute.
     home: String,
     /// The connection for browsing, made when the remote is opened.
     browse: Mutex<Option<Arc<Live>>>,
+    /// The jump hosts both roles' connections go through, logged into once.
+    way: Mutex<Option<Arc<Way>>>,
     /// The connection for transfers, made when the first one starts. A copy
     /// fills a connection's buffers for as long as it runs, and a listing
     /// sharing it waited behind them: 126 ms for `/etc` on agents during a
@@ -80,11 +94,17 @@ enum Failure {
 
 impl Sftp {
     /// Connects to the remote `config` describes, reading the user's SSH
-    /// settings with `ssh -G`.
-    pub async fn open(config: &RemoteConfig, host_keys: Arc<HostKeys>) -> Result<Self> {
+    /// settings with `ssh -G`. What the server asks at a login goes to
+    /// `asker`, unless the work is quiet.
+    pub async fn open(
+        config: &RemoteConfig,
+        host_keys: Arc<HostKeys>,
+        asker: Option<Arc<dyn Asker>>,
+    ) -> Result<Self> {
         let target = Target::of(config)?;
         let settings = target::settings(&target).await?;
-        Self::open_with(target, settings, host_keys).await
+        let settings = target::follow(settings, |hop| target::hop_settings(&target, hop)).await?;
+        Self::open_with(target, settings, host_keys, asker).await
     }
 
     /// Connects to `target` with `settings` already read.
@@ -92,9 +112,19 @@ impl Sftp {
         target: Target,
         settings: Settings,
         host_keys: Arc<HostKeys>,
+        asker: Option<Arc<dyn Asker>>,
     ) -> Result<Self> {
         let settings = Arc::new(settings);
-        let live = Arc::new(connect_live(&target, settings.clone(), host_keys.clone()).await?);
+        let way = Mutex::new(None);
+        let (live, asked) = connect_live(
+            &target,
+            settings.clone(),
+            host_keys.clone(),
+            asker.clone(),
+            &way,
+        )
+        .await?;
+        let live = Arc::new(live);
         let uri = remote_root_uri(&target.remote);
         let channel = live.channel.clone();
 
@@ -133,9 +163,12 @@ impl Sftp {
                 target,
                 settings,
                 host_keys,
+                asker,
+                asked: AtomicBool::new(asked),
                 root,
                 home,
                 browse: Mutex::new(Some(live)),
+                way,
                 transfer: Mutex::new(None),
             }),
             role: Role::Browse,
@@ -164,7 +197,8 @@ impl Sftp {
         }
     }
 
-    /// This role's live connection, made if there's none or it died.
+    /// This role's live connection, made if there's none or it died. A
+    /// login made here asks the person only when the work isn't quiet.
     async fn live(&self) -> Result<Arc<Live>> {
         let mut held = self.slot().lock().await;
         if let Some(live) = held.as_ref() {
@@ -172,14 +206,34 @@ impl Sftp {
                 return Ok(live.clone());
             }
         }
-        let live = Arc::new(
-            connect_live(
-                &self.shared.target,
-                self.shared.settings.clone(),
-                self.shared.host_keys.clone(),
-            )
-            .await?,
-        );
+        if self.role == Role::Transfer && self.shared.asked.load(Ordering::Relaxed) {
+            // A code is asked once per connection: transfers open a channel
+            // on browsing's, while it's up.
+            let browse = self.shared.browse.lock().await.clone();
+            if let Some(browse) = browse.filter(|browse| !browse.connection.is_closed()) {
+                let channel =
+                    connect::open_channel(&browse.connection, &self.shared.target.remote).await?;
+                let live = Arc::new(Live {
+                    connection: browse.connection.clone(),
+                    channel: Arc::new(channel),
+                    way: browse.way.clone(),
+                });
+                *held = Some(live.clone());
+                return Ok(live);
+            }
+        }
+        let (live, asked) = connect_live(
+            &self.shared.target,
+            self.shared.settings.clone(),
+            self.shared.host_keys.clone(),
+            self.shared.asker.clone(),
+            &self.shared.way,
+        )
+        .await?;
+        if asked {
+            self.shared.asked.store(true, Ordering::Relaxed);
+        }
+        let live = Arc::new(live);
         *held = Some(live.clone());
         Ok(live)
     }
@@ -370,18 +424,38 @@ impl Sftp {
     }
 }
 
-/// Connects and opens the browsing channel.
+/// Connects and opens a channel, through the jump hosts kept in `way` if
+/// the settings name any, saying whether the login asked the person.
 async fn connect_live(
     target: &Target,
     settings: Arc<Settings>,
     host_keys: Arc<HostKeys>,
-) -> Result<Live> {
-    let connection = connect::connect(target, settings, host_keys).await?;
-    let channel = Arc::new(connect::open_channel(&connection, &target.remote).await?);
-    Ok(Live {
-        connection,
-        channel,
-    })
+    asker: Option<Arc<dyn Asker>>,
+    way: &Mutex<Option<Arc<Way>>>,
+) -> Result<(Live, bool)> {
+    let through = if settings.through.is_empty() {
+        None
+    } else {
+        let mut held = way.lock().await;
+        match held.as_ref().filter(|way| !way.is_closed()) {
+            Some(way) => Some(way.clone()),
+            None => {
+                let made = Arc::new(connect::jump(target, &settings, host_keys.clone()).await?);
+                *held = Some(made.clone());
+                Some(made)
+            }
+        }
+    };
+    let connected = connect::connect(target, settings, host_keys, asker, through).await?;
+    let channel = Arc::new(connect::open_channel(&connected.connection, &target.remote).await?);
+    Ok((
+        Live {
+            connection: Arc::new(connected.connection),
+            channel,
+            way: connected.way,
+        },
+        connected.asked,
+    ))
 }
 
 async fn realpath(channel: &Channel, path: &str) -> std::result::Result<String, SftpError> {
@@ -828,6 +902,36 @@ impl Provider for Sftp {
         })
         .await
         .map_err(|failure| self.fault(ErrorKind::RemoteDeleteFailed, inner, failure))
+    }
+
+    /// Sets the access time too, as SFTP sets both or neither: to now, as
+    /// the file was just written.
+    async fn set_modified(&self, inner: &str, at: SystemTime) -> Result<()> {
+        let seconds = |time: SystemTime| {
+            time.duration_since(UNIX_EPOCH)
+                .ok()
+                .and_then(|since| u32::try_from(since.as_secs()).ok())
+        };
+        let Some(modified) = seconds(at) else {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "SFTP can't keep a modified time before 1970 or after 2106.",
+            )
+            .at(self.uri(inner)));
+        };
+        let path = self.path(inner)?;
+        let attrs = FileAttributes {
+            atime: Some(seconds(SystemTime::now()).unwrap_or(modified)),
+            mtime: Some(modified),
+            ..FileAttributes::empty()
+        };
+        self.call(false, |channel| {
+            let path = path.clone();
+            let attrs = attrs.clone();
+            async move { channel.raw.setstat(path, attrs).await.map(|_| ()) }
+        })
+        .await
+        .map_err(|failure| self.fault(ErrorKind::RemoteFailed, inner, failure))
     }
 
     async fn chmod(&self, inner: &str, mode: u32, recursive: bool) -> Result<()> {

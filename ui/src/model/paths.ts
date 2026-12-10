@@ -7,6 +7,18 @@
 // - remote entries: `remote://<remote id>/<path>` (see `RemotePath::parse` in
 //   `src-tauri/src/remote/mod.rs`).
 
+/**
+ * The name the remote with an id shows as. The drives store installs one
+ * that follows the saved remotes, reactively, so whatever shows a remote's
+ * name follows a rename; until then a remote shows as its id.
+ */
+let remoteName: (id: string) => string = (id) => id;
+
+/** Has remotes show as `name` gives their names: see `remoteName`. */
+export function nameRemotesWith(name: (id: string) => string): void {
+  remoteName = name;
+}
+
 /** A location, read into its parts. Every field is already tidied. */
 export type Location =
   | {
@@ -156,7 +168,7 @@ export function nameOf(path: string): string {
     case 'archive':
       return lastPart(location.inner === '' ? location.file : location.inner);
     case 'remote':
-      return location.path === '' ? location.remoteId : lastPart(location.path);
+      return location.path === '' ? remoteName(location.remoteId) : lastPart(location.path);
   }
 }
 
@@ -240,7 +252,7 @@ export function breadcrumbs(path: string, home: string): Crumb[] {
       return [...fileCrumbs, ...innerCrumbs];
     }
     case 'remote': {
-      const rootCrumb = { label: location.remoteId, path: formatLocation({ ...location, path: '' }) };
+      const rootCrumb = { label: remoteName(location.remoteId), path: formatLocation({ ...location, path: '' }) };
       const pathCrumbs = relativeCrumbs(location.path, (inner) => formatLocation({ ...location, path: inner }));
       return [rootCrumb, ...pathCrumbs];
     }

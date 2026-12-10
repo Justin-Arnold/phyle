@@ -21,13 +21,15 @@ pub(crate) mod tests;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
 use smb2::client::Connection;
 use smb2::pack::FileTime;
-use smb2::{DirectoryEntry, ErrorKind as SmbKind, FileInfo, RenameOptions, SmbClient, Tree};
+use smb2::{
+    DirectoryEntry, ErrorKind as SmbKind, FileInfo, FileTimes, RenameOptions, SmbClient, Tree,
+};
 use tokio::sync::Mutex;
 
 use super::{object, occupied, Caps, Listing, Provider, ReadFile, Role, Stat, Walked, WriteFile};
@@ -56,6 +58,30 @@ struct Live {
     connection: Connection,
     /// The shares connected so far, by their name in lower case.
     shares: std::sync::Mutex<HashMap<String, Share>>,
+    /// The server's share names, as its listing last gave them.
+    share_names: std::sync::Mutex<Kept>,
+}
+
+/// How long a server's share names are kept. Asking took 165 ms on the NAS,
+/// on every listing of its top; a share added on the server shows within
+/// this long, or at once after a connection check.
+const KEEP_SHARE_NAMES: Duration = Duration::from_secs(60);
+
+/// Share names and when they were listed.
+#[derive(Default)]
+struct Kept(Option<(Instant, Vec<String>)>);
+
+impl Kept {
+    fn get(&self, now: Instant) -> Option<Vec<String>> {
+        self.0
+            .as_ref()
+            .filter(|(at, _)| now.saturating_duration_since(*at) < KEEP_SHARE_NAMES)
+            .map(|(_, names)| names.clone())
+    }
+
+    fn put(&mut self, now: Instant, names: Vec<String>) {
+        self.0 = Some((now, names));
+    }
 }
 
 impl Live {
@@ -64,6 +90,7 @@ impl Live {
             connection: client.connection().clone(),
             client: Mutex::new(client),
             shares: std::sync::Mutex::new(HashMap::new()),
+            share_names: std::sync::Mutex::default(),
         }
     }
 
@@ -281,14 +308,32 @@ impl Smb {
         }
     }
 
-    /// The server's shares, as its listing gives them.
-    async fn share_names(&self) -> std::result::Result<Vec<String>, Failure> {
+    /// The server's shares, as its listing gives them. They're kept for
+    /// [`KEEP_SHARE_NAMES`] on the connection; `fresh` asks the server even
+    /// so, as a connection check must.
+    async fn share_names(&self, fresh: bool) -> std::result::Result<Vec<String>, Failure> {
         let mut retried = false;
         loop {
             let live = self.live().await.map_err(Failure::Connect)?;
+            if !fresh {
+                if let Some(names) = live
+                    .share_names
+                    .lock()
+                    .ok()
+                    .and_then(|kept| kept.get(Instant::now()))
+                {
+                    return Ok(names);
+                }
+            }
             let listed = live.client.lock().await.list_shares().await;
             match listed {
-                Ok(shares) => return Ok(shares.into_iter().map(|share| share.name).collect()),
+                Ok(shares) => {
+                    let names: Vec<String> = shares.into_iter().map(|share| share.name).collect();
+                    if let Ok(mut kept) = live.share_names.lock() {
+                        kept.put(Instant::now(), names.clone());
+                    }
+                    return Ok(names);
+                }
                 Err(error) if is_lost(&error) && !retried => {
                     self.forget(&live).await;
                     retried = true;
@@ -550,7 +595,7 @@ impl Provider for Smb {
     async fn check(&self) -> Result<()> {
         match self.place("")? {
             Place::Top => self
-                .share_names()
+                .share_names(true)
                 .await
                 .map(|_| ())
                 .map_err(|failure| self.fault(ErrorKind::RemoteFailed, "", failure)),
@@ -562,7 +607,7 @@ impl Provider for Smb {
         let (share, path) = match self.place(inner)? {
             Place::Top => {
                 let mut shares = self
-                    .share_names()
+                    .share_names(false)
                     .await
                     .map_err(|failure| self.fault(ErrorKind::RemoteFailed, inner, failure))?;
                 shares.sort_by_key(|name| name.to_lowercase());
@@ -615,7 +660,7 @@ impl Provider for Smb {
         while let Some(folder) = folders.pop() {
             let children: Vec<(String, EntryKind)> = match self.place(&folder)? {
                 Place::Top => self
-                    .share_names()
+                    .share_names(false)
                     .await
                     .map_err(|failure| self.fault(ErrorKind::RemoteFailed, &folder, failure))?
                     .into_iter()
@@ -863,6 +908,19 @@ impl Provider for Smb {
         })
         .await
         .map_err(|failure| self.fault(ErrorKind::RemoteFailed, from, failure))
+    }
+
+    async fn set_modified(&self, inner: &str, at: SystemTime) -> Result<()> {
+        let (share, path) = self.place_to_change(inner)?;
+        self.call(&share, false, |tree, mut connection| {
+            let path = path.clone();
+            async move {
+                tree.set_times(&mut connection, &path, FileTimes::new().set_modified(at))
+                    .await
+            }
+        })
+        .await
+        .map_err(|failure| self.fault(ErrorKind::RemoteFailed, inner, failure))
     }
 
     async fn delete(&self, inner: &str) -> Result<()> {

@@ -97,8 +97,15 @@ pub async fn measure(job: &JobCtx, remotes: &Remotes, paths: Vec<String>) -> Res
         for item in remote {
             provider::open_remote(remotes, item, Role::Transfer)
                 .await?
-                .measure(&mut measured)
-                .await;
+                .measure(job, &mut measured, |so_far, at| {
+                    job.progress(Progress {
+                        processed_bytes: so_far.logical_bytes,
+                        processed_entries: so_far.processed_entries,
+                        current_path: Some(at.to_string()),
+                        ..Progress::default()
+                    });
+                })
+                .await?;
         }
         sizes = sizes.plus(measured.into());
     }
@@ -117,14 +124,16 @@ pub async fn measure(job: &JobCtx, remotes: &Remotes, paths: Vec<String>) -> Res
         .map(|path| paths::expand(path))
         .collect::<Result<Vec<_>>>()?;
     let job = job.clone();
+    // The remote items' counts go first, so progress doesn't drop back.
+    let before = sizes.clone();
     let local = jobs::blocking(move || {
         walk(
             &job,
             roots,
-            |tally, at| tally.report(&job, at),
+            |tally, at| tally.report(&job, &before, at),
             |tally, at| {
                 if tally.entries % PROGRESS_EVERY == 0 {
-                    tally.report(&job, Some(at));
+                    tally.report(&job, &before, Some(at));
                 }
             },
         )
@@ -143,10 +152,13 @@ struct Tally {
 }
 
 impl Tally {
-    fn report(&self, job: &JobCtx, at: Option<&Path>) {
+    /// Reports the count so far, after `before`, what was counted first.
+    fn report(&self, job: &JobCtx, before: &Sizes, at: Option<&Path>) {
         job.progress(Progress {
-            processed_bytes: self.sizes.logical_bytes,
-            processed_entries: self.entries,
+            processed_bytes: before
+                .logical_bytes
+                .saturating_add(self.sizes.logical_bytes),
+            processed_entries: before.items().saturating_add(self.entries),
             current_path: at.map(|path| path.to_string_lossy().into_owned()),
             ..Progress::default()
         });

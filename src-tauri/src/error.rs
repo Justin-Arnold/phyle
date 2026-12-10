@@ -91,6 +91,9 @@ pub enum ErrorKind {
     /// A server refused the login: a wrong password, or no access to the
     /// share or folder.
     RemoteLoginRefused,
+    /// The server asks for more to sign in, such as a second-factor code,
+    /// and nobody was there to answer.
+    RemoteSignInNeeded,
     /// A server could not be reached, or did not answer in time.
     RemoteUnreachable,
     /// The server's key isn't on record; the user can trust it and connect
@@ -99,6 +102,11 @@ pub enum ErrorKind {
     /// The server's key differs from the one on record, or is revoked, so
     /// the connection was refused.
     RemoteHostKeyChanged,
+    /// A remote with that id is already saved.
+    RemoteExists,
+    /// A job on the remote is running or waiting, so its connection can't
+    /// change or it can't be removed yet.
+    RemoteBusy,
     /// The encrypted drive did not accept the password.
     UnlockRejected,
     /// Mounting, unlocking or ejecting a drive failed.
@@ -163,9 +171,12 @@ impl ErrorKind {
             Self::RemoteDeleteFailed => "remote_delete_failed",
             Self::RemoteFailed => "remote_failed",
             Self::RemoteLoginRefused => "remote_login_refused",
+            Self::RemoteSignInNeeded => "remote_sign_in_needed",
             Self::RemoteUnreachable => "remote_unreachable",
             Self::RemoteHostKeyUnknown => "remote_host_key_unknown",
             Self::RemoteHostKeyChanged => "remote_host_key_changed",
+            Self::RemoteExists => "remote_exists",
+            Self::RemoteBusy => "remote_busy",
             Self::UnlockRejected => "unlock_rejected",
             Self::Drive => "drive",
             Self::Launch => "launch",
@@ -291,7 +302,7 @@ mod tests {
 
     /// Every kind, in declaration order. The test below checks this list
     /// against the enum itself, so a new kind can't be left out.
-    const ALL_KINDS: [ErrorKind; 49] = [
+    const ALL_KINDS: [ErrorKind; 52] = [
         ErrorKind::Cancelled,
         ErrorKind::Partial,
         ErrorKind::Denied,
@@ -326,9 +337,12 @@ mod tests {
         ErrorKind::RemoteDeleteFailed,
         ErrorKind::RemoteFailed,
         ErrorKind::RemoteLoginRefused,
+        ErrorKind::RemoteSignInNeeded,
         ErrorKind::RemoteUnreachable,
         ErrorKind::RemoteHostKeyUnknown,
         ErrorKind::RemoteHostKeyChanged,
+        ErrorKind::RemoteExists,
+        ErrorKind::RemoteBusy,
         ErrorKind::UnlockRejected,
         ErrorKind::Drive,
         ErrorKind::Launch,

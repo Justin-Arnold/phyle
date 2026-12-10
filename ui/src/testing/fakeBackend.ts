@@ -18,6 +18,13 @@ import type {
   JournalEntry_Serialize,
   LogLine_Deserialize,
   NetworkServer_Serialize,
+  RemoteChanges_Deserialize,
+  RemoteConfig_Deserialize,
+  RemoteHealth_Serialize,
+  RemotePrompt,
+  RemoteInfo_Serialize,
+  RemoteSettings_Serialize,
+  RemoteStatus,
 } from '@/api/bindings';
 import { nameOf, parentOf } from '@/model/paths';
 import { FakeJobs, type Worked } from './jobs';
@@ -52,13 +59,37 @@ export interface FakeDrive {
 export interface FakeRemote {
   id: string;
   name: string;
-  /** What a connection check reports. */
-  status: string;
+  /** How its connection stands, as the backend reports it. */
+  status: RemoteStatus;
   message?: string;
   /** Where it opens, inside it: an SFTP server's login folder. */
   home?: string;
   /** Its SFTP server's key, not trusted yet: checks and listings fail until it is. */
   hostKey?: HostKey;
+  /** Keys met after `hostKey` on the way, through jump hosts: each is shown once the one before is trusted. */
+  laterHostKeys?: HostKey[];
+  /** Its protocol: `smb` unless said. */
+  scheme?: string;
+  root?: string | null;
+  /** Its settings, secrets included, which `remote_get` never gives. */
+  options?: Record<string, string>;
+  /** Why it can't change or go, as while a job on it runs. A rename still goes through. */
+  busy?: string;
+  /**
+   * A code its server asks for at a login, as a second factor: listings fail
+   * as needing a sign-in until a check, which asks for it, is answered with it.
+   */
+  code?: string;
+}
+
+/** Whether a remote's option is a secret, roughly as the backend judges one. */
+function isFakeSecret(key: string): boolean {
+  return /password|passphrase|token|secret/i.test(key);
+}
+
+/** Whether `path` is on the remote `id`: its top or under it. */
+function onRemote(path: string, id: string): boolean {
+  return path === `remote://${id}` || path.startsWith(`remote://${id}/`);
 }
 
 export interface FakeCall {
@@ -88,6 +119,8 @@ export class FakeBackend {
   remotes: FakeRemote[] = [];
   /** The servers found on the network, while it's being looked at. */
   networkServers: NetworkServer_Serialize[] = [];
+  /** What a found server's `.local` name gives to connect with, by its id, where this computer resolves it. */
+  readonly localNames = new Map<string, string>();
   /** Why looking at the network fails, if it does. */
   networkFailure: string | null = null;
   /** The SSH keys Connect to Server offers for SFTP. */
@@ -119,6 +152,48 @@ export class FakeBackend {
   }
   private clock = 1_700_000_000;
   private ids = 0;
+  /** Questions put to the window, by request, waiting for `remote_answer`. */
+  private readonly asking = new Map<number, (answers: string[] | null) => void>();
+  private nextRequest = 1;
+
+  /** Puts a server's questions to the window, as a login does, and waits for the answers; null if cancelled or withdrawn. */
+  async ask(prompt: Omit<RemotePrompt, 'request'>): Promise<{ request: number; answers: Promise<string[] | null> }> {
+    const request = this.nextRequest++;
+    const answers = new Promise<string[] | null>((resolve) => this.asking.set(request, resolve));
+    await emit('remote:prompt', { ...prompt, request });
+    return { request, answers };
+  }
+
+  /** Takes back questions nobody answered, as a login that stopped waiting does. */
+  async withdraw(request: number): Promise<void> {
+    this.asking.get(request)?.(null);
+    this.asking.delete(request);
+    await emit('remote:prompt-closed', { request });
+  }
+
+  /** A check of `remote`, whose server asks for its code first. */
+  private async signIn(remote: FakeRemote & { code: string }): Promise<RemoteInfo_Serialize> {
+    const { request, answers } = await this.ask({
+      id: remote.id,
+      name: '',
+      instruction: 'Open your authenticator.',
+      prompts: [{ text: 'Verification code: ', echo: false }],
+    });
+    const answered = await answers;
+    await emit('remote:prompt-closed', { request });
+    if (answered === null) {
+      remote.status = 'authRequired';
+      remote.message = `Signing in to ${remote.name} was cancelled.`;
+    } else if (answered[0] === remote.code) {
+      delete (remote as FakeRemote).code;
+      remote.status = 'connected';
+      remote.message = undefined;
+    } else {
+      remote.status = 'authRequired';
+      remote.message = `The server refused the sign-in for ${remote.name}.`;
+    }
+    return this.remoteDetails(remote);
+  }
 
   constructor(paths: Record<string, Partial<FakeItem> & { kind?: FakeItem['kind'] }> = {}) {
     this.add('/', { kind: 'directory' });
@@ -167,6 +242,16 @@ export class FakeBackend {
   async announceNetwork(servers: NetworkServer_Serialize[]): Promise<void> {
     this.networkServers = servers;
     await emit('network:changed', { servers });
+  }
+
+  /** Says the remote `id`'s health changed, as the backend's checks do. */
+  async reportHealth(id: string, health: RemoteHealth_Serialize): Promise<void> {
+    const remote = this.remotes.find((each) => each.id === id);
+    if (remote) {
+      remote.status = health.status;
+      remote.message = health.message ?? undefined;
+    }
+    await emit('remote:health', { id, health });
   }
 
   /** Closes the window with `running` jobs going, as the backend asks before it quits. */
@@ -264,8 +349,42 @@ export class FakeBackend {
       isEncrypted: false,
       needsUnlock: false,
       capabilities: { canRead: true, canWrite: true, canCreateFolders: true, canRename: true, canDelete: true, canRecursiveDelete: true, canServerSideCopy: false, canStreamMedia: false, canSearchFilenames: false, canSearchContent: false, hasPosixPermissions: false, hasOwnerGroup: false, hasSymlinks: false, isMountBacked: false },
-      health: { status: 'unknown', message: null, checkedAt: null },
+      health: this.healthOf(remote),
     };
+  }
+
+  /** What the backend says of a remote it adds, edits or checks. */
+  private remoteDetails(remote: FakeRemote): RemoteInfo_Serialize {
+    const info = this.remoteInfo(remote);
+    return {
+      id: remote.id,
+      name: remote.name,
+      scheme: remote.scheme ?? 'smb',
+      path: info.path,
+      root: remote.root ?? null,
+      capabilities: info.capabilities,
+      health: { ...this.healthOf(remote), checkedAt: Math.floor(Date.now() / 1000) },
+    };
+  }
+
+  private remoteById(id: unknown): FakeRemote {
+    return this.remotes.find((each) => each.id === id) ?? fail('remote_config', `No remote with the id “${String(id)}” is saved.`);
+  }
+
+  /** The favourites, recent places and tags on the remote `id`. */
+  private dependentsOf(id: string) {
+    return {
+      favorites: this.favorites.filter((each) => onRemote(each.path, id)).length,
+      recents: this.recents.filter((each) => onRemote(each.path, id)).length,
+      tags: [...this.tags.keys()].filter((path) => onRemote(path, id)).length,
+    };
+  }
+
+  /** The remote's health as the backend would report it: a server key not trusted wins. */
+  private healthOf(remote: FakeRemote): RemoteHealth_Serialize {
+    return remote.hostKey
+      ? { status: 'untrusted', message: 'Phyle hasn’t connected to this server before.', checkedAt: 1 }
+      : { status: remote.status, message: remote.message ?? null, checkedAt: 1 };
   }
 
   private entry(path: string) {
@@ -312,6 +431,10 @@ export class FakeBackend {
     const untrusted = this.remotes.find((remote) => remote.hostKey && path.startsWith(`remote://${remote.id}/`));
     if (untrusted) {
       return fail('remote_host_key_unknown', 'Phyle hasn’t connected to this server before.', path);
+    }
+    const asks = this.remotes.find((remote) => remote.code !== undefined && path.startsWith(`remote://${remote.id}/`));
+    if (asks) {
+      return fail('remote_sign_in_needed', `Nobody answered ${asks.name}’s server in time.`, path);
     }
     if (!this.items.has(path)) {
       return fail('missing', `No such folder: ${path}`, path);
@@ -508,8 +631,10 @@ export class FakeBackend {
         };
       case 'groups_list':
         return this.groups;
+      // Copies, as the real backend's answers are: a store that keeps the
+      // same array would never see it change.
       case 'favorites_list':
-        return this.favorites;
+        return this.favorites.map((each) => ({ ...each }));
       case 'favorite_add': {
         const added = args.favorite as { path: string; groupId?: string };
         const id = this.favorite(added.path, added.groupId ?? 'favorites');
@@ -547,7 +672,7 @@ export class FakeBackend {
         return null;
       }
       case 'recents_list':
-        return this.recents;
+        return this.recents.map((each) => ({ ...each }));
       case 'recents_remove':
         this.recents = this.recents.filter((each) => each.path !== args.path);
         return null;
@@ -608,12 +733,73 @@ export class FakeBackend {
       }
       case 'remote_test': {
         const remote = this.remotes.find((each) => each.id === args.id);
-        const info = remote ? this.remoteInfo(remote) : null;
-        const health = remote?.hostKey
-          ? { status: 'untrusted', message: 'Phyle hasn’t connected to this server before.', checkedAt: Date.now() }
-          : { status: remote?.status, message: remote?.message ?? null, checkedAt: Date.now() };
-        return info && remote ? { id: remote.id, name: remote.name, scheme: 'smb', path: info.path, root: null, capabilities: info.capabilities, health } : fail('missing', 'No such remote');
+        if (!remote) {
+          return fail('missing', 'No such remote');
+        }
+        if (remote.code !== undefined) {
+          return this.signIn(remote as FakeRemote & { code: string });
+        }
+        return this.remoteDetails(remote);
       }
+      case 'remote_answer': {
+        const answer = this.asking.get(args.request as number);
+        this.asking.delete(args.request as number);
+        answer?.((args.answers as string[] | null) ?? null);
+        return answer !== undefined;
+      }
+      case 'remote_add': {
+        const config = args.config as RemoteConfig_Deserialize;
+        if (this.remotes.some((each) => each.id === config.id)) {
+          return fail('remote_exists', `A remote with the id “${config.id}” is already saved.`);
+        }
+        const remote: FakeRemote = {
+          id: config.id,
+          name: config.name,
+          status: 'connected',
+          scheme: config.scheme,
+          root: config.root ?? null,
+          options: { ...config.options },
+        };
+        this.remotes.push(remote);
+        void emit('remotes:changed', null);
+        return this.remoteDetails(remote);
+      }
+      case 'remote_get': {
+        const remote = this.remoteById(args.id);
+        const options = Object.entries(remote.options ?? {});
+        const settings: RemoteSettings_Serialize = {
+          id: remote.id,
+          name: remote.name,
+          scheme: remote.scheme ?? 'smb',
+          root: remote.root ?? null,
+          options: Object.fromEntries(options.filter(([key]) => !isFakeSecret(key))),
+          secrets: options.map(([key]) => key).filter(isFakeSecret).sort(),
+        };
+        return settings;
+      }
+      case 'remote_update': {
+        const remote = this.remoteById(args.id);
+        const changes = args.changes as RemoteChanges_Deserialize;
+        const root = changes.root?.trim() || null;
+        const moves = root !== (remote.root ?? null) || Object.keys(changes.options ?? {}).length > 0 || (changes.clear ?? []).length > 0;
+        if (moves && remote.busy) {
+          return fail('remote_busy', remote.busy);
+        }
+        const options = { ...remote.options, ...changes.options };
+        for (const key of changes.clear ?? []) {
+          delete options[key];
+        }
+        Object.assign(remote, { name: changes.name.trim(), root, options });
+        void emit('remotes:changed', null);
+        return this.remoteDetails(remote);
+      }
+      case 'network_connect_address': {
+        const server = this.networkServers.find((each) => each.id === args.id);
+        const service = server?.services.find((each) => each.kind === args.kind && each.port === args.port);
+        return service ? (this.localNames.get(server!.id) ?? service.address) : null;
+      }
+      case 'remote_dependents':
+        return this.dependentsOf(args.id as string);
       case 'remote_home': {
         const remote = this.remotes.find((each) => each.id === args.id);
         return remote ? `remote://${remote.id}/${remote.home ?? ''}` : fail('missing', 'No such remote');
@@ -625,14 +811,29 @@ export class FakeBackend {
         if (!remote?.hostKey || remote.hostKey.fingerprint !== args.fingerprint) {
           return fail('remote_host_key_unknown', 'The server’s key changed since it was shown.');
         }
-        delete remote.hostKey;
+        const next = remote.laterHostKeys?.shift();
+        if (next) {
+          remote.hostKey = next;
+        } else {
+          delete remote.hostKey;
+        }
         return null;
       }
       case 'ssh_identities':
         return this.sshKeys;
-      case 'remote_delete':
-        this.remotes = this.remotes.filter((each) => each.id !== args.id);
-        return true;
+      case 'remote_delete': {
+        const id = args.id as string;
+        const remote = this.remotes.find((each) => each.id === id);
+        if (remote?.busy) {
+          return fail('remote_busy', remote.busy);
+        }
+        this.remotes = this.remotes.filter((each) => each.id !== id);
+        this.favorites = this.favorites.filter((each) => !onRemote(each.path, id));
+        this.recents = this.recents.filter((each) => !onRemote(each.path, id));
+        [...this.tags.keys()].filter((path) => onRemote(path, id)).forEach((path) => this.tags.delete(path));
+        void emit('remotes:changed', null);
+        return remote !== undefined;
+      }
       case 'remote_set_open':
         return [];
       case 'preview_text': {

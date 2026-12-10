@@ -351,3 +351,148 @@ fn saving_a_secret_fails_closed_when_the_keyring_is_unavailable() {
     assert_eq!(error.kind, ErrorKind::Keyring);
     assert!(remotes_json(&store).is_none());
 }
+
+#[test]
+fn removing_a_remote_takes_its_favourites_recents_and_tags_and_no_others() {
+    let scratch = Scratch::new("remote-dependents");
+    let store = open(&scratch, Arc::new(MemoryKeyring::default()));
+    for id in ["nas", "nas_2"] {
+        store
+            .save_remote(webdav(id, &[("endpoint", "https://dav.test")]))
+            .expect("save");
+    }
+    // `_` would match any character in a LIKE; `nasx` must survive too.
+    for path in [
+        "remote://nas",
+        "remote://nas/Films",
+        "remote://nas_2/Films",
+        "remote://nasx/Films",
+        "/home/films",
+    ] {
+        store
+            .add_bookmark(super::bookmarks::new_bookmark(path))
+            .expect("favourite");
+        store
+            .push_recent(path.to_string(), path.to_string())
+            .expect("recent");
+        store
+            .set_tag(format!("{path}/a.mkv"), Some("red".to_string()))
+            .expect("tag");
+    }
+
+    let counted = store.remote_dependents("nas").expect("count");
+    assert_eq!(
+        counted,
+        crate::db::RemoteDependents {
+            favorites: 2,
+            recents: 2,
+            tags: 2
+        }
+    );
+
+    assert!(store.delete_remote("nas").expect("removed"));
+
+    let paths = |listed: Vec<String>| {
+        let mut listed = listed;
+        listed.sort();
+        listed
+    };
+    let left = ["/home/films", "remote://nas_2/Films", "remote://nasx/Films"];
+    assert_eq!(
+        paths(
+            store
+                .bookmarks()
+                .expect("favourites")
+                .into_iter()
+                .map(|bookmark| bookmark.path)
+                // Leave out the favourites every new store starts with.
+                .filter(|path| !path.starts_with('~'))
+                .collect()
+        ),
+        left
+    );
+    assert_eq!(
+        paths(
+            store
+                .recents()
+                .expect("recents")
+                .into_iter()
+                .map(|recent| recent.path)
+                .collect()
+        ),
+        left
+    );
+    assert_eq!(
+        paths(store.tags().into_keys().collect()),
+        left.map(|path| format!("{path}/a.mkv"))
+    );
+    assert_eq!(
+        store.remote_dependents("nas").expect("count"),
+        crate::db::RemoteDependents::default()
+    );
+    let reopened = open(&scratch, Arc::new(MemoryKeyring::default()));
+    assert_eq!(reopened.tags().len(), 3, "the tags are gone on disk too");
+    assert_eq!(
+        reopened
+            .remote_configs()
+            .expect("remotes")
+            .into_iter()
+            .map(|config| config.id)
+            .collect::<Vec<_>>(),
+        ["nas_2"]
+    );
+}
+
+#[test]
+fn settings_for_editing_never_hold_a_secret() {
+    let scratch = Scratch::new("remote-settings");
+    let store = open(&scratch, Arc::new(MemoryKeyring::default()));
+    store
+        .save_remote(webdav(
+            "dav",
+            &[
+                ("endpoint", "https://dav.test"),
+                ("username", "justin"),
+                ("password", "hunter2"),
+                ("token", "abc"),
+            ],
+        ))
+        .expect("save");
+    store
+        .save_remote(RemoteConfig {
+            id: "box".to_string(),
+            name: "Box".to_string(),
+            scheme: "sftp".to_string(),
+            root: Some("/srv".to_string()),
+            options: HashMap::from([
+                ("host".to_string(), "box".to_string()),
+                ("key".to_string(), "/home/justin/.ssh/id_box".to_string()),
+                ("passphrase".to_string(), "unlock".to_string()),
+            ]),
+        })
+        .expect("save");
+
+    let dav = store.remote_settings("dav").expect("read").expect("saved");
+    assert_eq!(
+        dav.options,
+        HashMap::from([
+            ("endpoint".to_string(), "https://dav.test".to_string()),
+            ("username".to_string(), "justin".to_string()),
+        ])
+    );
+    assert_eq!(dav.secrets, ["password", "token"]);
+
+    let sftp = store.remote_settings("box").expect("read").expect("saved");
+    assert_eq!(
+        sftp.options.get("key").map(String::as_str),
+        Some("/home/justin/.ssh/id_box"),
+        "a key file's path isn't a secret"
+    );
+    assert_eq!(sftp.secrets, ["passphrase"]);
+    assert_eq!(sftp.root.as_deref(), Some("/srv"));
+    let text = format!("{dav:?}{sftp:?}");
+    for secret in ["hunter2", "abc", "unlock"] {
+        assert!(!text.contains(secret), "{secret} was given");
+    }
+    assert!(store.remote_settings("gone").expect("read").is_none());
+}

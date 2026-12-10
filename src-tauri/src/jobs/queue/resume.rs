@@ -14,9 +14,13 @@
 //! - A local move is done once its source is gone. When its copy was put
 //!   in place but its source is still there, the source is removed only if
 //!   it's unchanged since; a changed source is kept, and the item reported.
-//! - An item copied to or from a remote, or as root, has no inode to prove
-//!   it, so it runs again unless the journal says it was done; its copy
-//!   refuses a destination that's there, and a source is never removed
+//! - A file copied to or from a remote is done once the file at its
+//!   destination is the same size and age as its source, to the second, as
+//!   SMB and SFTP copies keep their source's time. Otherwise it runs again,
+//!   and its copy refuses a destination that's taken.
+//! - An item moved to or from a remote, or anything as root, has no inode to
+//!   prove it, so it runs again unless the journal says it was done; its
+//!   copy refuses a destination that's there, and a source is never removed
 //!   without its copy.
 //! - A path to delete or trash runs again while it's still there.
 //! - An item to restore runs again unless its original path is back.
@@ -29,6 +33,7 @@
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 
@@ -42,7 +47,7 @@ use crate::jobs::{self, JobCtx};
 use crate::location::Location;
 use crate::model::{BatchReport, ItemReport};
 use crate::paths;
-use crate::provider::{self, Role};
+use crate::provider::{self, Role, Stat};
 use crate::remote::Remotes;
 use crate::transfer::{BatchItem, Snapshot};
 
@@ -122,7 +127,7 @@ pub async fn resume(
 fn find_all(
     request: &JobRequest,
     kept: &Kept,
-    remote: &HashMap<String, bool>,
+    remote: &HashMap<String, Option<Stat>>,
 ) -> HashMap<(String, Option<String>), Found> {
     let mut found = HashMap::new();
     let mut look = |work: Work, from: &str, to: Option<&str>, overwrite: bool| {
@@ -179,9 +184,9 @@ struct Item<'a> {
     kept: Option<&'a StoredItem>,
 }
 
-/// What one item needs: see the module documentation. `remote` says
-/// whether each remote path the job names was there.
-fn find(work: Work, item: &Item<'_>, remote: &HashMap<String, bool>) -> Found {
+/// What one item needs: see the module documentation. `remote` holds what
+/// was at each remote path the job names, `None` where nothing was.
+fn find(work: Work, item: &Item<'_>, remote: &HashMap<String, Option<Stat>>) -> Found {
     let Item {
         from,
         to,
@@ -193,7 +198,7 @@ fn find(work: Work, item: &Item<'_>, remote: &HashMap<String, bool>) -> Found {
     }
     let gone = |path: &str| match local_path(path) {
         Some(_) => on_disk(path).map(|found| found.is_none()),
-        None => remote.get(path).map(|there| !there),
+        None => remote.get(path).map(Option::is_none),
     };
 
     match work {
@@ -206,18 +211,18 @@ fn find(work: Work, item: &Item<'_>, remote: &HashMap<String, bool>) -> Found {
             _ => Found::Run,
         },
         Work::Copy => {
-            let Some(Some(placed)) = to.and_then(on_disk) else {
+            let Some(to) = to else {
                 return Found::Run;
             };
-            if placed_by(kept, &placed) {
+            if on_disk(to)
+                .flatten()
+                .is_some_and(|placed| placed_by(kept, &placed))
+            {
                 return Found::Done;
             }
-            let same = on_disk(from).flatten().is_some_and(|source| {
-                source.is_file()
-                    && placed.is_file()
-                    && source.len() == placed.len()
-                    && source.modified().ok() == placed.modified().ok()
-            });
+            let same = file_at(from, remote)
+                .zip(file_at(to, remote))
+                .is_some_and(|(source, placed)| source.copied_as(&placed));
             if same && !overwrite {
                 Found::Done
             } else {
@@ -262,6 +267,52 @@ fn on_disk(path: &str) -> Option<Option<std::fs::Metadata>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(None),
         Err(_) => None,
     }
+}
+
+/// A file's length and modified time, on disk or on a remote.
+struct FileAt {
+    size: u64,
+    modified: Option<SystemTime>,
+    remote: bool,
+}
+
+impl FileAt {
+    /// Whether `copy` looks like this file's copy: the same length and
+    /// modified time, to the second when either is on a remote, as remotes
+    /// keep no finer.
+    fn copied_as(&self, copy: &Self) -> bool {
+        let (Some(source), Some(copied)) = (self.modified, copy.modified) else {
+            return false;
+        };
+        let seconds = |time: SystemTime| time.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
+        let same_time = if self.remote || copy.remote {
+            seconds(source).is_some() && seconds(source) == seconds(copied)
+        } else {
+            source == copied
+        };
+        self.size == copy.size && same_time
+    }
+}
+
+/// The file at `path`, on disk or as `remote` found it; `None` for anything
+/// else, nothing, or what can't be told.
+fn file_at(path: &str, remote: &HashMap<String, Option<Stat>>) -> Option<FileAt> {
+    if local_path(path).is_some() {
+        let found = on_disk(path).flatten()?;
+        return found.is_file().then(|| FileAt {
+            size: found.len(),
+            modified: found.modified().ok(),
+            remote: false,
+        });
+    }
+    let found = remote.get(path)?.as_ref()?;
+    found.is_file().then(|| FileAt {
+        size: found.size,
+        modified: found
+            .modified_at
+            .map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds)),
+        remote: true,
+    })
 }
 
 /// Whether `placed` is the stage the job put in place, by the inode the
@@ -321,31 +372,65 @@ fn copied_whole(source: &std::path::Path, copy: &std::path::Path) -> bool {
         && source_meta.modified().ok() == copy_meta.modified().ok()
 }
 
-/// Whether each remote path `request` names was there, as far as could
-/// be told.
-async fn looked_up(remotes: &Remotes, request: &JobRequest) -> HashMap<String, bool> {
-    let mut paths: Vec<String> = Vec::new();
-    let mut add = |path: &String| {
-        if matches!(Location::parse(path), Location::Remote(_)) {
-            paths.push(path.clone());
-        }
-    };
+/// What was at each remote path `request` names, `None` where nothing was,
+/// as far as could be told. A copy's source is looked at only when
+/// something is at its destination.
+async fn looked_up(remotes: &Remotes, request: &JobRequest) -> HashMap<String, Option<Stat>> {
+    let mut paths: Vec<&String> = Vec::new();
+    let mut copies: Vec<&BatchItem> = Vec::new();
     match request {
+        JobRequest::Copy(transfer) => copies.extend(&transfer.items),
         JobRequest::Move(transfer) => transfer.items.iter().for_each(|item| {
-            add(&item.from);
-            add(&item.to);
+            paths.push(&item.from);
+            paths.push(&item.to);
         }),
-        JobRequest::Delete(delete) => delete.paths.iter().for_each(&mut add),
-        JobRequest::Sync(sync) => sync.trash.iter().for_each(&mut add),
+        JobRequest::Delete(delete) => paths.extend(&delete.paths),
+        JobRequest::Sync(sync) => {
+            paths.extend(&sync.trash);
+            copies.extend(&sync.items);
+        }
         _ => {}
     }
+
     let mut found = HashMap::new();
     for path in paths {
-        if let Some(there) = exists(remotes, &path).await {
-            found.insert(path, there);
+        look_at(remotes, path, &mut found).await;
+    }
+    for item in copies {
+        look_at(remotes, &item.to, &mut found).await;
+        let placed = match local_path(&item.to) {
+            Some(_) => {
+                let to = item.to.clone();
+                jobs::blocking(move || Ok(matches!(on_disk(&to), Some(Some(_)))))
+                    .await
+                    .unwrap_or(false)
+            }
+            None => matches!(found.get(&item.to), Some(Some(_))),
+        };
+        if placed {
+            look_at(remotes, &item.from, &mut found).await;
         }
     }
     found
+}
+
+/// Puts what's at `path` in `found`, if it's a remote path not looked at
+/// yet and what's there can be told.
+async fn look_at(remotes: &Remotes, path: &str, found: &mut HashMap<String, Option<Stat>>) {
+    if !matches!(Location::parse(path), Location::Remote(_)) || found.contains_key(path) {
+        return;
+    }
+    if let Some(there) = remote_lookup(remotes, path).await {
+        found.insert(path.to_string(), there);
+    }
+}
+
+/// What's at the remote path `path`; `None` when that can't be told.
+async fn remote_lookup(remotes: &Remotes, path: &str) -> Option<Option<Stat>> {
+    let at = provider::open(remotes, path, None, Role::Browse)
+        .await
+        .ok()?;
+    at.provider().lookup(at.inner()).await.ok()
 }
 
 /// The local path `path` names, `~` expanded; `None` for one elsewhere.

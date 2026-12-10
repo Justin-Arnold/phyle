@@ -14,6 +14,9 @@ use crate::remote::{remote_root_uri, RemoteConfig};
 /// How long `ssh -G` may take to print the settings.
 const SSH_G_LIMIT: Duration = Duration::from_secs(3);
 
+/// The most jump hosts on the way to one server.
+pub const MOST_HOPS: usize = 5;
+
 /// How a remote signs in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Auth {
@@ -209,9 +212,74 @@ pub enum Strict {
     Ask,
 }
 
+/// How the user's SSH settings reach a host other than straight over TCP.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Proxy {
+    /// `ProxyJump`: through these hosts in turn.
+    Jump(Vec<Hop>),
+    /// `ProxyJump` as written, when it couldn't be read.
+    Unreadable(String),
+    /// `ProxyCommand`: a command whose input and output are the connection,
+    /// its `%` tokens not filled in yet.
+    Command(String),
+}
+
+/// One host of a `ProxyJump`: `[user@]host[:port]`, or the same as an
+/// `ssh://` address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hop {
+    pub user: Option<String>,
+    pub host: String,
+    pub port: Option<u16>,
+}
+
+impl Hop {
+    /// The hop `text` names, if it's one.
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let text = text.strip_prefix("ssh://").unwrap_or(text);
+        let text = text.strip_suffix('/').unwrap_or(text);
+        let (user, rest) = match text.rsplit_once('@') {
+            Some((user, rest)) if !user.is_empty() => (Some(user.to_string()), rest),
+            Some(_) => return None,
+            None => (None, text),
+        };
+        let (host, port) = match rest.strip_prefix('[') {
+            Some(bracketed) => {
+                let (host, after) = bracketed.split_once(']')?;
+                match after {
+                    "" => (host, None),
+                    _ => (host, Some(after.strip_prefix(':')?)),
+                }
+            }
+            None => match rest.split_once(':') {
+                Some((host, port)) if !port.contains(':') => (host, Some(port)),
+                // A bare IPv6 address has no port.
+                Some(_) => (rest, None),
+                None => (rest, None),
+            },
+        };
+        if host.is_empty() || host.chars().any(char::is_whitespace) {
+            return None;
+        }
+        let port = match port {
+            Some(port) => Some(port.parse().ok().filter(|port| *port > 0)?),
+            None => None,
+        };
+        Some(Self {
+            user,
+            host: host.to_string(),
+            port,
+        })
+    }
+}
+
 /// What the user's SSH settings give for one host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
+    /// The name the host was asked for by, before `HostName`: `%n` in a
+    /// `ProxyCommand`.
+    pub host: String,
     pub hostname: String,
     pub user: String,
     pub port: u16,
@@ -225,8 +293,12 @@ pub struct Settings {
     pub strict: Strict,
     pub host_key_alias: Option<String>,
     pub hash_known_hosts: bool,
-    /// A `ProxyJump` or `ProxyCommand`, which Phyle can't follow.
-    pub proxy: Option<String>,
+    /// How the host is reached, if not straight over TCP. Once the jumps
+    /// are followed (see [`follow`]), only a `ProxyCommand` is left here.
+    pub proxy: Option<Proxy>,
+    /// The jump hosts on the way, in the order they're reached, each with
+    /// its own settings: filled in by [`follow`].
+    pub through: Vec<Settings>,
 }
 
 impl Settings {
@@ -235,6 +307,7 @@ impl Settings {
         let home = paths::home().unwrap_or_default();
         let ssh = home.join(".ssh");
         Self {
+            host: host.to_string(),
             hostname: host.to_string(),
             user: std::env::var("USER").unwrap_or_default(),
             port: 22,
@@ -261,6 +334,16 @@ impl Settings {
             host_key_alias: None,
             hash_known_hosts: false,
             proxy: None,
+            through: Vec::new(),
+        }
+    }
+
+    /// The host as a person would say it: `user@host`, its port when not 22.
+    pub fn who(&self) -> String {
+        if self.port == 22 {
+            format!("{}@{}", self.user, self.hostname)
+        } else {
+            format!("{}@{}:{}", self.user, self.hostname, self.port)
         }
     }
 
@@ -343,8 +426,17 @@ pub fn parse_ssh_g(output: &str, host: &str, home: &Path) -> Settings {
             }
             "hostkeyalias" if value != "none" => settings.host_key_alias = Some(value.to_string()),
             "hashknownhosts" => settings.hash_known_hosts = yes(value),
-            "proxyjump" | "proxycommand" if value != "none" => {
-                settings.proxy = Some(format!("{key} {value}"))
+            // `ssh` takes whichever of the two comes first in the config,
+            // and `ssh -G` prints only that one.
+            "proxyjump" if value != "none" => {
+                let hops: Option<Vec<Hop>> = value.split(',').map(Hop::parse).collect();
+                settings.proxy = Some(match hops {
+                    Some(hops) if !hops.is_empty() => Proxy::Jump(hops),
+                    _ => Proxy::Unreadable(value.to_string()),
+                });
+            }
+            "proxycommand" if value != "none" => {
+                settings.proxy = Some(Proxy::Command(value.to_string()))
             }
             _ => {}
         }
@@ -360,17 +452,35 @@ pub fn parse_ssh_g(output: &str, host: &str, home: &Path) -> Settings {
 /// sets are passed on ssh's command line, so they win over the config as
 /// they would for `ssh`. Without `ssh`, its defaults are used.
 pub async fn settings(target: &Target) -> Result<Settings> {
+    read(
+        &target.host,
+        target.user.as_deref(),
+        target.port,
+        &target.remote,
+    )
+    .await
+}
+
+/// The user's SSH settings for the jump host `hop` on the way to `target`,
+/// from `ssh -G` as for the server.
+pub async fn hop_settings(target: &Target, hop: Hop) -> Result<Settings> {
+    read(&hop.host, hop.user.as_deref(), hop.port, &target.remote).await
+}
+
+/// The settings `ssh -G` gives `host`, with `user` and `port` over its
+/// config, for the remote `remote`.
+async fn read(host: &str, user: Option<&str>, port: Option<u16>, remote: &str) -> Result<Settings> {
     let mut command = tokio::process::Command::new("ssh");
     command.arg("-G");
-    if let Some(port) = target.port {
+    if let Some(port) = port {
         command.arg("-p").arg(port.to_string());
     }
-    if let Some(user) = &target.user {
+    if let Some(user) = user {
         command.arg("-l").arg(user);
     }
     command
         .arg("--")
-        .arg(&target.host)
+        .arg(host)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -379,10 +489,10 @@ pub async fn settings(target: &Target) -> Result<Settings> {
     let output = match tokio::time::timeout(SSH_G_LIMIT, command.output()).await {
         Ok(Ok(output)) => output,
         Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(with_target(Settings::defaults(&target.host), target));
+            return Ok(asked_over(Settings::defaults(host), user, port));
         }
-        Ok(Err(error)) => return Err(settings_error(target, &error.to_string())),
-        Err(_) => return Err(settings_error(target, "ssh -G didn't answer.")),
+        Ok(Err(error)) => return Err(settings_error(host, remote, &error.to_string())),
+        Err(_) => return Err(settings_error(host, remote, "ssh -G didn't answer.")),
     };
 
     if !output.status.success() {
@@ -391,37 +501,118 @@ pub async fn settings(target: &Target) -> Result<Settings> {
             .lines()
             .find(|line| !line.trim().is_empty() && !line.contains("Pseudo-terminal"))
             .unwrap_or("ssh -G failed.");
-        return Err(settings_error(target, reason.trim()));
+        return Err(settings_error(host, remote, reason.trim()));
     }
 
     let home = paths::home().unwrap_or_default();
     Ok(parse_ssh_g(
         &String::from_utf8_lossy(&output.stdout),
-        &target.host,
+        host,
         &home,
     ))
 }
 
-/// `settings` with the remote's own port and user put over them.
-fn with_target(mut settings: Settings, target: &Target) -> Settings {
-    if let Some(port) = target.port {
+/// `settings` with the `user` and `port` asked for put over them.
+fn asked_over(mut settings: Settings, user: Option<&str>, port: Option<u16>) -> Settings {
+    if let Some(port) = port {
         settings.port = port;
     }
-    if let Some(user) = &target.user {
-        settings.user = user.clone();
+    if let Some(user) = user {
+        settings.user = user.to_string();
     }
     settings
 }
 
-fn settings_error(target: &Target, reason: &str) -> Error {
+fn settings_error(host: &str, remote: &str, reason: &str) -> Error {
     Error::new(
         ErrorKind::RemoteConfig,
-        format!(
-            "Your SSH settings for {} couldn't be read: {reason}",
-            target.host
-        ),
+        format!("Your SSH settings for {host} couldn't be read: {reason}"),
     )
-    .at(remote_root_uri(&target.remote))
+    .at(remote_root_uri(remote))
+}
+
+/// `settings` with the jump hosts its `ProxyJump` names filled in, each
+/// with its own settings from `read`, as `ssh` follows them: a jump host's
+/// own `ProxyJump` or `ProxyCommand` counts only for the first one, which
+/// is reached through it; the hosts after it are reached from the one
+/// before.
+pub async fn follow<F, Fut>(mut settings: Settings, read: F) -> Result<Settings>
+where
+    F: Fn(Hop) -> Fut,
+    Fut: std::future::Future<Output = Result<Settings>>,
+{
+    let jumps = match settings.proxy.take() {
+        Some(Proxy::Jump(hops)) => hops,
+        Some(Proxy::Unreadable(value)) => {
+            return Err(Error::new(
+                ErrorKind::RemoteConfig,
+                format!(
+                "Your SSH settings reach {} through ProxyJump {value}, which Phyle couldn't read.",
+                settings.host
+            ),
+            ))
+        }
+        other => {
+            settings.proxy = other;
+            return Ok(settings);
+        }
+    };
+
+    let place = |host: &Settings| (host.user.clone(), host.hostname.clone(), host.port);
+    let mut through: Vec<Settings> = Vec::new();
+    let mut next = Some(jumps);
+    while let Some(jumps) = next.take() {
+        let mut read_in = Vec::with_capacity(jumps.len());
+        for hop in jumps {
+            read_in.push(read(hop).await?);
+        }
+        for (index, host) in read_in.iter_mut().enumerate() {
+            match host.proxy.take() {
+                Some(Proxy::Jump(inner)) if index == 0 => next = Some(inner),
+                Some(Proxy::Command(command)) if index == 0 => {
+                    host.proxy = Some(Proxy::Command(command))
+                }
+                Some(Proxy::Unreadable(value)) if index == 0 => {
+                    return Err(Error::new(
+                        ErrorKind::RemoteConfig,
+                        format!(
+                            "Your SSH settings reach the jump host {} through ProxyJump {value}, which Phyle couldn't read.",
+                            host.host
+                        ),
+                    ))
+                }
+                // The hosts after the first are reached from the one before.
+                _ => {}
+            }
+            host.through.clear();
+        }
+        through.splice(0..0, read_in);
+
+        if through.len() > MOST_HOPS {
+            return Err(Error::new(
+                ErrorKind::RemoteConfig,
+                format!(
+                    "Your SSH settings reach {} through more than {MOST_HOPS} jump hosts, more than Phyle follows.",
+                    settings.host
+                ),
+            ));
+        }
+        let mut seen = vec![place(&settings)];
+        for host in &through {
+            if seen.contains(&place(host)) {
+                return Err(Error::new(
+                    ErrorKind::RemoteConfig,
+                    format!(
+                        "Your SSH settings reach {} through {} more than once, which goes round in a loop. Check its ProxyJump.",
+                        settings.host, host.host
+                    ),
+                ));
+            }
+            seen.push(place(host));
+        }
+    }
+    settings.through = through;
+    Ok(settings)
 }
 
 #[cfg(test)]
@@ -631,7 +822,14 @@ hashknownhosts no
         assert!(settings.hash_known_hosts);
         assert_eq!(settings.connect_timeout, Some(Duration::from_secs(5)));
         assert_eq!(settings.alive_interval, Some(Duration::from_secs(15)));
-        assert_eq!(settings.proxy.as_deref(), Some("proxyjump bastion"));
+        assert_eq!(
+            settings.proxy,
+            Some(Proxy::Jump(vec![Hop {
+                user: None,
+                host: "bastion".to_string(),
+                port: None
+            }]))
+        );
         assert_eq!(settings.known_hosts_name(), "[box]:2222");
 
         let settings = parse_ssh_g(
@@ -650,10 +848,149 @@ hashknownhosts no
     #[test]
     fn without_ssh_the_remote_s_own_port_and_user_still_count() {
         let target = Target::of(&config(&[("endpoint", "h:2200"), ("user", "me")])).unwrap();
-        let settings = with_target(Settings::defaults("h"), &target);
+        let settings = asked_over(Settings::defaults("h"), target.user.as_deref(), target.port);
         assert_eq!(settings.port, 2200);
         assert_eq!(settings.user, "me");
         assert_eq!(settings.hostname, "h");
         assert_eq!(settings.strict, Strict::Ask);
+    }
+
+    fn hop(user: Option<&str>, host: &str, port: Option<u16>) -> Hop {
+        Hop {
+            user: user.map(str::to_string),
+            host: host.to_string(),
+            port,
+        }
+    }
+
+    #[test]
+    fn proxy_jump_hosts_are_read_as_ssh_writes_them() {
+        assert_eq!(Hop::parse("bastion"), Some(hop(None, "bastion", None)));
+        assert_eq!(
+            Hop::parse("me@bastion:2200"),
+            Some(hop(Some("me"), "bastion", Some(2200)))
+        );
+        assert_eq!(
+            Hop::parse("ssh://me@[::1]:2200/"),
+            Some(hop(Some("me"), "::1", Some(2200)))
+        );
+        assert_eq!(Hop::parse("fe80::1"), Some(hop(None, "fe80::1", None)));
+        assert_eq!(Hop::parse("[::1]"), Some(hop(None, "::1", None)));
+        assert_eq!(Hop::parse("a:0"), None);
+        assert_eq!(Hop::parse("a:port"), None);
+        assert_eq!(Hop::parse("@a"), None);
+        assert_eq!(Hop::parse(""), None);
+
+        let jumps = parse_ssh_g("proxyjump u@a:2200,b\n", "h", Path::new("/"));
+        assert_eq!(
+            jumps.proxy,
+            Some(Proxy::Jump(vec![
+                hop(Some("u"), "a", Some(2200)),
+                hop(None, "b", None)
+            ]))
+        );
+        let command = parse_ssh_g("proxycommand nc %h %p\n", "h", Path::new("/"));
+        assert_eq!(command.proxy, Some(Proxy::Command("nc %h %p".to_string())));
+        let broken = parse_ssh_g("proxyjump a,,b\n", "h", Path::new("/"));
+        assert_eq!(broken.proxy, Some(Proxy::Unreadable("a,,b".to_string())));
+        assert_eq!(
+            parse_ssh_g("proxyjump none\n", "h", Path::new("/")).proxy,
+            None
+        );
+    }
+
+    /// Settings as `ssh -G` would give `host` with `config`'s lines for it.
+    fn reading(config: &HashMap<&str, &str>, hop: Hop) -> Result<Settings> {
+        let mut settings = parse_ssh_g(
+            config.get(hop.host.as_str()).copied().unwrap_or(""),
+            &hop.host,
+            Path::new("/"),
+        );
+        settings.user = hop.user.unwrap_or_else(|| "me".to_string());
+        settings.port = hop.port.unwrap_or(settings.port);
+        Ok(settings)
+    }
+
+    async fn followed(config: &HashMap<&str, &str>, server: &str) -> Result<Vec<String>> {
+        let settings = reading(config, hop(None, server, None))?;
+        let settings = follow(settings, |hop| async move { reading(config, hop) }).await?;
+        Ok(settings
+            .through
+            .iter()
+            .map(|host| match &host.proxy {
+                Some(Proxy::Command(command)) => format!("{} (via {command})", host.who()),
+                _ => host.who(),
+            })
+            .collect())
+    }
+
+    #[tokio::test]
+    async fn a_jump_hosts_own_jump_comes_first_and_later_hosts_own_settings_dont_count() {
+        let config = HashMap::from([
+            ("server", "proxyjump ops@b:2200,c\n"),
+            // The first jump host is reached as its own settings say.
+            ("b", "proxyjump a\n"),
+            // A later one is reached from the host before, whatever it says.
+            ("c", "proxyjump elsewhere\n"),
+        ]);
+        assert_eq!(
+            followed(&config, "server").await.unwrap(),
+            ["me@a", "ops@b:2200", "me@c"]
+        );
+
+        let config = HashMap::from([
+            ("server", "proxyjump b\n"),
+            ("b", "proxycommand nc -X 5 -x socks:1080 %h %p\n"),
+        ]);
+        assert_eq!(
+            followed(&config, "server").await.unwrap(),
+            ["me@b (via nc -X 5 -x socks:1080 %h %p)"]
+        );
+
+        let direct = HashMap::from([("server", "proxycommand nc %h %p\n")]);
+        assert!(followed(&direct, "server").await.unwrap().is_empty());
+        let settings = follow(
+            reading(&direct, hop(None, "server", None)).unwrap(),
+            |hop| {
+                let direct = direct.clone();
+                async move { reading(&direct, hop) }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(settings.proxy, Some(Proxy::Command("nc %h %p".to_string())));
+    }
+
+    #[tokio::test]
+    async fn jumps_that_go_round_or_too_far_are_refused() {
+        let itself = HashMap::from([("server", "proxyjump b\n"), ("b", "proxyjump b\n")]);
+        let error = followed(&itself, "server").await.unwrap_err();
+        assert_eq!(error.kind, ErrorKind::RemoteConfig);
+        assert!(error.message.contains("loop"), "{}", error.message);
+
+        let back = HashMap::from([("server", "proxyjump b\n"), ("b", "proxyjump server\n")]);
+        assert!(followed(&back, "server")
+            .await
+            .unwrap_err()
+            .message
+            .contains("loop"));
+
+        let far = HashMap::from([
+            ("server", "proxyjump h6\n"),
+            ("h6", "proxyjump h5\n"),
+            ("h5", "proxyjump h4\n"),
+            ("h4", "proxyjump h3\n"),
+            ("h3", "proxyjump h2\n"),
+            ("h2", "proxyjump h1\n"),
+        ]);
+        let error = followed(&far, "server").await.unwrap_err();
+        assert!(error.message.contains("more than 5"), "{}", error.message);
+
+        let unreadable = HashMap::from([("server", "proxyjump b\n"), ("b", "proxyjump a,,c\n")]);
+        assert!(followed(&unreadable, "server")
+            .await
+            .unwrap_err()
+            .message
+            .contains("couldn't read"));
     }
 }

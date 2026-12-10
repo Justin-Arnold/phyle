@@ -147,7 +147,7 @@ fn chosen(transfer: &Transfer, report: &BatchReport, positions: &[usize]) -> Tra
     }
 }
 
-fn is_local(path: &str) -> bool {
+pub(super) fn is_local(path: &str) -> bool {
     matches!(Location::parse(path), Location::Local(_))
 }
 

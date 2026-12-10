@@ -27,6 +27,7 @@ use std::future::Future;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
 
@@ -131,6 +132,10 @@ async fn copy_on_one_remote(
     ctl.wait(&from.uri()).await?;
     match source.copy_here(&from.inner, &to.inner, !existed).await {
         Ok(()) => {
+            // A copy on the server can stamp the copy with now.
+            if let Some(at) = time_of(stat) {
+                let _ = source.set_modified(&to.inner, at).await;
+            }
             ctl.bytes(stat.size);
             ctl.entry();
             Ok(())
@@ -610,6 +615,7 @@ where
         .await
         .map_err(|error| error.at(from.uri()))?;
     let mut staged = stage::open(target, &to.inner, replace, run.ctl.stage()).await?;
+    staged.keep_modified(time_of(&stat));
     let mut offset = 0;
     run.start(stat.size);
 
@@ -754,12 +760,13 @@ async fn copy_file_up_with<H>(
 where
     H: FnMut(Point) -> Result<()>,
 {
-    let expected = fs::metadata(from)
-        .map_err(|error| Error::io("Unable to read source metadata", from, error))?
-        .len();
+    let metadata = fs::metadata(from)
+        .map_err(|error| Error::io("Unable to read source metadata", from, error))?;
+    let expected = metadata.len();
     let mut file =
         File::open(from).map_err(|error| Error::io("Unable to open source file", from, error))?;
     let mut staged = stage::open(target, &to.inner, replace, run.ctl.stage()).await?;
+    staged.keep_modified(metadata.modified().ok());
     let mut written = 0_u64;
     run.start(expected);
 
@@ -882,6 +889,12 @@ async fn copy_file_down(
     }
 }
 
+/// The modified time `stat` gives, as a time.
+fn time_of(stat: &Stat) -> Option<SystemTime> {
+    stat.modified_at
+        .map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds))
+}
+
 /// One chunk for the writing side of a download, or the word to finish.
 enum Chunk {
     Bytes(Bytes),
@@ -914,6 +927,7 @@ where
         .map_err(|error| error.at(from.uri()))?;
     let destination = to.to_path_buf();
     let mut download = on_blocking_pool(to, move || Download::new(&destination, overwrite)).await?;
+    download.keep_modified(time_of(&stat));
 
     let (sender, mut receiver) = tokio::sync::mpsc::channel::<Chunk>(2);
     let writer = tauri::async_runtime::spawn_blocking(move || -> Result<()> {

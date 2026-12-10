@@ -4,13 +4,14 @@ import { createPinia, setActivePinia } from 'pinia';
 import { createVaporApp, nextTick } from 'vue';
 import type { NetworkServer_Serialize } from '@/api/bindings';
 import { activeDrag, dropTargetAt, groupTargetAt } from '@/interaction/drag';
-import { useDrives } from '@/stores/drives';
+import { goingWith, newerHealth, useDrives } from '@/stores/drives';
 import { useLibrary } from '@/stores/library';
 import { LOOKING_MS, useNetwork } from '@/stores/network';
 import { usePane } from '@/stores/pane';
 import { useRemoteDialog } from '@/stores/remoteDialog';
 import { useSettings } from '@/stores/settings';
 import { useSession } from '@/stores/session';
+import { useSignIn } from '@/stores/signIn';
 import { useWorkspace } from '@/stores/workspace';
 import { FakeBackend } from '@/testing/fakeBackend';
 import '@/theme/app.css';
@@ -106,6 +107,7 @@ beforeEach(async () => {
   await useSession().restore(HOME);
   await useLibrary().load();
   useDrives().start();
+  useSignIn().start();
   await usePane('left').open(HOME);
   await usePane('right').open(HOME);
   await nextTick();
@@ -114,6 +116,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   useDrives().stop();
+  useSignIn().stop();
   unmount();
   backend.uninstall();
 });
@@ -406,13 +409,35 @@ describe('drives', () => {
 });
 
 describe('remotes', () => {
-  it('shows what a connection check found', async () => {
+  it('shows what a connection check found, without checking itself', async () => {
     backend.remotes = [{ id: 'nas', name: 'NAS', status: 'error', message: 'Host unreachable' }];
     await useDrives().refresh();
     await expect.poll(() => rowButton('Remote Storage', 'NAS')?.textContent ?? '').toContain('Can’t connect');
     expect(rowIcon('Remote Storage', 'NAS')?.getAttribute('data-icon')).toBe('server');
     expect(rowIcon('Remote Storage', 'NAS')?.classList).toContain('text-danger');
-    expect(backend.callsOf('remote_test')).toEqual([{ id: 'nas' }]);
+    expect(backend.callsOf('remote_test')).toEqual([]);
+  });
+
+  it('shows a remote’s health as soon as the backend says it changed', async () => {
+    backend.remotes = [{ id: 'nas', name: 'NAS', status: 'connected' }];
+    await useDrives().refresh();
+    await expect.poll(() => rowButton('Remote Storage', 'NAS')).not.toBeNull();
+    expect(rowButton('Remote Storage', 'NAS')?.textContent).not.toContain('Offline');
+
+    await backend.reportHealth('nas', { status: 'offline', message: 'No route to host', checkedAt: 2 });
+    await expect.poll(() => rowButton('Remote Storage', 'NAS')?.textContent ?? '').toContain('Offline');
+    expect(rowIcon('Remote Storage', 'NAS')?.classList).toContain('text-fg-faint');
+  });
+
+  it('keeps what the backend said over an older listing of the drives', () => {
+    const said = { status: 'offline', message: null, checkedAt: 20 } as const;
+    const older = { status: 'connected', message: null, checkedAt: 10 } as const;
+    const newer = { status: 'connected', message: null, checkedAt: 30 } as const;
+    expect(newerHealth(said, older)).toBe(said);
+    expect(newerHealth(said, newer)).toBe(newer);
+    expect(newerHealth(said, { ...said })).toBe(said);
+    expect(newerHealth(undefined, older)).toBe(older);
+    expect(newerHealth(said, null)).toBe(said);
   });
 
   const KEY = { host: 'box', port: 22, algorithm: 'ssh-ed25519', fingerprint: 'SHA256:7xq2pL0mVd9fYc3kR4sT8uWbN1eHgJ6aZoQiXyMvC5E' };
@@ -439,7 +464,27 @@ describe('remotes', () => {
     await trustInDialog();
     await expect.poll(() => backend.callsOf('remote_trust_host_key')).toEqual([{ id: 'box', fingerprint: KEY.fingerprint }]);
     await expect.poll(() => rowButton('Remote Storage', 'Box')?.textContent ?? '').not.toContain('Server key not trusted');
-    expect(backend.callsOf('remote_test').length).toBe(2);
+    expect(backend.callsOf('remote_test')).toEqual([{ id: 'box' }]);
+  });
+
+  const SERVER_KEY = { ...KEY, host: 'agents', fingerprint: 'SHA256:server0Key1Fingerprint2For3The4Server5AfterJump' };
+
+  it('trusts a jump host’s key and then the server’s, in turn, from the menu', async () => {
+    backend.remotes = [{ id: 'box', name: 'Box', status: 'idle', hostKey: { ...KEY }, laterHostKeys: [{ ...SERVER_KEY }] }];
+    await useDrives().refresh();
+    await expect.poll(() => rowButton('Remote Storage', 'Box')?.textContent ?? '').toContain('Server key not trusted');
+
+    openMenu(rowButton('Remote Storage', 'Box'));
+    await expect.poll(() => menuItem('Trust server key…')).not.toBeNull();
+    await userEvent.click(menuItem('Trust server key…') as HTMLElement);
+    await trustInDialog();
+    await expect.poll(() => dialog()?.querySelector('[data-host-key-fingerprint]')?.textContent?.trim()).toBe(SERVER_KEY.fingerprint);
+    expect(dialog()?.textContent).toContain('Phyle hasn’t connected to agents before.');
+    const trust = [...(dialog()?.querySelectorAll('button') ?? [])].find((button) => button.textContent?.trim() === 'Trust and connect');
+    await userEvent.click(trust as HTMLElement);
+
+    await expect.poll(() => rowButton('Remote Storage', 'Box')?.textContent ?? '').not.toContain('Server key not trusted');
+    expect(backend.callsOf('remote_trust_host_key').map((call) => call.fingerprint)).toEqual([KEY.fingerprint, SERVER_KEY.fingerprint]);
   });
 
   it('cancelling the trust dialog trusts nothing', async () => {
@@ -453,6 +498,104 @@ describe('remotes', () => {
     await userEvent.keyboard('{Escape}');
     await expect.poll(dialog).toBeNull();
     expect(backend.callsOf('remote_trust_host_key')).toEqual([]);
+  });
+
+  /** Removes the remote `name` from its menu, confirming. */
+  async function removeRemote(name: string): Promise<void> {
+    openMenu(rowButton('Remote Storage', name));
+    await expect.poll(() => menuItem('Remove remote…')).not.toBeNull();
+    await userEvent.click(menuItem('Remove remote…') as HTMLElement);
+    await expect.poll(() => buttonIn(dialog(), 'Remove Remote')).not.toBeNull();
+    await userEvent.click(buttonIn(dialog(), 'Remove Remote') as HTMLElement);
+  }
+
+  const buttonIn = (holder: HTMLElement | null, label: string) =>
+    [...(holder?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((button) => button.textContent?.trim() === label) ?? null;
+
+  it('removing a remote takes its favourites and recent places with it', async () => {
+    backend.remotes = [{ id: 'nas', name: 'NAS', status: 'connected' }];
+    backend.favorite('remote://nas/films');
+    backend.recents = [...backend.recents, { path: 'remote://nas/films', name: 'films', visitedAt: 2 }];
+    await useLibrary().load();
+    await useDrives().refresh();
+    await expect.poll(() => rowButton('Favorites', 'films')).not.toBeNull();
+
+    await removeRemote('NAS');
+
+    await expect.poll(() => rowButton('Remote Storage', 'NAS')).toBeNull();
+    await expect.poll(() => rowButton('Favorites', 'films')).toBeNull();
+    expect(useLibrary().recents.map((recent) => recent.path)).toEqual([`${HOME}/music`]);
+    expect(rowButton('Favorites', 'docs')).not.toBeNull();
+  });
+
+  it('says why a remote a job is using can’t be removed yet', async () => {
+    backend.remotes = [{ id: 'nas', name: 'NAS', status: 'connected', busy: 'Wait for “Copying 3 items” to finish first.' }];
+    await useDrives().refresh();
+    await expect.poll(() => rowButton('Remote Storage', 'NAS')).not.toBeNull();
+
+    await removeRemote('NAS');
+
+    await expect.poll(() => document.body.textContent ?? '').toContain('Wait for “Copying 3 items” to finish first.');
+    expect(rowButton('Remote Storage', 'NAS')).not.toBeNull();
+  });
+
+  it('edits a remote from its menu: the sidebar shows its new name and its tab lists again', async () => {
+    backend.remotes = [
+      { id: 'nas', name: 'NAS', status: 'connected', scheme: 'smb', root: null, options: { endpoint: 'smb://nas/media', username: 'justin', password: 'pw' } },
+    ];
+    backend.add('remote://nas/old.mkv', {});
+    await useDrives().refresh();
+    await usePane('left').open('remote://nas/');
+    await expect.poll(() => usePane('left').entries.map((entry) => entry.name)).toEqual(['old.mkv']);
+
+    openMenu(rowButton('Remote Storage', 'NAS'));
+    await expect.poll(() => menuItem('Edit…')).not.toBeNull();
+    await userEvent.click(menuItem('Edit…') as HTMLElement);
+    const remoteDialog = useRemoteDialog();
+    await expect.poll(() => remoteDialog.isOpen).toBe(true);
+    const edited = remoteDialog.editing;
+    expect(edited?.values).toMatchObject({ host: 'nas', share: 'media', username: 'justin', password: '' });
+    expect(edited?.saved).toEqual(new Set(['password']));
+
+    backend.add('remote://nas/new.mkv', {});
+    await remoteDialog.connect('smb', { ...edited!.values }, 'Films');
+
+    expect(remoteDialog.isOpen).toBe(false);
+    expect(backend.callsOf('remote_update')).toEqual([
+      { id: 'nas', changes: { name: 'Films', root: null, options: { endpoint: 'smb://nas/media', username: 'justin' }, clear: [] } },
+    ]);
+    expect(backend.remotes[0]?.options?.password).toBe('pw');
+    await expect.poll(() => rowButton('Remote Storage', 'Films')).not.toBeNull();
+    await expect.poll(() => usePane('left').entries.map((entry) => entry.name).sort()).toEqual(['new.mkv', 'old.mkv']);
+    expect(usePane('left').tabList.find((tab) => tab.active)?.title).toBe('Films');
+  });
+
+  it('says what goes with a remote before removing it, and its tabs go home', async () => {
+    backend.remotes = [{ id: 'nas', name: 'NAS', status: 'connected' }];
+    backend.add('remote://nas/films/a.mkv', {});
+    backend.favorite('remote://nas/films');
+    backend.recents = [...backend.recents, { path: 'remote://nas/films', name: 'films', visitedAt: 2 }];
+    backend.tags.set('remote://nas/films/a.mkv', 'red');
+    await useLibrary().load();
+    await useDrives().refresh();
+    await usePane('left').open('remote://nas/films');
+
+    openMenu(rowButton('Remote Storage', 'NAS'));
+    await expect.poll(() => menuItem('Remove remote…')).not.toBeNull();
+    await userEvent.click(menuItem('Remove remote…') as HTMLElement);
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('Its 1 favourite, 1 recent place and 1 tag go too.');
+    await userEvent.click(buttonIn(dialog(), 'Remove Remote') as HTMLElement);
+
+    await expect.poll(() => usePane('left').location).toBe(HOME);
+    await expect.poll(() => useLibrary().tags.size).toBe(0);
+  });
+
+  it('counts what goes with a remote in words', () => {
+    expect(goingWith({ favorites: 0, recents: 0, tags: 0 })).toBe('');
+    expect(goingWith({ favorites: 1, recents: 0, tags: 0 })).toBe('Its 1 favourite goes too.');
+    expect(goingWith({ favorites: 3, recents: 0, tags: 0 })).toBe('Its 3 favourites go too.');
+    expect(goingWith({ favorites: 3, recents: 12, tags: 0 })).toBe('Its 3 favourites and 12 recent places go too.');
+    expect(goingWith({ favorites: 3, recents: 12, tags: 2 })).toBe('Its 3 favourites, 12 recent places and 2 tags go too.');
   });
 
   it('opens a remote at its login folder', async () => {
@@ -476,6 +619,107 @@ describe('remotes', () => {
     await trustInDialog();
     await expect.poll(() => usePane('left').entries.map((entry) => entry.name)).toEqual(['notes.txt']);
     expect(trustButton()).toBeNull();
+  });
+
+  it('lists a folder reached through a jump host once each key on the way is trusted', async () => {
+    backend.remotes = [{ id: 'box', name: 'Box', status: 'idle', hostKey: { ...KEY }, laterHostKeys: [{ ...SERVER_KEY }] }];
+    backend.add('remote://box/srv/notes.txt', {});
+    await usePane('left').open('remote://box/srv');
+    const trustButton = () =>
+      [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Trust server key…') ?? null;
+    await expect.poll(trustButton).not.toBeNull();
+    await userEvent.click(trustButton() as HTMLElement);
+    await trustInDialog();
+    await expect.poll(() => dialog()?.querySelector('[data-host-key-fingerprint]')?.textContent?.trim()).toBe(SERVER_KEY.fingerprint);
+    const trust = [...(dialog()?.querySelectorAll('button') ?? [])].find((button) => button.textContent?.trim() === 'Trust and connect');
+    await userEvent.click(trust as HTMLElement);
+    await expect.poll(() => usePane('left').entries.map((entry) => entry.name)).toEqual(['notes.txt']);
+    expect(trustButton()).toBeNull();
+  });
+
+  const signInField = () => dialog()?.querySelector<HTMLInputElement>('[data-sign-in-question] input') ?? null;
+
+  it('signs in from the menu when a server wants a code, answering it in a dialog', async () => {
+    backend.remotes = [{ id: 'agents', name: 'Agents', status: 'authRequired', message: 'Sign in to check', code: '123456' }];
+    await useDrives().refresh();
+    await expect.poll(() => rowButton('Remote Storage', 'Agents')).not.toBeNull();
+
+    openMenu(rowButton('Remote Storage', 'Agents'));
+    await expect.poll(() => menuItem('Sign in…')).not.toBeNull();
+    await userEvent.click(menuItem('Sign in…') as HTMLElement);
+
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('Sign in to Agents');
+    expect(dialog()?.textContent).toContain('Open your authenticator.');
+    expect(dialog()?.querySelector('[data-sign-in-question]')?.textContent).toContain('Verification code:');
+    expect(signInField()?.type).toBe('password');
+    await expect.poll(() => document.activeElement).toBe(signInField());
+    await userEvent.keyboard('123456{Enter}');
+
+    await expect.poll(dialog).toBeNull();
+    expect(backend.callsOf('remote_answer')).toEqual([{ request: 1, answers: ['123456'] }]);
+    await expect.poll(() => useDrives().remotes.find((each) => each.id === 'agents')?.status).toBe('connected');
+  });
+
+  it('a wrong code says the server refused, and cancelling sends no answers', async () => {
+    backend.remotes = [{ id: 'agents', name: 'Agents', status: 'authRequired', code: '123456' }];
+    await useDrives().refresh();
+    await expect.poll(() => rowButton('Remote Storage', 'Agents')).not.toBeNull();
+
+    openMenu(rowButton('Remote Storage', 'Agents'));
+    await expect.poll(() => menuItem('Sign in…')).not.toBeNull();
+    await userEvent.click(menuItem('Sign in…') as HTMLElement);
+    await expect.poll(signInField).not.toBeNull();
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(dialog).toBeNull();
+    await expect.poll(() => backend.callsOf('remote_answer')).toEqual([{ request: 1, answers: null }]);
+    await expect.poll(() => document.body.textContent ?? '').toContain('Couldn’t sign in to Agents: Signing in to Agents was cancelled.');
+
+    openMenu(rowButton('Remote Storage', 'Agents'));
+    await expect.poll(() => menuItem('Sign in…')).not.toBeNull();
+    await userEvent.click(menuItem('Sign in…') as HTMLElement);
+    await expect.poll(signInField).not.toBeNull();
+    await expect.poll(() => document.activeElement).toBe(signInField());
+    await userEvent.keyboard('000000{Enter}');
+    await expect.poll(() => document.body.textContent ?? '').toContain('The server refused the sign-in for Agents.');
+  });
+
+  it('a question the server stopped waiting for goes away unanswered', async () => {
+    backend.remotes = [{ id: 'agents', name: 'Agents', status: 'idle' }];
+    await useDrives().refresh();
+    const { request, answers } = await backend.ask({
+      id: 'agents',
+      name: 'Two-step',
+      instruction: '',
+      prompts: [
+        { text: 'Who are you? ', echo: true },
+        { text: 'Code: ', echo: false },
+      ],
+    });
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('Sign in to Agents');
+    expect(dialog()?.textContent).toContain('Two-step');
+    const fields = [...(dialog()?.querySelectorAll<HTMLInputElement>('[data-sign-in-question] input') ?? [])];
+    expect(fields.map((field) => field.type)).toEqual(['text', 'password']);
+
+    await backend.withdraw(request);
+    await expect.poll(dialog).toBeNull();
+    expect(await answers).toBeNull();
+    expect(backend.callsOf('remote_answer')).toEqual([{ request, answers: null }]);
+  });
+
+  it('offers to sign in when a folder’s server asked and nobody answered, then lists it', async () => {
+    backend.remotes = [{ id: 'agents', name: 'Agents', status: 'authRequired', code: '123456' }];
+    backend.add('remote://agents/srv/notes.txt', {});
+    await usePane('left').open('remote://agents/srv');
+    const signInButton = () =>
+      [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Sign in…') ?? null;
+    await expect.poll(signInButton).not.toBeNull();
+    expect(document.body.textContent).toContain('Nobody answered Agents’s server in time.');
+    await userEvent.click(signInButton() as HTMLElement);
+    await expect.poll(signInField).not.toBeNull();
+    await expect.poll(() => document.activeElement).toBe(signInField());
+    await userEvent.keyboard('123456{Enter}');
+    await expect.poll(() => usePane('left').entries.map((entry) => entry.name)).toEqual(['notes.txt']);
+    expect(signInButton()).toBeNull();
   });
 });
 
@@ -550,6 +794,18 @@ describe('network', () => {
     await expect.poll(() => remoteDialog.isOpen).toBe(true);
     expect(remoteDialog.address).toBe('smb://10.0.0.20');
     expect(remoteDialog.name).toBe('truenas');
+  });
+
+  it('fills in a found server by its .local name where that name resolves', async () => {
+    backend.networkServers = [NAS];
+    backend.localNames.set(NAS.id, 'smb://truenas.local');
+    turn(true);
+    await expect.poll(() => rowButton('Network', 'truenas')).not.toBeNull();
+    await userEvent.click(rowButton('Network', 'truenas') as HTMLElement);
+    const remoteDialog = useRemoteDialog();
+    await expect.poll(() => remoteDialog.isOpen).toBe(true);
+    expect(remoteDialog.address).toBe('smb://truenas.local');
+    expect(backend.callsOf('network_connect_address')).toEqual([{ id: NAS.id, kind: 'smb', port: 445 }]);
   });
 
   it('opens a server that’s already added, and says so', async () => {

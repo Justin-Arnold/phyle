@@ -58,7 +58,6 @@ fn remote_and_archive_paths_cannot_go_on_the_system_clipboard() {
     for (path, reported) in [
         (" remote://nas/a.txt ", "remote://nas/a.txt"),
         ("archive:///tmp/a.zip!/b.txt", "archive:///tmp/a.zip!/b.txt"),
-        ("/tmp/wow!/file.txt", "/tmp/wow!/file.txt"),
     ] {
         let error = local_paths(strings(&["/tmp/ok", path])).expect_err("non-local path");
         assert_eq!(error.kind, ErrorKind::Unsupported);
@@ -67,6 +66,23 @@ fn remote_and_archive_paths_cannot_go_on_the_system_clipboard() {
             "Only local filesystem paths can be written to the system file clipboard."
         );
         assert_eq!(error.path.as_deref(), Some(reported));
+    }
+}
+
+#[test]
+fn a_local_folder_named_with_a_bang_goes_on_the_clipboard() {
+    assert_eq!(
+        local_paths(strings(&["/tmp/wow!/file.txt"])).expect("a local path"),
+        strings(&["/tmp/wow!/file.txt"])
+    );
+}
+
+#[test]
+fn a_remote_path_that_names_no_remote_is_refused() {
+    for path in ["remote://", "remote:///a.txt"] {
+        let error = local_paths(strings(&[path])).expect_err("malformed remote path");
+        assert_eq!(error.kind, ErrorKind::InvalidInput);
+        assert_eq!(error.path.as_deref(), Some(path));
     }
 }
 

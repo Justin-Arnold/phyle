@@ -310,6 +310,16 @@ impl Batch<'_> {
         })())
     }
 
+    /// Drops what a job needs to resume, so it never can.
+    pub fn unresumable(&self, id: &str) -> Result<()> {
+        self.done((|| {
+            self.conn
+                .execute("UPDATE journal SET request = NULL WHERE id = ?1", [id])
+                .ctx(WRITING)?;
+            Ok(())
+        })())
+    }
+
     /// Forgets a job's items, once nothing needs them.
     pub fn forget_items(&self, id: &str) -> Result<()> {
         self.done(forget_items(self.conn, id))

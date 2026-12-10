@@ -6,20 +6,25 @@
 //! share its result, a failure included, and a failure isn't kept: the next
 //! call tries again.
 //!
+//! A build asks the person what a server asks at its login, such as a code,
+//! unless the call that started it was quiet. A call that may ask, which
+//! waited on a quiet build that needed an answer, tries once more itself.
+//!
 //! A connection lasts until its remote's settings change, the remote is
 //! removed or released, or nothing has used it for [`IDLE`]. Calls already
 //! holding it carry on with it. Dropping one can block, so it's done on the
 //! blocking pool.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use futures::future::{BoxFuture, FutureExt, Shared};
 
 use super::dal::Dal;
+use super::prompt::{as_decided, may_ask, Asker};
 use super::sftp::known_hosts::HostKeys;
 use super::sftp::Sftp;
 use super::smb::{is_smb_scheme, Smb};
@@ -64,11 +69,16 @@ impl Conn {
     }
 }
 
-/// Connects to the remote `config` describes, outside the registry.
-pub async fn open(config: &RemoteConfig, host_keys: Arc<HostKeys>) -> Result<Conn> {
+/// Connects to the remote `config` describes, outside the registry. What a
+/// server asks at a login goes to `asker`, unless the work is quiet.
+pub async fn open(
+    config: &RemoteConfig,
+    host_keys: Arc<HostKeys>,
+    asker: Option<Arc<dyn Asker>>,
+) -> Result<Conn> {
     if config.scheme.eq_ignore_ascii_case("sftp") {
         config.validate()?;
-        return Sftp::open(config, host_keys).await.map(Conn::Sftp);
+        return Sftp::open(config, host_keys, asker).await.map(Conn::Sftp);
     }
     if is_smb_scheme(&config.scheme) {
         config.validate()?;
@@ -93,13 +103,16 @@ struct Live {
     config: RemoteConfig,
     /// Which build this is, so a late finisher never settles a newer one.
     build: u64,
+    /// Whether the build may ask the person.
+    asking: bool,
     slot: Slot,
     used: Instant,
 }
 
 enum Found {
     Ready(Conn),
-    Building(Build, u64),
+    /// A build, its number, and whether it may ask the person.
+    Building(Build, u64, bool),
 }
 
 #[derive(Default)]
@@ -108,7 +121,16 @@ pub struct Connections {
     builds: AtomicU64,
     /// SFTP server keys waiting for the user to trust them.
     host_keys: Arc<HostKeys>,
+    /// Who answers what a server asks at a login.
+    asker: RwLock<Option<Arc<dyn Asker>>>,
+    /// Stands in for [`open`] in tests.
+    #[cfg(test)]
+    opener: Option<Opener>,
 }
+
+/// Opens a connection in place of [`open`], in tests.
+#[cfg(test)]
+pub type Opener = Arc<dyn Fn(RemoteConfig) -> BoxFuture<'static, Result<Conn>> + Send + Sync>;
 
 impl fmt::Debug for Connections {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -130,6 +152,18 @@ impl Connections {
         &self.host_keys
     }
 
+    /// Who answers what a server asks at a login, once the app has set one.
+    pub fn asker(&self) -> Option<Arc<dyn Asker>> {
+        self.asker.read().ok().and_then(|asker| asker.clone())
+    }
+
+    /// Sets who answers what a server asks at a login.
+    pub fn set_asker(&self, asker: Arc<dyn Asker>) {
+        if let Ok(mut held) = self.asker.write() {
+            *held = Some(asker);
+        }
+    }
+
     /// The provider for `role` on `config`'s connection, built if there's
     /// none for these settings.
     pub async fn connect(&self, config: &RemoteConfig, role: Role) -> Result<Arc<dyn Provider>> {
@@ -138,14 +172,32 @@ impl Connections {
 
     /// The connection for `config`, built if there's none for these settings.
     pub async fn connection(&self, config: &RemoteConfig) -> Result<Conn> {
-        let (build, id) = match self.find(config)? {
+        match self.connection_once(config).await {
+            Err((error, false)) if error.kind == ErrorKind::RemoteSignInNeeded && may_ask() => self
+                .connection_once(config)
+                .await
+                .map_err(|(error, _)| error),
+            result => result.map_err(|(error, _)| error),
+        }
+    }
+
+    /// [`Connections::connection`] once, saying with a failure whether the
+    /// build it waited on could ask the person.
+    async fn connection_once(
+        &self,
+        config: &RemoteConfig,
+    ) -> std::result::Result<Conn, (Error, bool)> {
+        let (build, id, asking) = match self.find(config).map_err(|error| (error, true))? {
             Found::Ready(conn) => return Ok(conn),
-            Found::Building(build, id) => (build, id),
+            Found::Building(build, id, asking) => (build, id, asking),
         };
 
         let built = build.await;
 
-        let mut live = self.live.lock().map_err(lock_error)?;
+        let mut live = self
+            .live
+            .lock()
+            .map_err(|error| (lock_error(error), asking))?;
         if let Some(entry) = live.get_mut(&config.id) {
             if entry.build == id && matches!(entry.slot, Slot::Building(_)) {
                 match &built {
@@ -157,7 +209,7 @@ impl Connections {
             }
         }
 
-        built
+        built.map_err(|error| (error, asking))
     }
 
     /// Keeps `conn`, made for `config` outside the registry, as its remote's
@@ -168,7 +220,7 @@ impl Connections {
         };
         if live
             .get(&config.id)
-            .is_some_and(|entry| entry.config == *config)
+            .is_some_and(|entry| same_connection(&entry.config, config))
         {
             drop(live);
             drop_later(Some(conn));
@@ -179,10 +231,33 @@ impl Connections {
             Live {
                 config: config.clone(),
                 build: self.builds.fetch_add(1, Ordering::Relaxed),
+                asking: false,
                 slot: Slot::Ready(conn),
                 used: Instant::now(),
             },
         );
+        drop(live);
+        drop_later(stale);
+    }
+
+    /// Keeps `conn`, made for `config`, as its remote's connection in place
+    /// of any other, and runs `then` before anyone can look again.
+    pub fn swap(&self, config: &RemoteConfig, conn: Conn, then: impl FnOnce()) {
+        let Ok(mut live) = self.live.lock() else {
+            drop_later(Some(conn));
+            return;
+        };
+        let stale = live.insert(
+            config.id.clone(),
+            Live {
+                config: config.clone(),
+                build: self.builds.fetch_add(1, Ordering::Relaxed),
+                asking: false,
+                slot: Slot::Ready(conn),
+                used: Instant::now(),
+            },
+        );
+        then();
         drop(live);
         drop_later(stale);
     }
@@ -193,23 +268,27 @@ impl Connections {
         let mut live = self.live.lock().map_err(lock_error)?;
 
         if let Some(entry) = live.get_mut(&config.id) {
-            if entry.config == *config {
+            if same_connection(&entry.config, config) {
                 entry.used = Instant::now();
                 return Ok(match &entry.slot {
                     Slot::Ready(conn) => Found::Ready(conn.clone()),
-                    Slot::Building(build) => Found::Building(build.clone(), entry.build),
+                    Slot::Building(build) => {
+                        Found::Building(build.clone(), entry.build, entry.asking)
+                    }
                 });
             }
         }
 
         let stale = live.remove(&config.id);
         let id = self.builds.fetch_add(1, Ordering::Relaxed);
-        let build = start(config.clone(), self.host_keys.clone());
+        let asking = may_ask();
+        let build = self.start(config, asking);
         live.insert(
             config.id.clone(),
             Live {
                 config: config.clone(),
                 build: id,
+                asking,
                 slot: Slot::Building(build.clone()),
                 used: Instant::now(),
             },
@@ -217,7 +296,21 @@ impl Connections {
         drop(live);
         drop_later(stale);
 
-        Ok(Found::Building(build, id))
+        Ok(Found::Building(build, id, asking))
+    }
+
+    /// Starts building the connection for `config`, asking the person what
+    /// the server asks only when `asking`, whichever caller drives the
+    /// build.
+    fn start(&self, config: &RemoteConfig, asking: bool) -> Build {
+        #[cfg(test)]
+        if let Some(opener) = &self.opener {
+            return as_decided(asking, opener(config.clone())).boxed().shared();
+        }
+        let (config, host_keys, asker) = (config.clone(), self.host_keys.clone(), self.asker());
+        as_decided(asking, async move { open(&config, host_keys, asker).await })
+            .boxed()
+            .shared()
     }
 
     /// Drops the connection to the remote `id`, if there is one.
@@ -232,35 +325,52 @@ impl Connections {
         let old = self.live.lock().ok().and_then(|mut live| {
             let changed = live
                 .get(&config.id)
-                .is_some_and(|entry| entry.config != *config);
+                .is_some_and(|entry| !same_connection(&entry.config, config));
             changed.then(|| live.remove(&config.id)).flatten()
         });
         drop_later(old);
     }
 
-    /// Drops the connections nothing holds and nothing has used for `idle`.
-    pub fn sweep(&self, idle: Duration) {
+    /// The connection for `config` when one is ready, without building one
+    /// or counting as a use, so checking a remote never keeps its connection
+    /// alive.
+    pub fn ready(&self, config: &RemoteConfig) -> Option<Conn> {
+        let live = self.live.lock().ok()?;
+        let entry = live.get(&config.id)?;
+        match &entry.slot {
+            Slot::Ready(conn) if same_connection(&entry.config, config) => Some(conn.clone()),
+            _ => None,
+        }
+    }
+
+    /// Drops the connections nothing holds and nothing has used for `idle`,
+    /// except those of the remotes in `keep`. Returns the remotes whose
+    /// connections were dropped.
+    pub fn sweep(&self, idle: Duration, keep: &HashSet<String>) -> Vec<String> {
         let swept = self
             .live
             .lock()
             .map(|mut live| {
                 let ids: Vec<String> = live
                     .iter()
-                    .filter(|(_, entry)| {
-                        entry.used.elapsed() >= idle
+                    .filter(|(id, entry)| {
+                        !keep.contains(*id)
+                            && entry.used.elapsed() >= idle
                             && matches!(&entry.slot, Slot::Ready(conn) if !conn.is_held())
                     })
                     .map(|(id, _)| id.clone())
                     .collect();
                 ids.into_iter()
-                    .filter_map(|id| live.remove(&id))
+                    .filter_map(|id| live.remove(&id).map(|entry| (id, entry)))
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
 
+        let ids = swept.iter().map(|(id, _)| id.clone()).collect();
         if !swept.is_empty() {
             tauri::async_runtime::spawn_blocking(move || drop(swept));
         }
+        ids
     }
 
     /// Whether the remote `id` has a live or building connection.
@@ -270,14 +380,15 @@ impl Connections {
     }
 }
 
-/// Starts building the connection for `config`.
-fn start(config: RemoteConfig, host_keys: Arc<HostKeys>) -> Build {
-    async move { open(&config, host_keys).await }
-        .boxed()
-        .shared()
+/// Whether connections made for `a` and `b` are the same connection: the
+/// same settings, whatever the remote is called.
+pub fn same_connection(a: &RemoteConfig, b: &RemoteConfig) -> bool {
+    a.id == b.id && a.scheme == b.scheme && a.root == b.root && a.options == b.options
 }
 
-fn drop_later<T: Send + 'static>(value: Option<T>) {
+/// Drops `value` on the blocking pool, since dropping a connection can wait
+/// on the network.
+pub fn drop_later<T: Send + 'static>(value: Option<T>) {
     if let Some(value) = value {
         tauri::async_runtime::spawn_blocking(move || drop(value));
     }
@@ -375,18 +486,50 @@ mod tests {
         let config = folder("a", &root);
         let held = connect(&connections, &config).unwrap();
 
-        connections.sweep(Duration::ZERO);
+        let none = HashSet::new();
+        assert!(connections.sweep(Duration::ZERO, &none).is_empty());
         assert!(connections.is_live("a"), "a connection in use is kept");
 
-        connections.sweep(Duration::from_secs(3600));
+        connections.sweep(Duration::from_secs(3600), &none);
         drop(held);
         assert!(
             connections.is_live("a"),
             "a recently used connection is kept"
         );
 
-        connections.sweep(Duration::ZERO);
+        let keep = HashSet::from(["a".to_string()]);
+        assert!(connections.sweep(Duration::ZERO, &keep).is_empty());
+        assert!(connections.is_live("a"), "a remote a job uses is kept");
+
+        assert_eq!(connections.sweep(Duration::ZERO, &none), ["a"]);
         assert!(!connections.is_live("a"));
+    }
+
+    #[test]
+    fn a_ready_connection_is_found_without_building_or_counting_as_a_use() {
+        let root = Scratch::new("live-ready");
+        let connections = Connections::default();
+        let config = folder("a", &root);
+        assert!(connections.ready(&config).is_none());
+        assert!(!connections.is_live("a"), "looking builds nothing");
+
+        connect(&connections, &config).unwrap();
+        let mut renamed = config.clone();
+        renamed.name = "Renamed".to_string();
+        assert!(
+            connections.ready(&renamed).is_some(),
+            "a name isn't a setting"
+        );
+        assert!(connections
+            .ready(&folder("a", &Scratch::new("live-ready-other")))
+            .is_none());
+
+        connections.ready(&config);
+        assert_eq!(
+            connections.sweep(Duration::ZERO, &HashSet::new()),
+            ["a"],
+            "a look doesn't keep it alive"
+        );
     }
 
     #[test]
@@ -401,6 +544,56 @@ mod tests {
         assert!(!connections.is_live("a"));
         let stat = tauri::async_runtime::block_on(held.stat("file.txt")).unwrap();
         assert_eq!(stat.size, 1);
+    }
+
+    #[test]
+    fn a_call_that_may_ask_tries_again_after_waiting_on_a_quiet_build_that_needed_an_answer() {
+        use crate::provider::prompt::quietly;
+        use std::sync::atomic::AtomicUsize;
+
+        let root = Scratch::new("live-asking");
+        let config = folder("a", &root);
+        let opened = Arc::new(AtomicUsize::new(0));
+        let counted = opened.clone();
+        let connections = Connections {
+            // A server that asks for a code: only a build that may ask gets in.
+            opener: Some(Arc::new(move |config: RemoteConfig| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    tokio::task::yield_now().await;
+                    if !may_ask() {
+                        return Err(Error::new(ErrorKind::RemoteSignInNeeded, "a code"));
+                    }
+                    Ok(Conn::Dal(Arc::new(Dal::open(&config)?)))
+                }
+                .boxed()
+            })),
+            ..Connections::default()
+        };
+
+        let (quiet, asking) = tauri::async_runtime::block_on(async {
+            futures::join!(
+                quietly(connections.connection(&config)),
+                connections.connection(&config)
+            )
+        });
+
+        assert_eq!(
+            quiet.err().map(|error| error.kind),
+            Some(ErrorKind::RemoteSignInNeeded)
+        );
+        assert!(asking.is_ok(), "{:?}", asking.err());
+        assert_eq!(
+            opened.load(Ordering::SeqCst),
+            2,
+            "the quiet build, then its own"
+        );
+
+        // A quiet call alone never tries again.
+        connections.drop_remote("a");
+        let alone = tauri::async_runtime::block_on(quietly(connections.connection(&config)));
+        assert!(alone.is_err());
+        assert_eq!(opened.load(Ordering::SeqCst), 3);
     }
 
     #[test]
@@ -441,7 +634,7 @@ mod tests {
             std::ptr::addr_eq(Arc::as_ptr(a), Arc::as_ptr(b))
         };
         let provider = |remotes: &Remotes| {
-            tauri::async_runtime::block_on(remotes.provider("a", Role::Browse)).unwrap()
+            tauri::async_runtime::block_on(remotes.unrecorded("a", Role::Browse)).unwrap()
         };
 
         remotes.register(folder("a", &root)).unwrap();

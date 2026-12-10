@@ -156,7 +156,10 @@ export const useNetwork = defineStore('network', () => {
     }
     const service = server.services.find((each) => kind === null || each.kind === kind);
     if (service) {
-      useRemoteDialog().open(service.address, server.name);
+      // By its .local name when this computer resolves it, so the remote
+      // keeps working when the server's address changes.
+      const address = await call(commands.networkConnectAddress(server.id, service.kind, service.port)).catch(() => null);
+      useRemoteDialog().open(address ?? service.address, server.name);
     }
   }
 

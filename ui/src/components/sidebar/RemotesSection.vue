@@ -1,6 +1,6 @@
 <script setup vapor lang="ts">
 import { computed } from 'vue';
-import type { RemoteStatus } from '@/model/remoteHealth';
+import type { RemoteStatus } from '@/api/bindings';
 import { isSameOrInside } from '@/model/paths';
 import { useDrives } from '@/stores/drives';
 import { usePane } from '@/stores/pane';
@@ -14,23 +14,28 @@ const workspace = useWorkspace();
 const remoteDialog = useRemoteDialog();
 const here = computed(() => usePane(workspace.activePane).location);
 
-/** The icon's colour shows trouble only: a remote that waits for the user, or one that can't connect. */
+/**
+ * The icon's colour shows trouble only: a remote that waits for the user, one
+ * that's out of reach (dimmed), or one that fails.
+ */
 const TONES: Partial<Record<RemoteStatus, string>> = {
   authRequired: 'text-warning',
   untrusted: 'text-warning',
+  offline: 'text-fg-faint',
   error: 'text-danger',
 };
 
 /** Statuses said beside the remote's name. */
-const SAID: ReadonlySet<RemoteStatus> = new Set(['authRequired', 'untrusted', 'error', 'checking']);
+const SAID: ReadonlySet<RemoteStatus> = new Set(['authRequired', 'untrusted', 'offline', 'error', 'checking']);
 
 /** Statuses that can't take dropped items. */
-const CLOSED: ReadonlySet<RemoteStatus> = new Set(['authRequired', 'untrusted', 'error']);
+const CLOSED: ReadonlySet<RemoteStatus> = new Set(['authRequired', 'untrusted', 'offline', 'error']);
 
 const WORDS: Record<RemoteStatus, string> = {
   connected: 'Connected',
   idle: 'Idle',
   checking: 'Checking…',
+  offline: 'Offline',
   authRequired: 'Needs login',
   untrusted: 'Server key not trusted',
   error: 'Can’t connect',

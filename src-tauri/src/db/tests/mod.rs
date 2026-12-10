@@ -52,7 +52,7 @@ impl Drop for Scratch {
 
 /// A keyring held in memory, which can be told to fail.
 #[derive(Default)]
-struct MemoryKeyring {
+pub(super) struct MemoryKeyring {
     secrets: Mutex<HashMap<String, String>>,
     /// Puts that may still succeed before every put fails; `None` for no
     /// limit.

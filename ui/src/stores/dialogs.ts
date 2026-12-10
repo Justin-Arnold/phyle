@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { computed, shallowRef } from 'vue';
-import type { AppChoices_Serialize, HostKey } from '@/api/bindings';
+import type { AppChoices_Serialize, HostKey, Question } from '@/api/bindings';
 import type { ConflictAnswer, FileOrFolder } from '@/model/transfer';
 
 export interface ConfirmRequest {
@@ -94,8 +94,23 @@ export interface HostKeyRequest extends HostKey {
   readonly kind: 'host-key';
 }
 
+/** What a server asks at a login beyond the saved sign-in, such as a code. The answers are handed back once and never kept. */
+export interface SignInRequest {
+  readonly kind: 'sign-in';
+  /** Which questions these are, so the backend can withdraw them. */
+  readonly request: number;
+  /** The remote's name. */
+  readonly remote: string;
+  /** What the server calls this round, often nothing. */
+  readonly name: string;
+  /** What the server says to do, often nothing. */
+  readonly instruction: string;
+  readonly prompts: readonly Question[];
+}
+
 export type DialogRequest =
   | HostKeyRequest
+  | SignInRequest
   | ConfirmRequest
   | PromptRequest
   | ChoiceRequest
@@ -117,6 +132,7 @@ const cancelled = {
   conflict: null,
   'open-with': null,
   'host-key': false,
+  'sign-in': null,
 } as const;
 
 /** Dialogs asked for anywhere, shown one at a time by the dialog host. */
@@ -148,10 +164,21 @@ export const useDialogs = defineStore('dialogs', () => {
     }
   }
 
+  /** Takes away the dialogs `which` picks, showing or waiting, as cancelled: what they asked about is over. */
+  function withdraw(which: (request: DialogRequest) => boolean): void {
+    const gone = queue.value.filter((pending) => which(pending.request));
+    if (gone.length === 0) {
+      return;
+    }
+    queue.value = queue.value.filter((pending) => !which(pending.request));
+    gone.forEach((pending) => pending.resolve(cancelled[pending.request.kind]));
+  }
+
   return {
     current,
     answer,
     cancel,
+    withdraw,
     /** True if confirmed; false if cancelled. */
     confirm: (request: Omit<ConfirmRequest, 'kind'>) => ask<boolean>({ kind: 'confirm', ...request }),
     /** The text entered, or null if cancelled. */
@@ -166,5 +193,7 @@ export const useDialogs = defineStore('dialogs', () => {
     openWith: (request: Omit<OpenWithRequest, 'kind'>) => ask<OpenWithReply | null>({ kind: 'open-with', ...request }),
     /** True if the user trusts the server's key; false if cancelled. */
     hostKey: (key: HostKey) => ask<boolean>({ kind: 'host-key', ...key }),
+    /** One answer to each of a server's questions, or null if cancelled or withdrawn. */
+    signIn: (request: Omit<SignInRequest, 'kind'>) => ask<string[] | null>({ kind: 'sign-in', ...request }),
   };
 });
