@@ -936,46 +936,63 @@ impl Runner for Scripted {
         request: JobRequest,
         sudo: Option<String>,
     ) -> BoxFuture<'static, Result<Outcome>> {
-        let JobRequest::Copy(copy) = request else {
-            panic!("a copy");
+        let (trash, copies) = match request {
+            JobRequest::Copy(copy) => (None, copy.items),
+            JobRequest::Sync(sync) => (Some(sync.trash), sync.items),
+            _ => panic!("a copy or a sync"),
         };
-        let froms = copy
-            .items
+        let froms = trash
             .iter()
-            .map(|item| item.from.clone())
+            .flatten()
+            .cloned()
+            .chain(copies.iter().map(|item| item.from.clone()))
             .collect::<Vec<_>>();
-        self.runs
-            .lock()
-            .unwrap()
-            .push((froms.clone(), sudo.is_some()));
+        self.runs.lock().unwrap().push((froms, sudo.is_some()));
         let mut outcomes = self.outcomes.lock().unwrap();
-        let items = copy
-            .items
+        let mut end = |index: usize, from: &str, to: Option<&str>| {
+            let (status, affected, kind) = outcomes
+                .get_mut(from)
+                .filter(|left| !left.is_empty())
+                .map_or((ItemStatus::Completed, false, ErrorKind::Io), |left| {
+                    left.remove(0)
+                });
+            let to = to.map(str::to_string);
+            if status == ItemStatus::Completed {
+                ItemReport::done(index, from.to_string(), to)
+            } else {
+                let error = Error::new(kind, format!("{from} went wrong."));
+                ItemReport::error(index, from.to_string(), to, error, affected)
+            }
+        };
+
+        // A sync trashes first, then copies what that didn't block, as
+        // the real one does.
+        let trashed = trash.map(|trash| {
+            let items = trash
+                .iter()
+                .enumerate()
+                .map(|(index, path)| end(index, path, None))
+                .collect::<Vec<_>>();
+            BatchReport::new(items, false)
+        });
+        let blocked = trashed
             .iter()
+            .flat_map(|report| &report.items)
+            .filter(|item| item.status != ItemStatus::Completed)
+            .map(|item| item.from.clone())
+            .collect::<HashSet<_>>();
+        let items = copies
+            .iter()
+            .filter(|item| !blocked.contains(&item.to))
             .enumerate()
-            .map(|(index, item)| {
-                let (status, affected, kind) = outcomes
-                    .get_mut(&item.from)
-                    .filter(|left| !left.is_empty())
-                    .map_or((ItemStatus::Completed, false, ErrorKind::Io), |left| {
-                        left.remove(0)
-                    });
-                if status == ItemStatus::Completed {
-                    ItemReport::done(index, item.from.clone(), Some(item.to.clone()))
-                } else {
-                    let error = Error::new(kind, format!("{} went wrong.", item.from));
-                    ItemReport::error(
-                        index,
-                        item.from.clone(),
-                        Some(item.to.clone()),
-                        error,
-                        affected,
-                    )
-                }
-            })
+            .map(|(index, item)| end(index, &item.from, Some(&item.to)))
             .collect();
-        let report = BatchReport::new(items, false);
-        Box::pin(async move { Ok(Outcome::Batch { report }) })
+        let copied = BatchReport::new(items, false);
+        let outcome = match trashed {
+            Some(trashed) => Outcome::Synced { trashed, copied },
+            None => Outcome::Batch { report: copied },
+        };
+        Box::pin(async move { Ok(outcome) })
     }
 }
 
@@ -1078,6 +1095,52 @@ fn a_retry_runs_the_untouched_failures_and_merges_them_in_place() {
     );
     assert!(again.can_retry);
     assert_eq!(again.id, first.id);
+}
+
+#[test]
+fn a_sync_retry_trashes_again_and_copies_what_the_trash_held_back() {
+    let (queue, runner, sent) = scripted(&[("/old-b", &[FAILED]), ("/new-c", &[FAILED])]);
+    let item = |from: &str, to: &str| crate::transfer::BatchItem {
+        from: from.to_string(),
+        to: to.to_string(),
+        overwrite: false,
+        symlink_mode: Default::default(),
+    };
+    let start = JobStart {
+        request: JobRequest::Sync(FolderSync {
+            trash: vec!["/old-a".to_string(), "/old-b".to_string()],
+            items: vec![
+                item("/new-a", "/old-a"),
+                item("/new-b", "/old-b"),
+                item("/new-c", "/dest-c"),
+            ],
+            max_concurrency: None,
+        }),
+        label: String::new(),
+        detail: String::new(),
+        immediate: false,
+    };
+    let first = block_on(queue.run(start, None)).expect("ran");
+    assert_eq!(first.status, JobStatus::Failed);
+    assert!(first.can_retry);
+
+    let again = retried(&queue, &sent, &first.id, None);
+
+    // The failed Trash move, the failed copy, then the copy it held back.
+    assert_eq!(
+        runner.runs.lock().unwrap()[1],
+        (
+            vec![
+                "/old-b".to_string(),
+                "/new-c".to_string(),
+                "/new-b".to_string()
+            ],
+            false
+        )
+    );
+    assert_eq!(again.status, JobStatus::Completed, "{again:?}");
+    assert_eq!(again.failures, 0);
+    assert!(!again.can_retry);
 }
 
 #[test]

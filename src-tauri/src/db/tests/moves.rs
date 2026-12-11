@@ -7,7 +7,7 @@ use super::{fresh, Scratch};
 const STARTERS: [&str; 4] = ["Home", "Desktop", "Documents", "Downloads"];
 
 #[test]
-fn moving_a_bookmark_down_its_group_lands_it_before_the_one_at_the_index() {
+fn moving_a_bookmark_down_its_group_puts_it_at_the_index_among_the_others() {
     let scratch = Scratch::new("favorite-move-down");
     let store = fresh(&scratch);
 
@@ -20,7 +20,7 @@ fn moving_a_bookmark_down_its_group_lands_it_before_the_one_at_the_index() {
             .iter()
             .map(|bookmark| (bookmark.name.clone(), bookmark.position))
             .collect::<Vec<_>>(),
-        numbered(&["Desktop", "Home", "Documents", "Downloads"])
+        numbered(&["Desktop", "Documents", "Home", "Downloads"])
     );
 }
 
@@ -77,7 +77,7 @@ fn moving_a_bookmark_to_a_negative_index_puts_it_first() {
 }
 
 #[test]
-fn moving_a_bookmark_to_its_own_index_or_the_next_leaves_the_order_alone() {
+fn moving_a_bookmark_to_its_own_index_leaves_the_order_alone_and_the_next_moves_it_down_one() {
     let scratch = Scratch::new("favorite-move-noop");
     let store = fresh(&scratch);
 
@@ -89,7 +89,10 @@ fn moving_a_bookmark_to_its_own_index_or_the_next_leaves_the_order_alone() {
     store
         .move_bookmark("bookmark-desktop".to_string(), None, 2)
         .expect("move desktop one place down");
-    assert_eq!(positions_in(&store, "favorites"), numbered(&STARTERS));
+    assert_eq!(
+        positions_in(&store, "favorites"),
+        numbered(&["Home", "Documents", "Desktop", "Downloads"])
+    );
 }
 
 #[test]
@@ -136,10 +139,10 @@ fn moving_a_bookmark_to_another_group_lands_it_at_the_clamped_index_and_renumber
             .map(|bookmark| (bookmark.group_id.as_str(), bookmark.name.as_str()))
             .collect::<Vec<_>>(),
         vec![
+            ("favorites", "Home"),
             (work.id.as_str(), "Documents"),
             (work.id.as_str(), "Desktop"),
             (work.id.as_str(), "Downloads"),
-            ("favorites", "Home"),
         ]
     );
 }
@@ -155,7 +158,7 @@ fn moving_a_bookmark_to_an_unknown_group_keeps_it_in_its_own() {
 
     assert_eq!(
         positions_in(&store, "favorites"),
-        numbered(&["Desktop", "Documents", "Home", "Downloads"])
+        numbered(&["Desktop", "Documents", "Downloads", "Home"])
     );
 }
 

@@ -46,19 +46,20 @@ pub fn mounted_name(point: &Path, source: &str) -> String {
 }
 
 /// An attached drive's name: its filesystem label, else its partition name,
-/// else its model, else the kernel name. Underscores read as spaces.
+/// else its model, else the kernel name, each skipped when blank.
+/// Underscores read as spaces.
 pub fn attached_name(kernel_name: &str, udev: &Udev) -> String {
     ["ID_FS_LABEL", "ID_PART_ENTRY_NAME", "ID_MODEL"]
         .into_iter()
-        .find_map(|key| udev.get(key))
+        .filter_map(|key| udev.get(key))
         .map(readable)
-        .filter(|name| !name.is_empty())
+        .find(|name| !name.is_empty())
         .unwrap_or_else(|| kernel_name.to_string())
 }
 
-/// A udev name made readable: trimmed, with underscores as spaces.
+/// A udev name made readable: underscores as spaces, then trimmed.
 pub fn readable(name: &str) -> String {
-    name.trim().replace('_', " ")
+    name.replace('_', " ").trim().to_string()
 }
 
 /// "… available" for the filesystem at `path`, from statvfs.

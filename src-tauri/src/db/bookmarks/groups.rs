@@ -5,7 +5,7 @@
 use rusqlite::{params, Connection, Row};
 use serde::Serialize;
 
-use super::{hashed_id, DEFAULT_GROUP};
+use super::{fresh_id, DEFAULT_GROUP};
 use crate::db::query::{with_tx, Context, Record, Sql};
 use crate::db::{now_secs, Db};
 use crate::error::{Error, ErrorKind, Result};
@@ -113,9 +113,7 @@ impl Db {
 
             let now = now_secs();
             let group = BookmarkGroup {
-                // Sorts before the default group's id, so bookmarks in added
-                // groups list first.
-                id: hashed_id("bookmark-group", (name, now)),
+                id: fresh_id::<BookmarkGroup>(conn, "bookmark-group")?,
                 name: name.to_string(),
                 position: BookmarkGroup::next_position(conn)?,
                 created_at: now,

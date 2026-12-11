@@ -29,8 +29,8 @@ pub enum PackLevel {
 }
 
 /// The file-name endings that mark an archive, matched without regard to
-/// case. No name ends in two of them. The short tar endings are read but a
-/// new archive never takes them.
+/// case. No name ends in two of them. A new archive may take any of its
+/// format's, though Phyle offers the long ones.
 const ENDINGS: [(&str, PackFormat); 7] = [
     (".tar.zst", PackFormat::TarZst),
     (".tar.gz", PackFormat::TarGz),
@@ -61,8 +61,14 @@ impl PackFormat {
         Some((name[..name.len() - ending.len()].to_string(), *format))
     }
 
-    /// The ending a new archive's name must have.
-    pub(super) fn extension(self) -> &'static str {
+    /// Whether `path`'s name ends in one of this format's endings, so a new
+    /// archive of it may take that name.
+    pub(crate) fn names(self, path: &Path) -> bool {
+        Self::from_path(path) == Some(self)
+    }
+
+    /// The ending Phyle gives a new archive's name.
+    pub(crate) fn extension(self) -> &'static str {
         match self {
             Self::Zip => ".zip",
             Self::Tar => ".tar",
@@ -73,7 +79,7 @@ impl PackFormat {
     }
 
     /// The format's name in messages.
-    pub(super) fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Zip => "ZIP",
             Self::Tar => "TAR",

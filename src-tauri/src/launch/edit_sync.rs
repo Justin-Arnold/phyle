@@ -1,6 +1,8 @@
 //! Keeping remote files opened locally in step with their remote: each
 //! downloaded copy is watched for twelve hours, and uploaded back a moment
-//! after it changes, with failed uploads retried.
+//! after it changes, with failed uploads retried. When its watch ends the
+//! copy is removed, unless it holds changes that never went up; those stay
+//! until the next start (see [`crate::opened`]).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -15,6 +17,7 @@ use tauri::{AppHandle, Manager};
 use crate::copier::Symlinks;
 use crate::desktop::worker::LazyWorker;
 use crate::events;
+use crate::opened;
 use crate::remote::{RemoteRef, Remotes};
 
 /// How long a copy must stay unchanged before it is uploaded.
@@ -106,8 +109,9 @@ impl EditSync {
 }
 
 /// The worker: takes commands, rescans now and then, drops expired copies
-/// and uploads the copies that are due. Holding `sender` keeps its channel
-/// open for as long as it runs; the watcher reports through a clone.
+/// and uploads the copies that are due, and stops once it watches nothing.
+/// Holding `sender` keeps its channel open for as long as it runs; the
+/// watcher reports through a clone.
 fn run(app: AppHandle, commands: Receiver<Command>, sender: Sender<Command>) {
     let events = sender.clone();
     let mut watcher = notify::recommended_watcher(move |result: notify::Result<Event>| {
@@ -129,9 +133,9 @@ fn run(app: AppHandle, commands: Receiver<Command>, sender: Sender<Command>) {
 
     loop {
         let command = if tracker.by_path.is_empty() {
-            match commands.recv() {
-                Ok(command) => Some(command),
-                Err(_) => break,
+            match app.state::<EditSync>().worker.retire(&commands) {
+                Some(command) => Some(command),
+                None => break,
             }
         } else {
             match commands.recv_timeout(WAKE) {
@@ -228,6 +232,14 @@ impl Tracked {
         }
     }
 
+    /// Removes the copy, unless it holds changes that never went up.
+    fn close(&self) {
+        match Stamp::of(&self.target.copy) {
+            Some(stamp) if Some(stamp) != self.synced => {}
+            _ => opened::discard(&self.target.copy),
+        }
+    }
+
     /// Notes a change at `now`, which also lifts a wait for a retry.
     fn touch(&mut self, now: Instant) {
         self.changed_at = Some(now);
@@ -320,9 +332,7 @@ impl Tracker {
             Command::Watch(targets) => self.add(targets, watcher),
             Command::Changed(paths) => self.touch(&paths),
             Command::AllChanged => self.touch_all(),
-            Command::Forget(id) => self
-                .by_path
-                .retain(|_, tracked| tracked.target.remote.remote != id),
+            Command::Forget(id) => self.end(|tracked| tracked.target.remote.remote == id),
         }
     }
 
@@ -348,9 +358,20 @@ impl Tracker {
         }
     }
 
-    /// Drops expired copies, and stops watching folders no copy is in.
+    /// Stops watching the copies `ended` picks, and closes them.
+    fn end(&mut self, ended: impl Fn(&Tracked) -> bool) {
+        self.by_path.retain(|_, tracked| {
+            let done = ended(tracked);
+            if done {
+                tracked.close();
+            }
+            !done
+        });
+    }
+
+    /// Ends expired copies, and stops watching folders no copy is in.
     fn prune(&mut self, watcher: Option<&mut RecommendedWatcher>, now: Instant) {
-        self.by_path.retain(|_, tracked| tracked.ends_at > now);
+        self.end(|tracked| tracked.ends_at <= now);
 
         let needed = self
             .by_path

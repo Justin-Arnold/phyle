@@ -67,6 +67,10 @@ impl Reader for SevenZReader<'_> {
 }
 
 fn describe(entry: &ArchiveEntry) -> Item {
+    // The anti-item flag, which marks a deletion in an update archive, is
+    // ignored: sevenz-rust2 up to 0.20 writes it reversed, on every folder
+    // and empty file, so archives Phyle made before read back whole, and
+    // Phyle never applies update archives.
     Item {
         format: PackFormat::SevenZ,
         stored: entry.name().to_string(),
@@ -80,6 +84,5 @@ fn describe(entry: &ArchiveEntry) -> Item {
         size: entry.size(),
         modified_at: sevenz_seconds(entry),
         mode: None,
-        anti: entry.is_anti_item(),
     }
 }

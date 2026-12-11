@@ -94,12 +94,16 @@ fn attached_volumes_are_named_by_label_then_partition_name_then_model() {
 }
 
 #[test]
-fn a_blank_volume_label_falls_back_to_the_device_name_not_the_model() {
+fn a_blank_volume_label_falls_back_to_the_model() {
     assert_eq!(
         attached_name(
             "sdb1",
             &udev(&[("ID_FS_LABEL", "  "), ("ID_MODEL", "SanDisk_Ultra")])
         ),
+        "SanDisk Ultra"
+    );
+    assert_eq!(
+        attached_name("sdb1", &udev(&[("ID_FS_LABEL", ""), ("ID_MODEL", "_")])),
         "sdb1"
     );
 }

@@ -1,8 +1,10 @@
 //! Walking two folder trees side by side and classifying each pair of
-//! entries by type, size and modification time.
+//! entries by type, size and modification time, and their contents when
+//! asked.
 
 use std::collections::{BTreeSet, HashMap};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -19,6 +21,7 @@ const SAME_TIME_SECS: i64 = 2;
 #[derive(Debug, Clone)]
 struct Meta {
     is_dir: bool,
+    is_link: bool,
     /// `None` for a folder.
     size: Option<u64>,
     modified_at: Option<u64>,
@@ -30,6 +33,7 @@ impl Meta {
 
         Self {
             is_dir,
+            is_link: metadata.file_type().is_symlink(),
             size: (!is_dir).then_some(metadata.len()),
             modified_at: metadata
                 .modified()
@@ -144,7 +148,11 @@ impl<'a> Walk<'a> {
                     let status = if left.is_dir != right.is_dir {
                         Some(Status::TypeConflict)
                     } else {
-                        left.against(right)
+                        left.against(right).or_else(|| {
+                            (self.settings.compare_contents
+                                && !self.same_contents(&path, left, right))
+                            .then_some(Status::Differs)
+                        })
                     };
 
                     match status {
@@ -157,6 +165,22 @@ impl<'a> Walk<'a> {
                 }
                 (None, None) => {}
             }
+        }
+    }
+
+    /// Whether the files at `relative` hold the same bytes, or the links
+    /// there point to the same place. One that can't be read counts as
+    /// different.
+    fn same_contents(&self, relative: &str, left: &Meta, right: &Meta) -> bool {
+        let left_path = below(self.left_tree, relative);
+        let right_path = below(self.right_tree, relative);
+        match (left.is_link, right.is_link) {
+            (true, true) => fs::read_link(&left_path)
+                .ok()
+                .zip(fs::read_link(&right_path).ok())
+                .is_some_and(|(left, right)| left == right),
+            (false, false) => same_bytes(&left_path, &right_path).unwrap_or(false),
+            _ => false,
         }
     }
 
@@ -183,6 +207,41 @@ impl<'a> Walk<'a> {
             status,
         });
     }
+}
+
+/// Whether two files hold the same bytes, read side by side until they
+/// differ.
+fn same_bytes(left: &Path, right: &Path) -> io::Result<bool> {
+    let mut left = File::open(left)?;
+    let mut right = File::open(right)?;
+    let mut left_block = vec![0; 64 * 1024];
+    let mut right_block = vec![0; 64 * 1024];
+
+    loop {
+        let read = fill(&mut left, &mut left_block)?;
+        if fill(&mut right, &mut right_block)? != read {
+            return Ok(false);
+        }
+        if left_block[..read] != right_block[..read] {
+            return Ok(false);
+        }
+        if read < left_block.len() {
+            return Ok(true);
+        }
+    }
+}
+
+/// Reads into `block` until it's full or the file ends, and returns how
+/// much was read.
+fn fill(file: &mut File, block: &mut [u8]) -> io::Result<usize> {
+    let mut filled = 0;
+    while filled < block.len() {
+        match file.read(&mut block[filled..])? {
+            0 => break,
+            read => filled += read,
+        }
+    }
+    Ok(filled)
 }
 
 /// The entries of `folder` by name, hidden ones only with `include_hidden`.

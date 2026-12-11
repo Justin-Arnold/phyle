@@ -2,6 +2,7 @@
 //! in more than one place.
 
 use std::borrow::Cow;
+use std::fmt;
 use std::io;
 use std::path::Path;
 
@@ -11,9 +12,40 @@ use zip::result::ZipError;
 use super::{ArchiveRef, PackFormat};
 use crate::error::{Error, ErrorKind};
 
-/// The message of the I/O error a counting reader fails with once the job
-/// is cancelled; [`from_io`] turns it back into a cancelled error.
-pub(super) const CANCEL_SIGNAL: &str = "operation_cancelled";
+/// What a counting reader fails with once the job is cancelled; [`from_io`]
+/// turns it back into a cancelled error. It's an error of its own kind, not
+/// `Interrupted`, which `io::copy` (and so the tar writer) retries forever.
+#[derive(Debug)]
+struct Cancel;
+
+impl fmt::Display for Cancel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the job was cancelled")
+    }
+}
+
+impl std::error::Error for Cancel {}
+
+/// The I/O error a counting reader fails with once the job is cancelled.
+pub(super) fn cancel_signal() -> io::Error {
+    io::Error::other(Cancel)
+}
+
+/// Whether `error` is, or wraps, [`cancel_signal`]'s error.
+pub(super) fn is_cancel(error: &io::Error) -> bool {
+    let mut current: Option<&(dyn std::error::Error + 'static)> =
+        error.get_ref().map(|inner| inner as _);
+    while let Some(inner) = current {
+        if inner.is::<Cancel>() {
+            return true;
+        }
+        current = match inner.downcast_ref::<io::Error>() {
+            Some(wrapped) => wrapped.get_ref().map(|inner| inner as _),
+            None => inner.source(),
+        };
+    }
+    false
+}
 
 /// The message of the error a 7z callback hands the library to stop it.
 const SEVENZ_STOP: &str = "7z extraction failed";
@@ -25,7 +57,7 @@ pub(super) fn cancelled(path: Option<&Path>) -> Error {
 
 /// An I/O failure while `action`, or the cancelling that caused it.
 pub(super) fn from_io(action: &str, path: &Path, error: io::Error) -> Error {
-    if error.kind() == io::ErrorKind::Interrupted && error.to_string() == CANCEL_SIGNAL {
+    if is_cancel(&error) {
         return cancelled(Some(path));
     }
 
@@ -34,7 +66,7 @@ pub(super) fn from_io(action: &str, path: &Path, error: io::Error) -> Error {
 
 pub(super) fn from_zip(action: &str, path: &Path, error: ZipError) -> Error {
     match error {
-        ZipError::Io(error) => Error::io(action, path, error),
+        ZipError::Io(error) => from_io(action, path, error),
         _ => Error::new(ErrorKind::CorruptArchive, format!("{action}: {error}"))
             .at(path.to_string_lossy().into_owned()),
     }

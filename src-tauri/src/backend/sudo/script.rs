@@ -14,9 +14,10 @@ use crate::paths;
 /// empty `stage` that is removed however the script ends, and `watched`,
 /// which runs a command as a child the caller can stop.
 ///
-/// Phyle can't signal a process running as root, so it cancels by writing a
-/// line to the script's stdin; stdin closing, when Phyle goes, does the same.
-/// A watcher in the background reads it and sends the script `TERM`, which
+/// Phyle can't signal a process running as root, so it cancels by closing
+/// the script's stdin, as Phyle going does too. A watcher in the background
+/// reads stdin to its end, passing over any lines (the password, when sudo
+/// had a cached sign-in and didn't read it), and then sends the script `TERM`, which
 /// stops the running child; the script then exits [`CANCELLED`] at the next
 /// `watched` or right after the one running. A cancel that arrives after the
 /// last `watched` lets the script finish.
@@ -46,7 +47,7 @@ trap 'stop=1; if [ -n "$child" ]; then kill "$child" 2>/dev/null || true; fi' TE
 trap 'exit 129' HUP
 trap 'exit 130' INT
 exec 3<&0
-( read -r _ <&3 || true; kill -TERM "$$" 2>/dev/null || true ) &
+( while IFS= read -r _ <&3; do :; done; kill -TERM "$$" 2>/dev/null || true ) &
 watcher=$!
 exec 3<&-
 trap 'kill "$watcher" 2>/dev/null || true; drop_stage' EXIT
@@ -133,7 +134,7 @@ fi
 
 if [ "$action" = "move" ] && [ "$always_stage" != "1" ]; then
   from_device=$(stat -c %d -- "$from")
-  into_device=$(stat -c %d -- "$into")
+  into_device=$(stat -L -c %d -- "$into")
 
   if [ "$from_device" = "$into_device" ]; then
     place "$from"

@@ -1,9 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::archive::{PackFormat, PackLevel};
+use crate::archive::PackLevel;
 use crate::backend::scratch::Scratch;
-use crate::backend::sudo::pack::{clean_name, extraction_folder, shared_folder, zip_level, Format};
+use crate::backend::sudo::pack::{clean_name, extraction_folder, shared_folder, zip_level};
 use crate::error::ErrorKind;
 
 #[test]
@@ -11,22 +11,6 @@ fn zip_compression_levels_map_to_zip_flags() {
     assert_eq!(zip_level(PackLevel::Fast), "-1");
     assert_eq!(zip_level(PackLevel::Balanced), "-6");
     assert_eq!(zip_level(PackLevel::Best), "-9");
-}
-
-#[test]
-fn each_archive_format_has_its_suffix_and_label() {
-    let expected = [
-        (PackFormat::Zip, ".zip", "Zip"),
-        (PackFormat::Tar, ".tar", "Tar"),
-        (PackFormat::TarGz, ".tar.gz", "Tar.gz"),
-        (PackFormat::TarZst, ".tar.zst", "Tar.zst"),
-        (PackFormat::SevenZ, ".7z", "7Z"),
-    ];
-
-    for (format, suffix, label) in expected {
-        assert_eq!(format.suffix(), suffix);
-        assert_eq!(format.label(), label);
-    }
 }
 
 #[test]
@@ -78,20 +62,25 @@ fn a_shared_folder_needs_items_in_one_folder() {
     assert_eq!(mixed.path.as_deref(), Some("/srv/b/three"));
 }
 
+/// Whether anything is at `path`, as the user sees it.
+fn on_disk(path: &Path) -> crate::error::Result<bool> {
+    Ok(path.exists() || path.is_symlink())
+}
+
 #[test]
 fn extraction_folders_take_the_archive_stem_and_count_up_from_two() {
     let root = Scratch::new("extract-names");
     let archive = Path::new("/elsewhere/Photos.zip");
 
-    let first = extraction_folder(&root, archive).expect("first name");
+    let first = extraction_folder(&root, archive, on_disk).expect("first name");
     assert_eq!(first, root.join("Photos"));
 
     fs::create_dir(root.join("Photos")).expect("take first name");
-    let second = extraction_folder(&root, archive).expect("second name");
+    let second = extraction_folder(&root, archive, on_disk).expect("second name");
     assert_eq!(second, root.join("Photos 2"));
 
     fs::write(root.join("Photos 2"), "a file also blocks").expect("take second name");
-    let third = extraction_folder(&root, archive).expect("third name");
+    let third = extraction_folder(&root, archive, on_disk).expect("third name");
     assert_eq!(third, root.join("Photos 3"));
 }
 
@@ -100,15 +89,15 @@ fn extraction_folders_clean_the_stem_and_fall_back_to_archive() {
     let root = Scratch::new("extract-clean");
 
     assert_eq!(
-        extraction_folder(&root, Path::new("/x/ .backup. .zip")).expect("cleaned"),
+        extraction_folder(&root, Path::new("/x/ .backup. .zip"), on_disk).expect("cleaned"),
         root.join("backup")
     );
     assert_eq!(
-        extraction_folder(&root, Path::new("/x/....zip")).expect("fallback"),
+        extraction_folder(&root, Path::new("/x/....zip"), on_disk).expect("fallback"),
         root.join("Archive")
     );
     assert_eq!(
-        extraction_folder(&root, Path::new("/x/.zip")).expect("dot name"),
+        extraction_folder(&root, Path::new("/x/.zip"), on_disk).expect("dot name"),
         root.join("zip"),
         "a file named .zip has the whole name as its stem"
     );
@@ -122,8 +111,8 @@ fn extraction_gives_up_after_nine_hundred_ninety_nine_names() {
         fs::create_dir(root.join(format!("Full {index}"))).expect("numbered name");
     }
 
-    let error =
-        extraction_folder(&root, Path::new("/x/Full.zip")).expect_err("every name is taken");
+    let error = extraction_folder(&root, Path::new("/x/Full.zip"), on_disk)
+        .expect_err("every name is taken");
 
     assert_eq!(error.kind, ErrorKind::Io);
     assert_eq!(

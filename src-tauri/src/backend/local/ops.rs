@@ -23,9 +23,11 @@ pub(super) fn create_file(path: &Path) -> Result<()> {
 }
 
 /// Sets `mode` on `path`. With `recursive`, everything below a folder changes
-/// first: files take `mode`, folders take it with search added wherever read
-/// is set, so the tree stays navigable, and symlinks are skipped. The item
-/// itself changes last, so a mode without search can't block the descent.
+/// first, as chmod's `X` would: files take `mode`'s read and write, its
+/// execute only when they already had some, and never its special bits;
+/// folders take it with search added wherever read is set, so the tree
+/// stays navigable; symlinks are skipped. The item itself changes last, so
+/// a mode without search can't block the descent.
 pub(super) fn chmod(path: &Path, mode: u32, recursive: bool) -> Result<()> {
     if recursive {
         let metadata = fs::symlink_metadata(path)
@@ -58,7 +60,8 @@ fn chmod_below(folder: &Path, mode: u32, folder_mode: u32) -> Result<()> {
             chmod_below(&path, mode, folder_mode)?;
             set_mode(&path, folder_mode)?;
         } else {
-            set_mode(&path, mode)?;
+            let executable = metadata.permissions().mode() & 0o111 != 0;
+            set_mode(&path, Mode(mode).for_file(executable))?;
         }
     }
 

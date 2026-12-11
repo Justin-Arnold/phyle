@@ -40,9 +40,10 @@ pub(super) fn parse(uri: &str) -> Option<ArchiveRef> {
 }
 
 /// The URI of `inner` inside `file`. An inner path that climbs out with `..`
-/// names the archive's root.
+/// is written as it is, which [`ArchiveRef::parse`] refuses, rather than
+/// taken for the archive's root.
 pub(super) fn compose(file: &Path, inner: &str) -> String {
-    let inner = tidy(inner).unwrap_or_default();
+    let inner = tidy(inner).unwrap_or_else(|| inner.to_string());
     let file = utf8_percent_encode(&file.to_string_lossy(), PLAIN).to_string();
 
     format!("{SCHEME}{file}{SEPARATOR}{inner}")

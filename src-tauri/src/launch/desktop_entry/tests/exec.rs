@@ -104,10 +104,10 @@ fn upper_and_lower_url_codes_insert_a_file_uri() {
 }
 
 #[test]
-fn a_url_code_loses_the_percent_escapes_of_the_file_uri() {
+fn a_url_code_keeps_the_percent_escapes_of_the_file_uri() {
     assert_eq!(
         expanded("app %u", "/tmp/a b.txt"),
-        strings(&["app", "file:///tmp/a0b.txt"])
+        strings(&["app", "file:///tmp/a%20b.txt"])
     );
 }
 
@@ -136,10 +136,10 @@ fn other_field_codes_are_stripped_and_a_double_percent_becomes_one() {
 }
 
 #[test]
-fn a_percent_sign_in_the_file_path_is_stripped_with_the_next_character() {
+fn a_percent_sign_in_the_file_path_is_kept() {
     assert_eq!(
         expanded("app %f", "/tmp/50%off.txt"),
-        strings(&["app", "/tmp/50ff.txt"])
+        strings(&["app", "/tmp/50%off.txt"])
     );
     assert_eq!(
         expanded("app", "/tmp/50%off.txt"),
@@ -148,17 +148,17 @@ fn a_percent_sign_in_the_file_path_is_stripped_with_the_next_character() {
 }
 
 #[test]
-fn a_url_code_inside_the_substituted_file_path_is_expanded_again() {
+fn a_code_inside_the_substituted_file_path_is_left_alone() {
     assert_eq!(
         expanded("app %f", "/tmp/%u.txt"),
-        strings(&["app", "/tmp/file:///tmp/5u.txt.txt"])
+        strings(&["app", "/tmp/%u.txt"])
     );
 }
 
 #[test]
-fn a_literal_percent_before_f_is_treated_as_a_file_code() {
+fn a_double_percent_before_f_is_a_percent_and_an_f() {
     assert_eq!(
         expanded("app %%f", "/tmp/a.txt"),
-        strings(&["app", "tmp/a.txt"])
+        strings(&["app", "%f", "/tmp/a.txt"])
     );
 }

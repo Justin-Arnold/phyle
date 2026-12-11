@@ -224,7 +224,7 @@ fn several_failed_items_become_a_partial_failure_naming_the_first_error() {
 }
 
 #[test]
-fn one_error_among_several_unfinished_items_is_reported_as_that_error() {
+fn one_error_with_items_that_never_started_is_a_partial_failure_naming_it() {
     let batch = BatchReport::new(
         vec![
             ItemReport::error(
@@ -241,8 +241,11 @@ fn one_error_among_several_unfinished_items_is_reported_as_that_error() {
 
     let error = settle(batch).expect_err("incomplete");
 
-    assert_eq!(error.kind, ErrorKind::Denied);
-    assert_eq!(error.message, "denied");
+    assert_eq!(error.kind, ErrorKind::Partial);
+    assert_eq!(
+        error.message,
+        "2 items could not be completed. First error: denied"
+    );
     assert_eq!(error.path.as_deref(), Some("/a"));
 }
 

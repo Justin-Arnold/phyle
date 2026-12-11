@@ -58,17 +58,21 @@ fn rejected_or_missing_passwords_are_auth_failures() {
         "sudo: a password is required",
         "sudo: no password was provided",
         "sudo: conversation failed",
-        "TRY AGAIN",
+        "SORRY, TRY AGAIN.",
     ] {
         assert_eq!(refusal(stderr), ErrorKind::SudoRejected, "{stderr}");
     }
 }
 
 #[test]
-fn a_command_error_that_says_try_again_is_taken_for_an_auth_failure() {
+fn a_programs_own_try_again_is_its_failure_not_a_rejected_password() {
     assert_eq!(
         refusal("cp: cannot create regular file 'x': Resource temporarily unavailable, try again"),
-        ErrorKind::SudoRejected
+        ErrorKind::SudoFailed
+    );
+    assert_eq!(
+        refusal("tar: authentication failure, try again"),
+        ErrorKind::SudoFailed
     );
 }
 

@@ -1,10 +1,13 @@
-//! Text previews: the start of a local or remote text file, up to a byte
-//! limit between 4 KiB and 512 KiB (96 KiB unless asked otherwise).
+//! Text previews: the start of a local or remote text file, or of a file
+//! inside an archive, up to a byte limit between 4 KiB and 512 KiB (96 KiB
+//! unless asked otherwise).
 
 use std::fs;
+use std::io::Read;
 
 use serde::Serialize;
 
+use crate::archive::ArchiveRef;
 use crate::error::{Error, ErrorKind, Result};
 use crate::jobs;
 use crate::provider::{self, Role};
@@ -56,6 +59,12 @@ pub async fn text(
         return PreviewText::from_bytes(&head.bytes, head.truncated, &path);
     }
 
+    if let Some(entry) = ArchiveRef::parse(&path) {
+        let limit = limit(requested) as u64;
+        let (bytes, truncated) = jobs::blocking(move || entry.read_head(limit)).await?;
+        return PreviewText::from_bytes(&bytes, truncated, &path);
+    }
+
     jobs::blocking(move || read_local(&path, requested)).await
 }
 
@@ -63,8 +72,8 @@ fn limit(requested: usize) -> usize {
     requested.clamp(4 * 1024, 512 * 1024)
 }
 
-/// The preview of a local file. The whole file is read, then cut to the
-/// limit. Archive and remote paths are refused as search roots are.
+/// The preview of a local file: no more of it than the limit is read.
+/// Remote paths are refused as search roots are.
 fn read_local(path: &str, max_bytes: usize) -> Result<PreviewText> {
     let path = local_root(path)?;
     let label = path.to_string_lossy().into_owned();
@@ -80,11 +89,14 @@ fn read_local(path: &str, max_bytes: usize) -> Result<PreviewText> {
     }
 
     let limit = limit(max_bytes);
-    let bytes =
-        fs::read(&path).map_err(|error| Error::io("Unable to read text preview", &path, error))?;
-    let kept = &bytes[..bytes.len().min(limit)];
+    let mut bytes = Vec::new();
+    fs::File::open(&path)
+        .and_then(|file| file.take(limit as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|error| Error::io("Unable to read text preview", &path, error))?;
+    let truncated = bytes.len() > limit;
+    bytes.truncate(limit);
 
-    PreviewText::from_bytes(kept, bytes.len() > limit, &label)
+    PreviewText::from_bytes(&bytes, truncated, &label)
 }
 
 #[cfg(test)]

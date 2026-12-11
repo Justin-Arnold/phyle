@@ -106,7 +106,8 @@ impl Ledger {
 }
 
 /// One report per item, in batch order: its outcome, the last one when it
-/// has several, else not started. An outcome for no item is dropped.
+/// has several, else not started. An outcome for no item is a slip in the
+/// code that ran it: it's logged and left out.
 pub(super) fn collate(
     items: &[(String, Option<String>)],
     outcomes: Vec<ItemReport>,
@@ -125,6 +126,13 @@ pub(super) fn collate(
                 .unwrap_or_else(|| ItemReport::unstarted(index, from.clone(), to.clone()))
         })
         .collect();
+    for (index, outcome) in by_index {
+        eprintln!(
+            "phyle: a batch of {} items got an outcome for item {index} ({}), which it doesn't have",
+            items.len(),
+            outcome.from
+        );
+    }
 
     BatchReport::new(reports, cancelled)
 }
@@ -159,9 +167,10 @@ pub(super) fn settle(batch: BatchReport) -> Result<BatchReport> {
     }
 }
 
-/// What went wrong with the items not completed, as one error: the one
-/// error as it is, else one [`ErrorKind::Partial`] counting them and naming
-/// the first error. `None` when every item completed.
+/// What went wrong with the items not completed, as one error: the error as
+/// it is when only one item is unfinished, else one [`ErrorKind::Partial`]
+/// counting them and naming the first error, so items that never started
+/// aren't hidden behind one that failed. `None` when every item completed.
 pub(crate) fn problem<'a>(items: impl IntoIterator<Item = &'a ItemReport>) -> Option<Error> {
     let unfinished = items
         .into_iter()
@@ -176,7 +185,9 @@ pub(crate) fn problem<'a>(items: impl IntoIterator<Item = &'a ItemReport>) -> Op
         .collect::<Vec<_>>();
 
     let error = match errors.as_slice() {
-        [only] => Error::new(only.kind, only.message.clone()).with_path(only.path.clone()),
+        [only] if unfinished.len() == 1 => {
+            Error::new(only.kind, only.message.clone()).with_path(only.path.clone())
+        }
         [first, ..] => Error::new(
             ErrorKind::Partial,
             format!(

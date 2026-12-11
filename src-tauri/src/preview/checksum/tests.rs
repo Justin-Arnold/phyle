@@ -72,6 +72,10 @@ fn comparing_checksums_reports_both_hashes_sizes_and_equality() {
     fs::write(&same, "abc").expect("write same");
     fs::write(&different, "abd").expect("write different");
 
+    let remotes = Remotes::default();
+    let compare = |left: &str, right: &str| {
+        tauri::async_runtime::block_on(checksum_pair(&remotes, left.into(), right.into()))
+    };
     let equal = compare(&path_str(&left), &path_str(&same)).expect("compare equal files");
     assert_eq!(equal.algorithm, "SHA-256");
     assert_eq!(equal.left_path, path_str(&left));
@@ -95,7 +99,7 @@ fn comparing_checksums_reports_both_hashes_sizes_and_equality() {
 
     let trimmed =
         compare(&format!("  {}  ", path_str(&left)), &path_str(&same)).expect("paths are trimmed");
-    assert_eq!(trimmed.left_path, path_str(&left));
+    assert!(trimmed.equal);
 
     let error =
         compare(&path_str(&left), &path_str(&root)).expect_err("a folder cannot be compared");

@@ -85,6 +85,38 @@ pub(super) fn details(at: &ArchiveRef) -> Result<EntryDetails> {
     })
 }
 
+/// See [`ArchiveRef::measure`].
+pub(super) fn measure(at: &ArchiveRef) -> Result<(u64, u64)> {
+    let format = browsable(at.file())?;
+    let mut bytes = 0_u64;
+    let mut paths = std::collections::HashSet::new();
+
+    read::open(at.file(), format, Scope::Entry)?.scan(&mut visit(|item, _| {
+        let Some(info) = item.listed()? else {
+            return Ok(Flow::Continue(()));
+        };
+        if info.path != at.inner() && !entry::lies_under(&info.path, at.inner()) {
+            return Ok(Flow::Continue(()));
+        }
+        if info.kind == EntryKind::File {
+            bytes = bytes.saturating_add(info.size.unwrap_or(0));
+        }
+
+        // The entry, then each folder up to the one chosen. A path already
+        // counted had its folders counted with it.
+        let mut path = info.path.as_str();
+        while paths.insert(path.to_string()) && path != at.inner() {
+            match path.rsplit_once('/') {
+                Some((parent, _)) => path = parent,
+                None => break,
+            }
+        }
+        Ok(Flow::Continue(()))
+    }))?;
+
+    Ok((bytes, paths.len() as u64))
+}
+
 /// The entry `at` names: the one stored under its path, or else a folder its
 /// path implies, dated by the first entry inside that has a date. `None`
 /// when there is neither, or the file isn't named as an archive.

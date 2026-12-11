@@ -259,3 +259,28 @@ fn cancelling_a_sevenz_extract_after_the_first_entry_removes_the_partial_folder(
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_zip_entry_that_climbs_back_with_dotdot_is_refused_as_browsing_refuses_it() {
+    let root = test_root("unsafe-dotdot");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).expect("create test root");
+    let archive_path = root.join("dotdot.zip");
+    let mut archive = ZipWriter::new(File::create(&archive_path).expect("create archive"));
+    archive
+        .start_file("a/../b.txt", FileOptions::default())
+        .expect("add entry");
+    archive.write_all(b"sly").expect("write entry");
+    archive.finish().expect("finish archive");
+
+    let error = unpack_quietly(
+        &[path_string(&archive_path)],
+        &path_string(&root.join("out")),
+    )
+    .expect_err("the archive is refused");
+
+    assert_eq!(error.kind, ErrorKind::UnsafeArchiveEntry);
+    assert!(!root.join("out/dotdot/b.txt").exists());
+    assert!(!root.join("out/dotdot/a").exists());
+    let _ = fs::remove_dir_all(&root);
+}

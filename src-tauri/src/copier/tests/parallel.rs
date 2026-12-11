@@ -93,7 +93,7 @@ fn a_parallel_copy_carries_on_past_a_failed_item() {
 }
 
 #[test]
-fn a_parallel_copy_stops_on_a_cancel() {
+fn a_parallel_copy_stops_on_a_cancel_and_keeps_the_path_it_stopped_at() {
     let root = Scratch::new("parallel-cancel");
     let src = root.join("src");
     let dst = root.join("dst");
@@ -107,18 +107,24 @@ fn a_parallel_copy_stops_on_a_cancel() {
         &[plain(&src, &dst)],
         4,
         |_progress| {},
-        |_path| {
+        |path| {
             if calls.fetch_add(1, Ordering::Relaxed) > 2 {
-                Err(Error::new(ErrorKind::Cancelled, "cancelled"))
+                Err(Error::new(ErrorKind::Cancelled, "cancelled")
+                    .with_path(path.map(|path| path.to_string_lossy().into_owned())))
             } else {
                 Ok(())
             }
         },
     );
 
-    assert_eq!(
-        result.expect_err("cancelled copy should error").kind,
-        ErrorKind::Cancelled
+    let error = result.expect_err("cancelled copy should error");
+    assert_eq!(error.kind, ErrorKind::Cancelled);
+    assert!(
+        error
+            .path
+            .as_deref()
+            .is_some_and(|path| path.contains("parallel-cancel")),
+        "{error:?}"
     );
 }
 

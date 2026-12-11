@@ -41,8 +41,9 @@ impl NameIndex {
         scans.get(key).map(|scan| scan.candidates.clone())
     }
 
-    /// Stores `candidates` under `key`. When every slot is taken, the oldest
-    /// scan is dropped first, even when `key` already has a slot.
+    /// Stores `candidates` under `key`, in its own slot when it has one.
+    /// When every slot is taken by other keys, the oldest scan is dropped
+    /// first.
     pub(crate) fn store(&self, key: String, candidates: Vec<Candidate>) {
         let Ok(mut scans) = self.scans.lock() else {
             return;
@@ -50,7 +51,7 @@ impl NameIndex {
         let now = Instant::now();
         drop_stale(&mut scans, now);
 
-        if scans.len() >= SLOTS {
+        if scans.len() >= SLOTS && !scans.contains_key(&key) {
             if let Some(oldest) = scans
                 .iter()
                 .min_by_key(|(_, scan)| scan.taken)

@@ -32,10 +32,10 @@ impl Record for DefaultApp {
 }
 
 impl Db {
-    /// The app remembered for `key`. The key is matched as given, untrimmed.
+    /// The app remembered for `key`, trimmed, as it was saved.
     pub fn default_app(&self, key: &str) -> Result<Option<DefaultApp>> {
         self.run(|conn| {
-            DefaultApp::select_one(conn, "WHERE type_key = ?1", [key])
+            DefaultApp::select_one(conn, "WHERE type_key = ?1", [key.trim()])
                 .ctx("Unable to read open-with default")
         })
     }

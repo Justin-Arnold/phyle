@@ -33,20 +33,45 @@ impl<C: Send + 'static> LazyWorker<C> {
         unavailable: &str,
         mut start: impl FnMut(Sender<C>, Receiver<C>) -> Result<()>,
     ) -> Result<()> {
+        // Held while sending, so a worker that retires (see `retire`) either
+        // gets the command or is already forgotten.
+        let mut stored = self
+            .sender
+            .lock()
+            .map_err(|error| Error::new(ErrorKind::Watch, format!("{unavailable}: {error}")))?;
         let mut command = command;
 
         for _ in 0..2 {
-            match self.sender(unavailable, &mut start)?.send(command) {
-                Ok(()) => return Ok(()),
-                Err(returned) => command = returned.0,
+            if stored.is_none() {
+                let (sender, receiver) = mpsc::channel();
+                start(sender.clone(), receiver)?;
+                *stored = Some(sender);
             }
 
-            if let Ok(mut sender) = self.sender.lock() {
-                *sender = None;
+            match stored.as_ref().map(|sender| sender.send(command)) {
+                Some(Ok(())) => return Ok(()),
+                Some(Err(returned)) => command = returned.0,
+                None => break,
             }
+
+            *stored = None;
         }
 
         Err(Error::new(ErrorKind::Watch, format!("{unavailable}.")))
+    }
+
+    /// For a worker with nothing left to do: the next command if one has
+    /// arrived, or else `None`, with the worker forgotten so the next send
+    /// starts another. A worker given `None` must return.
+    pub fn retire(&self, receiver: &Receiver<C>) -> Option<C> {
+        let mut stored = self.sender.lock().ok()?;
+        match receiver.try_recv() {
+            Ok(command) => Some(command),
+            Err(_) => {
+                *stored = None;
+                None
+            }
+        }
     }
 
     /// Hands `command` to the worker if one runs; otherwise drops it, since
@@ -57,27 +82,6 @@ impl<C: Send + 'static> LazyWorker<C> {
                 let _ = sender.send(command);
             }
         }
-    }
-
-    /// The running worker's sender, starting the worker if there is none.
-    fn sender(
-        &self,
-        unavailable: &str,
-        start: &mut impl FnMut(Sender<C>, Receiver<C>) -> Result<()>,
-    ) -> Result<Sender<C>> {
-        let mut stored = self
-            .sender
-            .lock()
-            .map_err(|error| Error::new(ErrorKind::Watch, format!("{unavailable}: {error}")))?;
-
-        if let Some(sender) = stored.as_ref() {
-            return Ok(sender.clone());
-        }
-
-        let (sender, receiver) = mpsc::channel();
-        start(sender.clone(), receiver)?;
-        *stored = Some(sender.clone());
-        Ok(sender)
     }
 }
 

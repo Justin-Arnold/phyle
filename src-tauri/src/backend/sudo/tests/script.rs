@@ -72,16 +72,18 @@ impl Held {
         Self { child, stdin }
     }
 
-    /// Writes the line Phyle writes to cancel.
+    /// Cancels as Phyle does, by closing stdin.
     pub(super) fn cancel(&mut self) {
-        let stdin = self.stdin.as_mut().expect("stdin still open");
-        stdin.write_all(b"cancel\n").expect("write the cancel");
-        stdin.flush().expect("flush the cancel");
+        drop(self.stdin.take());
     }
 
-    /// Closes stdin, as when Phyle goes.
-    pub(super) fn close(&mut self) {
-        drop(self.stdin.take());
+    /// Writes `line` to stdin, as sudo leaves the password there when it
+    /// had a cached sign-in.
+    pub(super) fn say(&mut self, line: &str) {
+        let stdin = self.stdin.as_mut().expect("stdin still open");
+        stdin.write_all(line.as_bytes()).expect("write the line");
+        stdin.write_all(b"\n").expect("end the line");
+        stdin.flush().expect("flush the line");
     }
 
     /// Waits for the script, failing the test after [`SCRIPT_LIMIT`].
@@ -416,7 +418,7 @@ fn carry_command(source: &Path, destination: &Path, tools: &Path) -> Command {
 }
 
 #[test]
-fn a_cancel_line_stops_the_copy_and_leaves_no_stage() {
+fn a_cancel_stops_the_copy_and_leaves_no_stage() {
     let folder = Scratch::new("sudo-cancel-line");
     let source = folder.join("source");
     let destination = folder.join("destination");
@@ -455,7 +457,7 @@ fn a_jobs_item_is_staged_under_its_own_prefix_and_removed_when_phyle_goes() {
         .to_string_lossy()
         .into_owned();
     assert!(name.starts_with(".phyle-copy-18c-2-3."), "{name}");
-    run.close();
+    run.cancel();
     let output = run.finish();
 
     assert_eq!(output.status.code(), Some(CANCELLED), "{}", output.stderr());
@@ -464,21 +466,34 @@ fn a_jobs_item_is_staged_under_its_own_prefix_and_removed_when_phyle_goes() {
 }
 
 #[test]
-fn closing_stdin_stops_the_copy_too() {
-    let folder = Scratch::new("sudo-cancel-close");
+fn a_line_on_stdin_such_as_an_unread_password_doesnt_cancel_the_copy() {
+    let folder = Scratch::new("sudo-cancel-line");
     let source = folder.join("source");
     let destination = folder.join("destination");
     fs::write(&source, b"data").expect("write source");
-    let tools = hanging_cp(&folder);
+    let started = folder.join("started");
+    let go = folder.join("go");
+    // A `cp` that writes the data once told to go on.
+    let tools = tool(
+        &folder,
+        "cp",
+        &format!(
+            "for last; do :; done; : > '{}'; while [ ! -e '{}' ]; do sleep 0.01; done; printf data > \"$last\"",
+            started.display(),
+            go.display()
+        ),
+    );
 
     let mut run = Held::start(&mut carry_command(&source, &destination, &tools));
-    wait_for("the copy starting", || !stages(&folder).is_empty());
-    run.close();
+    wait_for("the copy starting", || started.exists());
+    run.say("right");
+    thread::sleep(Duration::from_millis(200));
+    fs::write(&go, b"").expect("let the copy go on");
     let output = run.finish();
 
-    assert_eq!(output.status.code(), Some(CANCELLED), "{}", output.stderr());
+    assert!(output.status.success(), "{}", output.stderr());
+    assert_eq!(fs::read(&destination).expect("placed"), b"data");
     assert!(stages(&folder).is_empty());
-    assert!(!destination.exists());
 }
 
 #[test]

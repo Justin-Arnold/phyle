@@ -325,7 +325,7 @@ const primary =
                 v-if="recursive"
                 class="mt-1 text-xs text-fg-muted"
               >
-                Files inside get exactly these permissions, execute included. Folders inside also get execute wherever they get read, so they still open.
+                Files inside keep execute only if they already had some, and never get setuid, setgid or sticky. Folders inside get execute wherever they get read, so they still open.
               </p>
             </template>
 

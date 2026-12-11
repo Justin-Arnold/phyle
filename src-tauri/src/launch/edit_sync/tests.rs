@@ -268,3 +268,42 @@ fn the_remote_edit_path_is_the_remote_uri_of_the_target() {
     target.remote.inner = String::new();
     assert_eq!(target.remote_uri(), "remote://nas/");
 }
+
+#[test]
+fn an_ended_watch_removes_its_copy_unless_it_holds_changes_not_uploaded() {
+    let copy_in = |name: &str| {
+        let copy = opened::new_folder(opened::Kind::Remote).unwrap().join(name);
+        std::fs::write(&copy, "x").unwrap();
+        copy
+    };
+    let synced = copy_in("synced.txt");
+    let unsent = copy_in("unsent.txt");
+    let forgotten = copy_in("forgotten.txt");
+    let now = Instant::now();
+    let watch = |copy: &Path, ends_at: Instant, remote: &str| {
+        let mut tracked = clean(copy, ends_at);
+        tracked.synced = Stamp::of(copy);
+        tracked.target.remote.remote = remote.to_string();
+        (copy.to_path_buf(), tracked)
+    };
+    let mut tracker = Tracker {
+        by_path: HashMap::from([
+            watch(&synced, now, "nas"),
+            watch(&unsent, now, "nas"),
+            watch(&forgotten, now + Duration::from_secs(60), "gone"),
+        ]),
+        folders: HashSet::new(),
+    };
+    std::fs::write(&unsent, "changed and not uploaded").unwrap();
+
+    tracker.prune(None, now);
+    assert!(!synced.parent().unwrap().exists());
+    assert!(unsent.exists(), "its changes are kept");
+    assert!(forgotten.exists(), "still watched");
+
+    tracker.apply(Command::Forget("gone".to_string()), None);
+    assert!(!forgotten.parent().unwrap().exists());
+    assert!(tracker.by_path.is_empty());
+
+    opened::discard(&unsent);
+}

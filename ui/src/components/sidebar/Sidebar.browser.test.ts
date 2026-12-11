@@ -193,6 +193,33 @@ describe('favourites', () => {
     expect(usePane('left').location).toBe(HOME);
   });
 
+  it('moves one down one place by dragging it onto the lower half of the next', async () => {
+    await expect.poll(() => rowButton('Favorites', 'docs')).not.toBeNull();
+    const docs = rowButton('Favorites', 'docs');
+    const music = row('Favorites', 'music');
+    if (!docs || !music) {
+      throw new Error('missing rows');
+    }
+    const height = music.getBoundingClientRect().height;
+    await userEvent.dragAndDrop(docs, music, { targetPosition: { x: 20, y: height - 2 } });
+    await expect.poll(() => backend.favoriteNames()).toEqual(['music', 'docs', 'notes']);
+  });
+
+  it('moves a saved folder dropped on another group there, and lists it once', async () => {
+    backend.groups.push({ id: 'group-work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    await useLibrary().load();
+    await expect.poll(() => sidebar()?.querySelector('[data-favorite-group=group-work]')).not.toBeNull();
+    const folderRow = document.querySelector<HTMLElement>(`[data-pane=left] [data-path="${HOME}/docs"]`);
+    const work = sidebar()?.querySelector<HTMLElement>('[data-favorite-group=group-work]');
+    if (!folderRow || !work) {
+      throw new Error('missing elements');
+    }
+    await userEvent.dragAndDrop(folderRow, work, { targetPosition: { x: 20, y: 10 } });
+    await expect.poll(() => backend.favoriteNames('group-work')).toEqual(['docs']);
+    expect(backend.favoriteNames()).toEqual(['music', 'notes']);
+    await expect.poll(() => sidebar()?.querySelectorAll('[data-favorite-id]').length).toBe(3);
+  });
+
   it('adds a folder dragged onto a group from a pane', async () => {
     usePane('left').focusPath(`${HOME}/todo.txt`);
     const folderRow = document.querySelector<HTMLElement>(`[data-pane=left] [data-path="${HOME}/docs"]`);

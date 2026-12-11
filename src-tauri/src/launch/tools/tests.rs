@@ -112,12 +112,22 @@ fn tokens_without_known_placeholders_are_left_alone_and_get_no_paths_appended() 
 }
 
 #[test]
-fn placeholders_inside_a_substituted_path_are_expanded_again() {
+fn placeholders_inside_a_substituted_path_are_left_alone() {
     let values = fill(&["/tmp/%name%/f.txt"], "f.txt", "/tmp/%name%");
 
     assert_eq!(
-        values.apply(&strings(&["%path%", "%parent%"])),
-        strings(&["/tmp/f.txt/f.txt", "/tmp/%name%"])
+        values.apply(&strings(&[
+            "%path%",
+            "%parent%",
+            "--in=%parent%/%name%",
+            "é%path%é"
+        ])),
+        strings(&[
+            "/tmp/%name%/f.txt",
+            "/tmp/%name%",
+            "--in=/tmp/%name%/f.txt",
+            "é/tmp/%name%/f.txté"
+        ])
     );
 }
 

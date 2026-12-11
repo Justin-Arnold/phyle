@@ -74,26 +74,43 @@ impl ArchiveRef {
 
     /// Extracts the entry, file or folder, to `destination`.
     pub fn extract_to(&self, destination: &Path, overwrite: bool) -> Result<()> {
-        copy_out::extract(self, destination, overwrite, None, |_| Ok(()))
+        copy_out::extract(self, destination, overwrite, None, |_| Ok(()), |_| Ok(()))
     }
 
     /// [`ArchiveRef::extract_to`], running `before` ahead of each entry it
-    /// writes, with where the entry goes; an error from it stops there.
-    pub fn extract_each<B>(
+    /// writes, with where the entry goes, and `wrote` with the bytes of
+    /// each read as a file is written; an error from either stops there.
+    pub fn extract_each<B, W>(
         &self,
         destination: &Path,
         overwrite: bool,
         stage: Option<&str>,
         before: B,
+        wrote: W,
     ) -> Result<()>
     where
         B: FnMut(&Path) -> Result<()>,
+        W: FnMut(u64) -> Result<()>,
     {
-        copy_out::extract(self, destination, overwrite, stage, before)
+        copy_out::extract(self, destination, overwrite, stage, before, wrote)
+    }
+
+    /// Up to `limit` bytes of the file the entry is, and whether it goes on
+    /// past them. Only that entry is decoded: a zip goes straight to it, and
+    /// a tar or 7z is read up to it and no further.
+    pub fn read_head(&self, limit: u64) -> Result<(Vec<u8>, bool)> {
+        copy_out::read_head(self, limit)
+    }
+
+    /// What copying the entry out moves: the bytes of its files, and its
+    /// entries with itself and each folder its paths imply, as an upload of
+    /// the copy counts them.
+    pub fn measure(&self) -> Result<(u64, u64)> {
+        browse::measure(self)
     }
 
     /// The entry's own `archive://` URI.
-    fn uri(&self) -> String {
+    pub fn uri(&self) -> String {
         uri::compose(&self.file, &self.inner)
     }
 }

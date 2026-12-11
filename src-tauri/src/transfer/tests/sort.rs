@@ -119,7 +119,7 @@ fn copy_out_of_an_archive_to_a_local_path_is_archive_work() {
 }
 
 #[test]
-fn copy_into_an_archive_or_from_an_archive_to_a_remote_fails_as_read_only() {
+fn copy_into_an_archive_fails_as_read_only_but_out_of_one_to_a_remote_runs() {
     let sorted = copy(vec![
         transfer("/plain", ARCHIVE_ITEM),
         transfer(ARCHIVE_ITEM, "remote://vol/readme.txt"),
@@ -127,15 +127,17 @@ fn copy_into_an_archive_or_from_an_archive_to_a_remote_fails_as_read_only() {
         transfer("remote://vol/x", ARCHIVE_ITEM),
     ]);
 
-    assert_eq!(sorted.refused.len(), 4);
+    assert_eq!(sorted.refused.len(), 3);
     assert_archive_read_only(&sorted.refused[0], 0, ARCHIVE_ITEM);
-    assert_archive_read_only(&sorted.refused[1], 1, ARCHIVE_ITEM);
-    assert_archive_read_only(&sorted.refused[2], 2, ARCHIVE_ITEM);
-    assert_archive_read_only(&sorted.refused[3], 3, ARCHIVE_ITEM);
-    assert_eq!(sorted.refused[1].from, ARCHIVE_ITEM);
+    assert_archive_read_only(&sorted.refused[1], 2, ARCHIVE_ITEM);
+    assert_archive_read_only(&sorted.refused[2], 3, ARCHIVE_ITEM);
+    assert_eq!(sorted.archived_up.len(), 1);
+    let (queued, source, target) = &sorted.archived_up[0];
+    assert_eq!(queued.index, 1);
+    assert_eq!(source.inner(), "docs/readme.txt");
     assert_eq!(
-        sorted.refused[1].to.as_deref(),
-        Some("remote://vol/readme.txt")
+        (target.remote.as_str(), target.inner.as_str()),
+        ("vol", "readme.txt")
     );
     assert!(sorted.archived.is_empty());
     assert!(sorted.remote.is_empty());

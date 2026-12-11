@@ -13,9 +13,10 @@ use crate::backend;
 use crate::copier::{self, CopyItem};
 use crate::drives::storage::Medium;
 use crate::error::Result;
-use crate::jobs::{self, JobCtx};
+use crate::jobs::{self, JobCtx, TransferControl};
 use crate::location::Location;
 use crate::model::{BatchReport, ItemReport};
+use crate::remote::staging::{self, Workspace};
 use crate::remote::{RemoteRef, Remotes};
 
 /// Copies each item, reporting progress to `job` and each item's outcome.
@@ -61,26 +62,34 @@ pub async fn relocate(
 pub(super) struct Sorted {
     /// Items copied out of an archive to a local path.
     pub(super) archived: Vec<(Queued, ArchiveRef)>,
+    /// Items copied out of an archive to a remote: extracted to a
+    /// workspace, then uploaded.
+    pub(super) archived_up: Vec<(Queued, ArchiveRef, RemoteRef)>,
     pub(super) local: Vec<Queued>,
     pub(super) remote: Vec<RemoteItem>,
     /// Items refused before anything ran.
     pub(super) refused: Vec<ItemReport>,
 }
 
-/// Sorts a batch. Archives are read-only: only a copy out of one to a local
-/// path runs, and any other item touching one is refused, naming its
-/// archive side.
+/// Sorts a batch. Archives are read-only: only a copy out of one, to a local
+/// path or a remote, runs, and any other item touching one is refused,
+/// naming its archive side.
 pub(super) fn sort(op: Op, items: Vec<BatchItem>) -> Sorted {
     let mut sorted = Sorted::default();
 
     for (index, item) in items.into_iter().enumerate() {
         if let Some(refusal) = archive_side(&item.from, &item.to).map(archive::read_only) {
-            let extractable = op == Op::Copy
-                && !Location::is_archive(&item.to)
-                && RemoteRef::parse(&item.to).is_none();
+            let extractable = op == Op::Copy && !Location::is_archive(&item.to);
 
             match ArchiveRef::parse(&item.from).filter(|_| extractable) {
-                Some(source) => sorted.archived.push((Queued { index, item }, source)),
+                Some(source) => match RemoteRef::parse(&item.to) {
+                    Some(target) => {
+                        sorted
+                            .archived_up
+                            .push((Queued { index, item }, source, target));
+                    }
+                    None => sorted.archived.push((Queued { index, item }, source)),
+                },
                 None => sorted.refused.push(ItemReport::error(
                     index,
                     item.from,
@@ -123,6 +132,7 @@ async fn run(
     super::count::count(job, remotes, op, &sorted, sudo_password.is_some()).await;
     let Sorted {
         archived,
+        archived_up,
         local,
         remote,
         refused,
@@ -163,6 +173,10 @@ async fn run(
             Ok(outcomes) => ledger.absorb(outcomes),
             Err(error) => ledger.fail_unreported(&error, indexes),
         }
+    }
+
+    if !ledger.cancelled() && !archived_up.is_empty() {
+        ledger.absorb(extract_up(job, remotes, archived_up).await);
     }
 
     if !ledger.cancelled() && !local.is_empty() {
@@ -250,6 +264,11 @@ fn extract_all(job: &JobCtx, items: Vec<(Queued, ArchiveRef)>) -> (Vec<ItemRepor
                 job.report();
                 Ok(())
             },
+            |bytes| {
+                job.meter().add(bytes, 0);
+                job.report();
+                job.checkpoint(None)
+            },
         );
         if result.is_ok() {
             job.meter().add(0, 1);
@@ -258,6 +277,65 @@ fn extract_all(job: &JobCtx, items: Vec<(Queued, ArchiveRef)>) -> (Vec<ItemRepor
 
         let affected =
             result.is_err() && (item.overwrite || (!existed && affected::exists(&item.to)));
+        let (outcome, stopped) = report::outcome(index, item.from, Some(item.to), result, affected);
+        job.ended(&outcome);
+        outcomes.push(outcome);
+        if stopped {
+            return (outcomes, true);
+        }
+    }
+
+    (outcomes, false)
+}
+
+/// Copies each item out of its archive into a workspace, then uploads the
+/// copy to its remote destination, in turn, stopping at a cancel. The
+/// upload counts the bytes; a failure counts as affected only once the
+/// upload has started.
+async fn extract_up(
+    job: &JobCtx,
+    remotes: &Remotes,
+    items: Vec<(Queued, ArchiveRef, RemoteRef)>,
+) -> (Vec<ItemReport>, bool) {
+    let ctl = TransferControl::of(job);
+    let mut outcomes = Vec::new();
+
+    for (Queued { index, item }, source, target) in items {
+        if let Err(error) = job.check(None) {
+            outcomes.push(ItemReport::stopped(
+                index,
+                item.from,
+                Some(item.to),
+                error,
+                false,
+            ));
+            return (outcomes, true);
+        }
+
+        let mut uploading = false;
+        let result = async {
+            let workspace = Workspace::new("archive-copy")?;
+            let copy = workspace.child(&staging::leaf_name(&target, "item"));
+            let extract_job = job.clone();
+            let extracted = copy.clone();
+            jobs::blocking(move || {
+                source.extract_each(
+                    &extracted,
+                    false,
+                    None,
+                    |output| extract_job.checkpoint(Some(output)),
+                    |_| extract_job.checkpoint(None),
+                )
+            })
+            .await?;
+            uploading = true;
+            remotes
+                .upload_with(&copy, target, item.overwrite, item.symlink_mode, &ctl)
+                .await
+        }
+        .await;
+
+        let affected = result.is_err() && uploading;
         let (outcome, stopped) = report::outcome(index, item.from, Some(item.to), result, affected);
         job.ended(&outcome);
         outcomes.push(outcome);

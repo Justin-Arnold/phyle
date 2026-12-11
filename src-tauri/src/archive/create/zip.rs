@@ -10,7 +10,7 @@ use zip::write::FileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 use super::{PackOptions, Sink, Writer};
-use crate::archive::entry::stored_name;
+use crate::archive::entry::{dos_stamp, stored_name};
 use crate::archive::error;
 use crate::archive::progress::Meter;
 use crate::archive::PackLevel;
@@ -41,6 +41,15 @@ impl ZipSink {
 
         if let Some(password) = password {
             options = options.with_deprecated_encryption(password.as_bytes());
+        }
+
+        if let Some(stamp) = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|since| dos_stamp(since.as_secs()))
+        {
+            options = options.last_modified_time(stamp);
         }
 
         options.unix_permissions(metadata.permissions().mode())

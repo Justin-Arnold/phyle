@@ -45,6 +45,7 @@ pub mod launch;
 pub mod location;
 pub mod model;
 pub mod network;
+pub mod opened;
 pub mod paths;
 pub mod preview;
 pub mod provider;
@@ -89,6 +90,9 @@ pub fn run() {
             if !db.owns_store() {
                 hand_off(&db);
             }
+            std::thread::Builder::new()
+                .name("phyle-sweep".into())
+                .spawn(opened::sweep)?;
             let handle = app.handle().clone();
             desktop::instance::listen(&db.handoff_socket(), move |token| {
                 let app = handle.clone();

@@ -1,3 +1,4 @@
+mod archived;
 mod local;
 mod remote;
 mod report;

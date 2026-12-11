@@ -12,36 +12,6 @@ use crate::archive::{PackFormat, PackLevel, PackOptions};
 use crate::error::{Error, ErrorKind, Result};
 use crate::paths;
 
-/// How each format is named and written.
-pub(super) trait Format {
-    /// The suffix an archive's name must end in.
-    fn suffix(self) -> &'static str;
-    /// The name errors use.
-    fn label(self) -> &'static str;
-}
-
-impl Format for PackFormat {
-    fn suffix(self) -> &'static str {
-        match self {
-            PackFormat::Zip => ".zip",
-            PackFormat::Tar => ".tar",
-            PackFormat::TarGz => ".tar.gz",
-            PackFormat::TarZst => ".tar.zst",
-            PackFormat::SevenZ => ".7z",
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            PackFormat::Zip => "Zip",
-            PackFormat::Tar => "Tar",
-            PackFormat::TarGz => "Tar.gz",
-            PackFormat::TarZst => "Tar.zst",
-            PackFormat::SevenZ => "7Z",
-        }
-    }
-}
-
 /// The `zip` flag for a compression level.
 pub(super) fn zip_level(level: PackLevel) -> &'static str {
     match level {
@@ -89,19 +59,13 @@ impl Sudo {
             .collect::<Result<Vec<_>>>()?;
         let destination = paths::expand(destination)?;
         let at = |error: Error| error.at(destination.to_string_lossy());
-        let name = destination
-            .file_name()
-            .and_then(OsStr::to_str)
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let suffix = options.format.suffix();
-
-        if !name.ends_with(suffix) {
+        if !options.format.names(&destination) {
             return Err(at(Error::new(
                 ErrorKind::InvalidPath,
                 format!(
-                    "{} archive names must end in {suffix}.",
-                    options.format.label()
+                    "{} archive names must end in {}.",
+                    options.format.label(),
+                    options.format.extension()
                 ),
             )));
         }
@@ -125,8 +89,9 @@ impl Sudo {
         })?;
         let folder = shared_folder(&sources)?;
 
-        if destination.exists() {
-            if destination.is_dir() {
+        // Checked as root: the user may not be able to see into `into`.
+        if self.exists(&destination)? {
+            if self.is_folder(&destination)? {
                 return Err(at(Error::new(
                     ErrorKind::TypeConflict,
                     "A folder already exists with that archive name.",
@@ -144,7 +109,7 @@ impl Sudo {
         self.exec(&Call::new("mkdir").args(["-p", "--"]).arg(into).about(into))?;
 
         let (program, flags, label) = match options.format {
-            PackFormat::Zip => ("zip", zip_flags(options), "zip"),
+            PackFormat::Zip => ("zip", zip_flags(options), PackFormat::Zip.label()),
             PackFormat::Tar => ("tar", vec![OsString::from("-cf")], PackFormat::Tar.label()),
             PackFormat::TarGz => (
                 "tar",
@@ -179,7 +144,7 @@ impl Sudo {
         }
         tool_result(&call, output)?;
 
-        if destination.exists() {
+        if self.exists(&destination)? {
             Ok(())
         } else {
             Err(at(Error::new(
@@ -200,6 +165,21 @@ impl Sudo {
         }
 
         let into = paths::expand(destination_directory)?;
+        let archives = paths
+            .iter()
+            .map(|path| paths::expand(path))
+            .collect::<Result<Vec<_>>>()?;
+        // Every archive is checked before anything is made.
+        if let Some(archive) = archives
+            .iter()
+            .find(|archive| PackFormat::from_path(archive) != Some(PackFormat::Zip))
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Elevated extraction currently supports only .zip archives.",
+            )
+            .at(archive.to_string_lossy()));
+        }
         self.exec(
             &Call::new("mkdir")
                 .args(["-p", "--"])
@@ -209,22 +189,8 @@ impl Sudo {
 
         let mut folders = Vec::new();
 
-        for path in paths {
-            let archive = paths::expand(path)?;
-            let is_zip = archive
-                .extension()
-                .and_then(OsStr::to_str)
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"));
-
-            if !is_zip {
-                return Err(Error::new(
-                    ErrorKind::InvalidInput,
-                    "Elevated extraction currently supports only .zip archives.",
-                )
-                .at(archive.to_string_lossy()));
-            }
-
-            let folder = extraction_folder(&into, &archive)?;
+        for archive in archives {
+            let folder = extraction_folder(&into, &archive, |candidate| self.exists(candidate))?;
             self.exec(&Call::new("mkdir").arg("--").arg(&folder).about(&folder))?;
 
             let unzip = Call::watched("unzip")
@@ -363,9 +329,14 @@ pub(super) fn shared_folder(sources: &[PathBuf]) -> Result<PathBuf> {
     Ok(folder.to_path_buf())
 }
 
-/// A folder in `into` named for `archive` that doesn't exist yet: the
-/// archive's cleaned stem, else `Archive`, then `… 2` up to `… 999`.
-pub(super) fn extraction_folder(into: &Path, archive: &Path) -> Result<PathBuf> {
+/// A folder in `into` named for `archive` that `taken` says doesn't exist
+/// yet: the archive's cleaned stem, else `Archive`, then `… 2` up to
+/// `… 999`. Run as root, `taken` looks as root.
+pub(super) fn extraction_folder(
+    into: &Path,
+    archive: &Path,
+    mut taken: impl FnMut(&Path) -> Result<bool>,
+) -> Result<PathBuf> {
     let stem = archive
         .file_stem()
         .and_then(OsStr::to_str)
@@ -373,19 +344,20 @@ pub(super) fn extraction_folder(into: &Path, archive: &Path) -> Result<PathBuf> 
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "Archive".to_string());
 
-    (1..1000)
-        .map(|count| match count {
+    for count in 1..1000 {
+        let candidate = match count {
             1 => into.join(&stem),
             _ => into.join(format!("{stem} {count}")),
-        })
-        .find(|candidate| !candidate.exists())
-        .ok_or_else(|| {
-            Error::new(
-                ErrorKind::Io,
-                "Unable to choose a unique extraction folder.",
-            )
-            .at(into.to_string_lossy())
-        })
+        };
+        if !taken(&candidate)? {
+            return Ok(candidate);
+        }
+    }
+    Err(Error::new(
+        ErrorKind::Io,
+        "Unable to choose a unique extraction folder.",
+    )
+    .at(into.to_string_lossy()))
 }
 
 /// `name` with path separators and NULs replaced by `_`, then trimmed of

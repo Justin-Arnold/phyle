@@ -6,7 +6,7 @@ use std::fs;
 
 use rusqlite::Connection;
 
-use super::{count_rows, fresh, job, raw, status_of, user_version, write_job, Scratch};
+use super::{count_rows, fresh, job, raw, reopen, status_of, user_version, write_job, Scratch};
 use crate::db::journal::KEPT_FINISHED;
 use crate::db::schema::UPGRADES;
 use crate::db::{Db, ItemPhase, ItemRow, JournalKind, LogLine};
@@ -140,7 +140,7 @@ fn how_far_each_item_got_comes_back_with_the_interrupted_job() {
             .expect("write phases");
     }
 
-    let store = fresh(&scratch);
+    let store = reopen(&scratch);
     let jobs = store.interrupted_jobs().expect("list interrupted jobs");
 
     let items = &jobs[0].items;
@@ -159,7 +159,7 @@ fn dismissing_an_interrupted_job_keeps_it_in_the_log_only() {
         write_job(&store, "copy-gone", "running");
         store
     });
-    let store = fresh(&scratch);
+    let store = reopen(&scratch);
     let mut writer = store.journal_writer().expect("writer");
 
     writer
@@ -181,7 +181,7 @@ fn pruning_keeps_the_newest_finished_and_every_undismissed_interrupted_job() {
         write_job(&store, "copy-cut-short", "running");
         store
     });
-    let store = fresh(&scratch);
+    let store = reopen(&scratch);
     let mut writer = store.journal_writer().expect("writer");
 
     writer

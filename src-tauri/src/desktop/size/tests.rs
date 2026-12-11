@@ -152,7 +152,7 @@ fn a_folder_given_twice_is_counted_once() {
 }
 
 #[test]
-fn a_single_linked_file_given_twice_or_inside_a_given_folder_is_counted_twice() {
+fn a_file_given_twice_or_inside_a_given_folder_is_counted_once() {
     let root = test_root("file-twice");
     let folder = root.join("folder");
     let file = folder.join("a.txt");
@@ -160,13 +160,25 @@ fn a_single_linked_file_given_twice_or_inside_a_given_folder_is_counted_twice() 
     fs::write(&file, vec![0_u8; 7]).expect("write file");
 
     let twice = measure(vec![file.clone(), file.clone()]);
-    assert_eq!(twice.files, 2);
-    assert_eq!(twice.logical_bytes, 14);
+    assert_eq!(twice.files, 1);
+    assert_eq!(twice.logical_bytes, 7);
 
-    let nested = measure(vec![folder.clone(), file.clone()]);
-    assert_eq!(nested.directories, 1);
-    assert_eq!(nested.files, 2);
-    assert_eq!(nested.logical_bytes, 14);
+    for roots in [
+        vec![folder.clone(), file.clone()],
+        vec![file.clone(), folder.clone()],
+    ] {
+        let nested = measure(roots);
+        assert_eq!(nested.directories, 1);
+        assert_eq!(nested.files, 1);
+        assert_eq!(nested.logical_bytes, 7);
+    }
+
+    // A sibling whose name only starts the same is its own root.
+    let beside = root.join("folder2");
+    fs::write(&beside, vec![0_u8; 3]).expect("write sibling");
+    let both = measure(vec![folder.clone(), beside]);
+    assert_eq!(both.files, 2);
+    assert_eq!(both.logical_bytes, 10);
 
     cleanup(&root);
 }
@@ -263,12 +275,17 @@ fn progress_is_reported_at_the_start_after_each_entry_and_at_the_end() {
     fs::create_dir_all(root.join("sub")).expect("create sub");
     fs::write(root.join("sub/a.txt"), vec![0_u8; 4]).expect("write a");
     fs::write(root.join("b.txt"), vec![0_u8; 6]).expect("write b");
+    let missing = PathBuf::from(format!("{}-missing", root.display()));
     let mut reports = Vec::new();
     let mut entry_reports = Vec::new();
 
     walk(
         &JobCtx::detached(Jobs::default(), None),
-        vec![root.clone(), root.join("missing")],
+        // A missing root beside the first still counts as an entry.
+        vec![
+            root.clone(),
+            PathBuf::from(format!("{}-missing", root.display())),
+        ],
         |tally, at| {
             reports.push((
                 tally.entries,
@@ -289,7 +306,7 @@ fn progress_is_reported_at_the_start_after_each_entry_and_at_the_end() {
         vec![1, 2, 3, 4, 5]
     );
     assert_eq!(entry_reports[0].1, root);
-    assert_eq!(entry_reports[4].1, root.join("missing"));
+    assert_eq!(entry_reports[4].1, missing);
 
     cleanup(&root);
 }
@@ -395,5 +412,40 @@ fn a_size_result_serializes_with_camel_case_counts() {
             "symlinks": 5,
             "skipped": 6,
         })
+    );
+}
+
+#[test]
+fn remote_roots_inside_others_on_the_same_remote_are_dropped() {
+    let at = |remote: &str, inner: &str| RemoteRef {
+        remote: remote.to_string(),
+        inner: inner.to_string(),
+    };
+    let inside = |inner: &RemoteRef, outer: &RemoteRef| {
+        inner.remote == outer.remote && Path::new(&inner.inner).starts_with(&outer.inner)
+    };
+
+    let kept = outermost(
+        vec![
+            at("nas", "music/a.flac"),
+            at("nas", "music"),
+            at("nas", "musicals"),
+            at("box", "music"),
+            at("nas", "music"),
+        ],
+        inside,
+    );
+    assert_eq!(
+        kept,
+        vec![
+            at("nas", "music"),
+            at("nas", "musicals"),
+            at("box", "music")
+        ]
+    );
+    assert_eq!(
+        outermost(vec![at("nas", "a"), at("nas", "")], inside),
+        vec![at("nas", "")],
+        "the remote's top holds everything on it"
     );
 }

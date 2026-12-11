@@ -139,23 +139,6 @@ impl Block {
             .map(|name| format!("/dev/{name}"))
             .collect()
     }
-
-    /// The name, then the name without a trailing partition number (and a
-    /// `p` before it), sorted: `nvme0n1p2` gives `nvme0n1` and `nvme0n1p2`.
-    pub fn with_disk_name(&self) -> Vec<String> {
-        let mut names = vec![self.name.clone()];
-        let base = self
-            .name
-            .trim_end_matches(|character: char| character.is_ascii_digit());
-
-        if base != self.name && !base.is_empty() {
-            names.push(base.trim_end_matches('p').to_string());
-        }
-
-        names.sort();
-        names.dedup();
-        names
-    }
 }
 
 /// The first cleartext device unlocked from `device`.
@@ -213,11 +196,7 @@ pub fn is_removable_source(source: &str) -> bool {
     };
     let block = Block::named(name);
 
-    block.is_usb()
-        || block
-            .with_disk_name()
-            .into_iter()
-            .any(|name| Block::named(name).is_removable())
+    block.is_usb() || block.is_removable() || block.disk().is_some_and(|disk| disk.is_removable())
 }
 
 /// What udev recorded about a device: its `E:` properties.

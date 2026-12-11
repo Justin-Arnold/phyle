@@ -130,14 +130,19 @@ fn desktop_comments_blank_lines_and_surrounding_spaces_are_ignored() {
 }
 
 #[test]
-fn desktop_keys_with_spaces_around_the_equals_sign_are_not_recognised() {
+fn desktop_keys_with_spaces_around_the_equals_sign_are_read() {
     assert_eq!(
         parse("[Desktop Entry]\nName = Spaced\nExec=editor\n")
             .expect("desktop entry")
             .name,
-        "org.example.Editor"
+        "Spaced"
     );
-    assert!(parse("[Desktop Entry]\nName=Editor\nExec = editor\n").is_none());
+    assert_eq!(
+        parse("[Desktop Entry]\nName=Editor\nExec = editor %f\n")
+            .expect("a spaced Exec")
+            .exec_line,
+        "editor %f"
+    );
 }
 
 #[test]

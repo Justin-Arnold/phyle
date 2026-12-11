@@ -31,17 +31,20 @@ fn a_default_app_is_saved_trimmed_and_survives_reopening() {
 }
 
 #[test]
-fn reading_a_default_app_does_not_trim_the_key() {
+fn reading_a_default_app_trims_the_key() {
     let scratch = Scratch::new("open-with-read-untrimmed");
     let store = fresh(&scratch);
     store
         .set_default_app("ext:txt", "editor.desktop", "Editor")
         .expect("save default");
 
-    assert!(store
-        .default_app(" ext:txt ")
-        .expect("read padded key")
-        .is_none());
+    assert_eq!(
+        store
+            .default_app(" ext:txt ")
+            .expect("read padded key")
+            .map(|app| app.app_id),
+        Some("editor.desktop".to_string())
+    );
 }
 
 #[test]

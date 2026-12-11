@@ -21,6 +21,24 @@ impl Scratch {
         Self(path)
     }
 
+    /// Whether a folder here can be given setgid. The Nix build's sandbox
+    /// refuses setuid and setgid bits, so tests of them check this first.
+    pub(crate) fn takes_setgid(&self) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+
+        let probe = self.0.join(".setgid-probe");
+        fs::create_dir_all(&probe).expect("create probe folder");
+        let taken = fs::set_permissions(&probe, fs::Permissions::from_mode(0o2775)).is_ok()
+            && fs::metadata(&probe).is_ok_and(|meta| meta.permissions().mode() & 0o2000 != 0);
+        let _ = fs::remove_dir(&probe);
+        if !taken {
+            eprintln!(
+                "setgid can't be set here, as in the Nix build's sandbox; checking without it"
+            );
+        }
+        taken
+    }
+
     /// `path` as the string the operations under test take.
     pub(crate) fn text(path: &Path) -> String {
         path.to_string_lossy().into_owned()

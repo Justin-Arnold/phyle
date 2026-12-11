@@ -122,6 +122,17 @@ fn search_follows_each_read_bit() {
 }
 
 #[test]
+fn a_file_below_takes_execute_only_when_it_had_some_and_never_special_bits() {
+    assert_eq!(Mode(0o755).for_file(false), 0o644);
+    assert_eq!(Mode(0o755).for_file(true), 0o755);
+    assert_eq!(Mode(0o2775).for_file(false), 0o664);
+    assert_eq!(Mode(0o2775).for_file(true), 0o775);
+    assert_eq!(Mode(0o4755).for_file(true), 0o755);
+    assert_eq!(Mode(0o1777).for_file(false), 0o666);
+    assert_eq!(Mode(0o644).for_file(true), 0o644);
+}
+
+#[test]
 fn recursive_chmod_gives_folders_search_wherever_read_is_set() {
     assert_eq!(Mode(0o644).searchable(), 0o755);
     assert_eq!(Mode(0o600).searchable(), 0o700);

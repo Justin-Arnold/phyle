@@ -78,7 +78,10 @@ export const useLibrary = defineStore('library', () => {
     );
   }
 
-  /** Adds `path` to a group, at `index` when given, else at its end. Names it after the folder. */
+  /**
+   * Adds `path` to a group, at `index` when given, else at its end. Names it after the folder.
+   * A folder already saved in another group moves to this one: a folder is saved once.
+   */
   async function addFavorite(path: string, groupId: string = DEFAULT_GROUP_ID, index?: number): Promise<void> {
     if (favorites.value.some((favorite) => favorite.path === path && favorite.groupId === groupId)) {
       notices.show(`${quoted(nameOf(path) || path)} is already in that group.`);
@@ -86,9 +89,10 @@ export const useLibrary = defineStore('library', () => {
     }
     try {
       const added = await call(commands.favoriteAdd({ groupId, path, name: nameOf(path) || path }));
-      favorites.value = [...favorites.value, added];
-      if (index !== undefined) {
-        favorites.value = await call(commands.favoriteMove(added.id, groupId, index));
+      favorites.value = [...favorites.value.filter((favorite) => favorite.id !== added.id), added];
+      if (index !== undefined || added.groupId !== groupId) {
+        const end = favorites.value.filter((favorite) => favorite.groupId === groupId && favorite.id !== added.id).length;
+        favorites.value = await call(commands.favoriteMove(added.id, groupId, index ?? end));
       }
     } catch (failure) {
       notices.failed('Couldn’t add the favourite', failure);

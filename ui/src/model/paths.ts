@@ -96,8 +96,9 @@ export function formatLocation(location: Location): string {
     case 'local':
       return tidyLocal(location.path);
     case 'archive':
-      // Like the backend, an inner path that climbs out with `..` names the root.
-      return `${ARCHIVE_SCHEME}${percentEncode(tidyLocal(location.file))}${ARCHIVE_SEPARATOR}${tidyInner(location.inner) ?? ''}`;
+      // Like the backend, an inner path that climbs out with `..` is written
+      // as it is, which `parseLocation` refuses, never as the archive's root.
+      return `${ARCHIVE_SCHEME}${percentEncode(tidyLocal(location.file))}${ARCHIVE_SEPARATOR}${tidyInner(location.inner) ?? location.inner}`;
     case 'remote':
       return `${REMOTE_SCHEME}${location.remoteId}/${trimRemotePath(location.path)}`;
   }

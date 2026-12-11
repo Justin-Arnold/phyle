@@ -88,6 +88,7 @@ fn hidden_files_excluded_by_default() {
         &Options {
             include_hidden: true,
             max_depth: 64,
+            compare_contents: false,
         },
     );
     assert_eq!(status_of(&hidden_on, ".secret"), Some("only_left"));
@@ -308,6 +309,7 @@ fn compare_stops_descending_past_max_depth() {
             &Options {
                 include_hidden: false,
                 max_depth,
+                compare_contents: false,
             },
         );
         (
@@ -341,7 +343,7 @@ fn compare_stops_descending_past_max_depth() {
 }
 
 #[test]
-fn compare_rejects_files_missing_paths_symlinked_roots_and_non_local_paths() {
+fn compare_rejects_files_missing_paths_and_non_local_paths_but_follows_a_linked_root() {
     let (root, left, right) = compare_root("errors");
     fs::write(root.join("file.txt"), "file").expect("file");
     std::os::unix::fs::symlink(&left, root.join("left-link")).expect("folder symlink");
@@ -357,8 +359,10 @@ fn compare_rejects_files_missing_paths_symlinked_roots_and_non_local_paths() {
         "Folder comparison requires a folder on each side."
     );
 
-    let link_error = run(&root.join("left-link").to_string_lossy(), &right_str);
-    assert_eq!(link_error.kind, ErrorKind::NotAFolder);
+    fs::write(left.join("same.txt"), "x").expect("left file");
+    fs::write(right.join("other.txt"), "x").expect("right file");
+    let linked = compare_paths(&root.join("left-link"), &right, &Options::default());
+    assert_eq!((linked.only_left, linked.only_right), (1, 1));
 
     let missing_error = run(&root.join("missing").to_string_lossy(), &right_str);
     assert_eq!(missing_error.kind, ErrorKind::Io);
@@ -384,6 +388,60 @@ fn compare_rejects_files_missing_paths_symlinked_roots_and_non_local_paths() {
         );
         assert_eq!(error.path, None);
     }
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn compare_contents_reads_files_that_look_the_same() {
+    let (root, left, right) = compare_root("contents");
+    for (name, left_text, right_text) in [
+        ("same.txt", "abcd", "abcd"),
+        ("swapped.txt", "abcd", "abdc"),
+    ] {
+        write_with_mtime(&left.join(name), left_text, 1_700_000_000);
+        write_with_mtime(&right.join(name), right_text, 1_700_000_000);
+    }
+    let big = vec![7_u8; 200 * 1024];
+    let mut changed = big.clone();
+    changed[150 * 1024] = 8;
+    fs::write(left.join("big.bin"), &big).unwrap();
+    fs::write(right.join("big.bin"), &changed).unwrap();
+    fs::write(left.join("big-same.bin"), &big).unwrap();
+    fs::write(right.join("big-same.bin"), &big).unwrap();
+    for name in ["big.bin", "big-same.bin"] {
+        set_mtime(&left.join(name), 1_700_000_000);
+        set_mtime(&right.join(name), 1_700_000_000);
+    }
+    // Links of the same length, made in the same moment, to different places.
+    std::os::unix::fs::symlink("a.txt", left.join("link")).unwrap();
+    std::os::unix::fs::symlink("b.txt", right.join("link")).unwrap();
+
+    let by_metadata = compare_paths(&left, &right, &Options::default());
+    assert_eq!(
+        by_metadata.differing, 0,
+        "same sizes and times look the same"
+    );
+
+    let options = Options {
+        compare_contents: true,
+        ..Options::default()
+    };
+    let by_contents = compare_paths(&left, &right, &options);
+    let differs = by_contents
+        .entries
+        .iter()
+        .map(|entry| (entry.relative_path.as_str(), entry.status))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        differs,
+        [
+            ("big.bin", Status::Differs),
+            ("link", Status::Differs),
+            ("swapped.txt", Status::Differs)
+        ]
+    );
+    assert_eq!(by_contents.identical, 2);
 
     let _ = fs::remove_dir_all(&root);
 }

@@ -133,14 +133,50 @@ pub(super) struct Endpoint {
     pub token: String,
 }
 
+/// An archive file's size and modified time, which tell whether copies made
+/// from it are still what it holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Stamp(u64, Option<std::time::SystemTime>);
+
+impl Stamp {
+    pub(super) fn of(archive: &Path) -> Result<Self> {
+        let metadata = fs::metadata(archive)
+            .map_err(|error| Error::io("Unable to read archive metadata", archive, error))?;
+        Ok(Self(metadata.len(), metadata.modified().ok()))
+    }
+}
+
 /// The media server. Clones share the same server and files.
 #[derive(Clone, Default)]
 pub struct MediaServer {
     pub(super) endpoint: Arc<Mutex<Option<Endpoint>>>,
     pub(super) registry: Arc<Mutex<Registry>>,
+    /// Copies of files inside archives, by the entry's URI, with the stamp
+    /// of the archive they came from.
+    copies: Arc<Mutex<HashMap<String, (Stamp, PathBuf)>>>,
 }
 
 impl MediaServer {
+    /// The copy kept for the archive entry `key`, while it's there and its
+    /// archive is as `stamp` says.
+    pub(super) fn copy_of(&self, key: &str, stamp: &Stamp) -> Option<PathBuf> {
+        let copies = self.copies.lock().ok()?;
+        let (kept, path) = copies.get(key)?;
+        (kept == stamp && path.is_file()).then(|| path.clone())
+    }
+
+    /// Keeps `path` as the copy of the archive entry `key`. At most
+    /// [`MAX_FILES`] are kept; the copies themselves stay on disk until the
+    /// next start clears them.
+    pub(super) fn keep_copy(&self, key: String, stamp: Stamp, path: PathBuf) {
+        if let Ok(mut copies) = self.copies.lock() {
+            if copies.len() >= MAX_FILES {
+                copies.clear();
+            }
+            copies.insert(key, (stamp, path));
+        }
+    }
+
     /// Registers `file` and returns its URL, starting the server if needed.
     /// A remote file must already be known to be a file.
     pub(super) fn publish(&self, file: MediaFile) -> Result<String> {

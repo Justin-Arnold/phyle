@@ -94,6 +94,5 @@ fn describe(entry: &tar::Entry<'_, Box<dyn Read>>, format: PackFormat) -> Result
         size: entry.size(),
         modified_at: header.mtime().ok(),
         mode: header.mode().ok(),
-        anti: false,
     })
 }

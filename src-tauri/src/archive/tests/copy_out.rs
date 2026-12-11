@@ -230,20 +230,15 @@ fn materialize_copies_one_entry_into_a_fresh_temp_folder() {
     for copy in [&first, &second] {
         assert_eq!(copy.file_name(), Some(OsStr::new("report.txt")));
         let parent = copy.parent().expect("materialized parent");
+        let own = parent.parent().expect("this Phyle's folder");
         assert_eq!(
-            parent.parent(),
+            own.parent(),
             Some(std::env::temp_dir().join("phyle-archive-open").as_path())
         );
-        let parent_name = parent
-            .file_name()
-            .expect("materialized folder name")
-            .to_string_lossy()
-            .into_owned();
-        let (pid, nanos) = parent_name
-            .split_once('-')
-            .expect("folder name is pid-nanos");
+        let own_name = own.file_name().unwrap().to_string_lossy().into_owned();
+        let (pid, start) = own_name.split_once('-').expect("named pid-start");
         assert_eq!(pid, std::process::id().to_string());
-        assert!(nanos.parse::<u128>().is_ok(), "{parent_name}");
+        assert!(start.parse::<u64>().is_ok(), "{own_name}");
         assert_eq!(
             fs::read_to_string(copy).expect("read materialized copy"),
             "quarterly"
@@ -322,7 +317,7 @@ fn materialize_refuses_folders_missing_entries_and_the_root() {
 }
 
 #[test]
-fn copying_one_zip_entry_out_does_not_restore_its_permission_bits() {
+fn copying_one_zip_entry_out_keeps_its_permission_bits() {
     let root = test_root("zip-entry-permissions");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).expect("create test root");
@@ -342,9 +337,7 @@ fn copying_one_zip_entry_out_does_not_restore_its_permission_bits() {
         .extract_to(&copied, false)
         .expect("copy entry out");
 
-    let mode = file_mode(&copied);
-    assert_ne!(mode, 0o750);
-    assert_eq!(mode & 0o111, 0, "execute bits are dropped: {mode:o}");
+    assert_eq!(file_mode(&copied), 0o750);
 
     let _ = fs::remove_dir_all(&root);
 }

@@ -1,5 +1,6 @@
 //! Media previews: a whole media file read into memory (up to 128 MiB), or a
-//! URL on the local media server that streams it with range requests.
+//! URL on the local media server that streams it with range requests. A
+//! file inside an archive is read from it, or for streaming copied out once.
 
 mod http;
 mod mime;
@@ -7,8 +8,9 @@ mod remote;
 mod server;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use crate::archive::ArchiveRef;
 use crate::error::{Error, ErrorKind, Result};
 use crate::jobs;
 use crate::paths;
@@ -22,6 +24,9 @@ use server::MediaFile;
 
 /// The most a media preview reads.
 const BYTES_MAX: u64 = 128 * 1024 * 1024;
+
+/// The largest file inside an archive that is copied out to be streamed.
+const COPY_MAX: u64 = 1024 * 1024 * 1024;
 
 /// A whole media file, up to `max_bytes` (128 MiB by default).
 pub async fn bytes(remotes: &Remotes, path: String, max_bytes: Option<u64>) -> Result<Vec<u8>> {
@@ -40,13 +45,27 @@ pub async fn bytes(remotes: &Remotes, path: String, max_bytes: Option<u64>) -> R
         return Ok(head.bytes);
     }
 
+    if let Some(entry) = ArchiveRef::parse(&path) {
+        let (bytes, truncated) = jobs::blocking(move || entry.read_head(limit(requested))).await?;
+        if truncated {
+            return Err(too_large(path));
+        }
+        return Ok(bytes);
+    }
+
     jobs::blocking(move || read_whole(&path, requested)).await
 }
 
 /// A `http://127.0.0.1` URL the webview can stream `path` from. A file on a
 /// remote is read through the remote's provider as it's played, or in place
-/// when the remote is a folder on this machine.
+/// when the remote is a folder on this machine. A file inside an archive is
+/// copied out the first time and streamed from the copy.
 pub async fn stream_url(server: &MediaServer, remotes: &Remotes, path: String) -> Result<String> {
+    if let Some(entry) = ArchiveRef::parse(&path) {
+        let copy = archive_copy(server, entry).await?;
+        return server.publish(MediaFile::local(copy));
+    }
+
     if let Some(remote) = RemoteRef::parse(&path) {
         let remote_id = remote.remote.clone();
         let at = provider::open_remote(remotes, remote.clone(), Role::Browse).await?;
@@ -67,6 +86,27 @@ pub async fn stream_url(server: &MediaServer, remotes: &Remotes, path: String) -
     }
 
     server.publish(MediaFile::local(paths::expand(&path)?))
+}
+
+/// The copy of the file `entry` names, made once and kept while the archive
+/// is unchanged. A file over [`COPY_MAX`] is refused.
+async fn archive_copy(server: &MediaServer, entry: ArchiveRef) -> Result<PathBuf> {
+    let key = entry.uri();
+    let stamp = server::Stamp::of(entry.file())?;
+    if let Some(copy) = server.copy_of(&key, &stamp) {
+        return Ok(copy);
+    }
+
+    let copy = jobs::blocking(move || {
+        let details = entry.details()?;
+        if details.size.unwrap_or(0) > COPY_MAX {
+            return Err(too_large(entry.uri()));
+        }
+        entry.materialize()
+    })
+    .await?;
+    server.keep_copy(key, stamp, copy.clone());
+    Ok(copy)
 }
 
 /// The requested limit, kept between 1 MiB and 128 MiB.

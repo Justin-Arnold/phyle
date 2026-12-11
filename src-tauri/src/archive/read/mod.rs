@@ -96,9 +96,6 @@ pub(super) struct Item {
     modified_at: Option<u64>,
     /// The permission bits an unpacked file gets.
     pub(super) mode: Option<u32>,
-    /// Whether this is a 7z anti-item, which marks a deletion and holds
-    /// nothing.
-    anti: bool,
 }
 
 impl Item {
@@ -112,23 +109,14 @@ impl Item {
         }
     }
 
-    /// The entry as a listing shows it; anti-items and nameless entries are
-    /// left out.
+    /// The entry as a listing shows it; nameless entries are left out.
     pub(super) fn listed(&self) -> Result<Option<Info>> {
-        if self.anti {
-            return Ok(None);
-        }
-
         Ok(self.path()?.map(|path| self.info(path)))
     }
 
     /// The entry as it can be extracted: a file or folder. Links and other
     /// kinds are refused.
     pub(super) fn extractable(&self) -> Result<Option<Info>> {
-        if self.anti {
-            return Ok(None);
-        }
-
         // A zip refuses a link by its stored name, before its path is read.
         if self.format == PackFormat::Zip && self.kind == EntryKind::Symlink {
             return Err(error::link_entry(&self.stored));
@@ -167,6 +155,9 @@ impl Item {
             .at(archive.to_string_lossy().into_owned()));
         }
 
+        // Browsing refuses any `..`; the zip library only one that climbs
+        // out, so `a/../b` would land as `b`. Unpacking refuses it too.
+        self.path()?;
         let relative = self
             .enclosed
             .clone()

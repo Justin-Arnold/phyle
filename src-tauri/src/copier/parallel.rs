@@ -17,7 +17,7 @@ use super::stage::{unstaged, StagedReplace};
 use super::symlink::copy_link;
 use super::walk::{make_folder, Walk};
 use super::{is_cancel, settle, CopyItem, Placing, Symlinks};
-use crate::error::{Error, ErrorKind, Result};
+use crate::error::{Error, Result};
 use crate::model::Progress;
 use crate::paths;
 
@@ -278,11 +278,9 @@ where
     pool.run(workers, total_bytes, &checkpoint, &report);
 
     let mut file_failures = pool.failures.into_inner().expect("copy failures lock");
-    if file_failures.iter().any(is_cancel) {
-        return Err(Error::new(
-            ErrorKind::Cancelled,
-            "The file operation was cancelled.",
-        ));
+    // The cancel the workers caught, with the path it stopped at.
+    if let Some(index) = file_failures.iter().position(is_cancel) {
+        return Err(file_failures.swap_remove(index));
     }
 
     failures.append(&mut file_failures);

@@ -78,6 +78,5 @@ fn describe(entry: &ZipFile<'_>) -> Item {
         size: entry.size(),
         modified_at: dos_seconds(entry.last_modified()),
         mode: entry.unix_mode(),
-        anti: false,
     }
 }

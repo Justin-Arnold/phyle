@@ -20,6 +20,8 @@ interface Call {
 const DOCS = '/home/test/docs';
 const LOCKED = '/root/notes.txt';
 const SUDO_PASSWORD = 'secret';
+/** A folder on a remote that's a folder on this machine. */
+const SHARED = 'remote://share/photos';
 
 let calls: Call[];
 /** Each item's mode, by path. */
@@ -85,6 +87,7 @@ beforeEach(() => {
     [DOCS, 0o755],
     [LOCKED, 0o644],
     ['remote://nas/song.flac', 0o644],
+    [SHARED, 0o755],
   ]);
   denied = new Set([LOCKED]);
   drives = [];
@@ -97,7 +100,7 @@ beforeEach(() => {
         const mode = modes.get(path) ?? 0o644;
         return {
           path,
-          kind: path === DOCS ? 'directory' : 'file',
+          kind: path === DOCS || path === SHARED ? 'directory' : 'file',
           size: null,
           modifiedAt: null,
           createdAt: null,
@@ -284,5 +287,64 @@ describe('the Permissions dialog', () => {
     await click(box('Group can write'));
     await click(buttonNamed('Apply'));
     await expect.poll(() => callsOf('entry_chmod')).toEqual([{ path: 'remote://nas/song.flac', mode: 0o664, recursive: false, sudoPassword: null }]);
+  });
+
+  it('offers everything inside and sudo on a remote that is a folder on this machine', async () => {
+    drives = [
+      {
+        name: 'Share',
+        path: 'remote://share/',
+        devicePath: null,
+        detail: 'Folder',
+        isRemovable: false,
+        isMounted: true,
+        isEncrypted: false,
+        needsUnlock: false,
+        capabilities: { hasPosixPermissions: true, isMountBacked: true },
+        health: { status: 'connected', message: null, checkedAt: 1 },
+      },
+    ];
+    denied.add(SHARED);
+    await useDrives().refresh();
+    void usePermissions().open(entryAt(SHARED, 'directory'));
+    await expect.poll(() => octal()?.value).toBe('755');
+    const inside = [...(permissionsDialog()?.querySelectorAll('label') ?? [])].find((each) => each.textContent?.includes('Change everything inside too'));
+    await click(inside?.querySelector('input'));
+    await click(buttonNamed('Apply'));
+
+    await expect.poll(() => dialogTitled('Administrator password')).not.toBeNull();
+    await expect.poll(() => (document.activeElement as HTMLInputElement | null)?.type).toBe('password');
+    await userEvent.keyboard(`${SUDO_PASSWORD}{Enter}`);
+    await expect.poll(permissionsDialog).toBeNull();
+    expect(callsOf('entry_chmod')).toEqual([
+      { path: SHARED, mode: 0o755, recursive: true, sudoPassword: null },
+      { path: SHARED, mode: 0o755, recursive: true, sudoPassword: SUDO_PASSWORD },
+    ]);
+  });
+
+  it('offers neither on a remote with Unix permissions that is elsewhere', async () => {
+    drives = [
+      {
+        name: 'NAS',
+        path: 'remote://nas/',
+        devicePath: null,
+        detail: 'SFTP',
+        isRemovable: false,
+        isMounted: true,
+        isEncrypted: false,
+        needsUnlock: false,
+        capabilities: { hasPosixPermissions: true, isMountBacked: false },
+        health: { status: 'connected', message: null, checkedAt: 1 },
+      },
+    ];
+    denied.add('remote://nas/song.flac');
+    await useDrives().refresh();
+    void usePermissions().open(entryAt('remote://nas/song.flac', 'file'));
+    await expect.poll(() => octal()?.value).toBe('644');
+    await click(box('Group can write'));
+    await click(buttonNamed('Apply'));
+    await expect.poll(() => permissionsDialog()?.querySelector('[role=alert]')?.textContent?.trim()).toBe('Operation not permitted (os error 1)');
+    expect(dialogTitled('Administrator password')).toBeNull();
+    expect(callsOf('entry_chmod')).toHaveLength(1);
   });
 });

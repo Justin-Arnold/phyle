@@ -126,7 +126,8 @@ impl MountTable {
     }
 
     /// The source of the mount whose point is the longest whole-component
-    /// prefix of `target`; the first listed wins a tie.
+    /// prefix of `target`. Of two mounts on one point, the later, on top,
+    /// is the one in effect.
     pub fn source_under(&self, target: &Path) -> Option<String> {
         let target = target.to_string_lossy();
         let mut best: Option<(usize, &str)> = None;
@@ -137,7 +138,7 @@ impl MountTable {
             };
 
             if is_under(&target, &mount.point)
-                && best.is_none_or(|(length, _)| mount.point.len() > length)
+                && best.is_none_or(|(length, _)| mount.point.len() >= length)
             {
                 best = Some((mount.point.len(), source));
             }

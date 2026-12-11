@@ -141,3 +141,63 @@ fn text_preview_errors_for_missing_files_folders_and_archive_entries() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+/// Packs `files` from `root` into `name` there, in `format`.
+fn packed(root: &Path, name: &str, format: crate::archive::PackFormat, files: &[&str]) -> PathBuf {
+    let archive = root.join(name);
+    let sources = files
+        .iter()
+        .map(|file| path_str(&root.join(file)))
+        .collect::<Vec<_>>();
+    crate::archive::pack(
+        &sources,
+        &path_str(&archive),
+        true,
+        &crate::archive::PackOptions {
+            format,
+            ..Default::default()
+        },
+        |_| {},
+        || false,
+    )
+    .expect("pack the archive");
+    archive
+}
+
+#[test]
+fn text_preview_reads_a_file_inside_a_zip_tar_gz_or_7z_up_to_the_limit() {
+    use crate::archive::PackFormat;
+
+    let root = temp_root("text-archive");
+    fs::write(root.join("notes.txt"), "hello archive\n").expect("write notes");
+    fs::write(root.join("big.txt"), vec![b'b'; 5000]).expect("write big");
+    let remotes = Remotes::default();
+    let preview = |archive: &Path, inner: &str| {
+        tauri::async_runtime::block_on(text(
+            &remotes,
+            format!("archive://{}!/{inner}", path_str(archive)),
+            Some(4096),
+        ))
+    };
+
+    for (format, name) in [
+        (PackFormat::Zip, "bundle.zip"),
+        (PackFormat::TarGz, "bundle.tar.gz"),
+        (PackFormat::SevenZ, "bundle.7z"),
+    ] {
+        let archive = packed(&root, name, format, &["notes.txt", "big.txt"]);
+
+        let notes = preview(&archive, "notes.txt").expect("preview notes");
+        assert_eq!(notes.text, "hello archive\n", "{name}");
+        assert!(!notes.truncated, "{name}");
+
+        let big = preview(&archive, "big.txt").expect("preview big");
+        assert_eq!(big.bytes_read, 4096, "{name}");
+        assert!(big.truncated, "{name}");
+
+        let missing = preview(&archive, "gone.txt").expect_err("missing entry");
+        assert_eq!(missing.kind, ErrorKind::Missing, "{name}");
+    }
+
+    let _ = fs::remove_dir_all(&root);
+}

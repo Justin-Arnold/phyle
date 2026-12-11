@@ -91,6 +91,9 @@ pub async fn measure(job: &JobCtx, remotes: &Remotes, paths: Vec<String>) -> Res
     }
 
     let mut sizes = Sizes::default();
+    let remote = outermost(remote, |inner, outer| {
+        inner.remote == outer.remote && Path::new(&inner.inner).starts_with(&outer.inner)
+    });
 
     if !remote.is_empty() {
         let mut measured = Measured::default();
@@ -196,9 +199,26 @@ impl Seen {
     }
 }
 
+/// `roots` without any that is, or lies inside, another one, so nothing
+/// given twice or along with a folder holding it is counted twice.
+fn outermost<T>(roots: Vec<T>, inside: impl Fn(&T, &T) -> bool) -> Vec<T> {
+    let mut kept: Vec<T> = Vec::new();
+
+    for root in roots {
+        if kept.iter().any(|outer| inside(&root, outer)) {
+            continue;
+        }
+        kept.retain(|inner| !inside(inner, &root));
+        kept.push(root);
+    }
+
+    kept
+}
+
 /// Counts everything under `roots`, depth first, never following links. A
-/// folder met again is not counted again. `at_ends` hears the tally before
-/// the first entry and after the last; `after_entry` after each entry.
+/// root given twice, or inside another, is counted once, and so is a folder
+/// met again. `at_ends` hears the tally before the first entry and after
+/// the last; `after_entry` after each entry.
 fn walk(
     job: &JobCtx,
     roots: Vec<PathBuf>,
@@ -206,6 +226,7 @@ fn walk(
     mut after_entry: impl FnMut(&Tally, &Path),
 ) -> Result<Sizes> {
     let mut tally = Tally::default();
+    let roots = outermost(roots, |inner, outer| inner.starts_with(outer));
     let mut pending = roots.into_iter().rev().collect::<Vec<_>>();
     let mut seen = Seen::default();
 

@@ -21,7 +21,7 @@ pub(crate) use file::{read_capped, READ_BLOCK};
 pub(crate) enum Needle {
     /// The query as typed. `folded` holds it lowercased when case is ignored;
     /// a match is then found in the lowercased line, and its offsets are
-    /// offsets into that lowercased line.
+    /// taken back to the characters of the line it covers.
     Literal {
         text: String,
         folded: Option<String>,
@@ -62,12 +62,34 @@ impl Needle {
             } => line
                 .to_lowercase()
                 .find(folded.as_str())
-                .map(|start| (start, start + folded.len())),
+                .map(|start| unfolded(line, start, start + folded.len())),
             Self::Literal { text, folded: None } => line
                 .find(text.as_str())
                 .map(|start| (start, start + text.len())),
         }
     }
+}
+
+/// The bytes of `line` that bytes `start..end` of its lowercased form came
+/// from, widened to whole characters. Lowercasing can change a character's
+/// length: İ grows from two bytes to three, the Kelvin sign shrinks from
+/// three to one.
+fn unfolded(line: &str, start: usize, end: usize) -> (usize, usize) {
+    let mut folded = 0;
+    let mut from = None;
+
+    for (at, character) in line.char_indices() {
+        let next = folded + character.to_lowercase().map(char::len_utf8).sum::<usize>();
+        if from.is_none() && start < next {
+            from = Some(at);
+        }
+        if end <= next {
+            return (from.unwrap_or(at), at + character.len_utf8());
+        }
+        folded = next;
+    }
+
+    (from.unwrap_or(line.len()), line.len())
 }
 
 /// The best matching line of one file.

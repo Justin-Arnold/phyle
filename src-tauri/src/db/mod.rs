@@ -156,6 +156,7 @@ impl Db {
             journal::reconcile(conn)?;
         }
         bookmarks::seed_bookmarks(conn)?;
+        tags::drop_blank(conn)?;
         tags::load(conn)
     }
 

@@ -1139,3 +1139,66 @@ fn a_proxy_command_carries_the_connection_and_its_complaint_is_shown() {
         error.message
     );
 }
+
+#[test]
+fn a_search_follows_links_only_when_asked_and_never_round_a_loop() {
+    use std::os::unix::fs::symlink;
+
+    use crate::provider::At;
+    use crate::remote::{RemoteRef, Remotes};
+    use crate::search::fixtures::search_remote_at;
+    use crate::search::{Scope, SearchOptions};
+
+    let fixture = Fixture::start(Options::default());
+    let sftp: Arc<dyn Provider> = Arc::new(fixture.open_at("/data"));
+    let real = |path: &str| fixture.server.real(path);
+    fs::create_dir_all(real("/data/tree/sub")).unwrap();
+    fs::create_dir_all(real("/data/outside")).unwrap();
+    fs::write(real("/data/tree/a-needle.txt"), "x").unwrap();
+    fs::write(real("/data/tree/sub/b-needle.txt"), "x").unwrap();
+    fs::write(real("/data/outside/c-needle.txt"), "x").unwrap();
+    // A link back up the tree, one out of it, and one there back to itself.
+    symlink("..", real("/data/tree/sub/up")).unwrap();
+    symlink("../outside", real("/data/tree/out")).unwrap();
+    symlink("../outside", real("/data/outside/again")).unwrap();
+    let remotes = Remotes::default();
+    let found = |follow_symlinks: bool| {
+        let start = At::on(
+            sftp.clone(),
+            RemoteRef {
+                remote: "box".to_string(),
+                inner: "tree".to_string(),
+            },
+            &remotes,
+        );
+        let options = SearchOptions {
+            match_scope: Scope::Name,
+            follow_symlinks,
+            ..SearchOptions::default()
+        };
+        let mut paths = search_remote_at(&start, "remote://box/tree", "needle", options)
+            .unwrap()
+            .results
+            .into_iter()
+            .map(|hit| hit.path)
+            .collect::<Vec<_>>();
+        paths.sort();
+        paths
+    };
+
+    assert_eq!(
+        found(false),
+        [
+            "remote://box/tree/a-needle.txt",
+            "remote://box/tree/sub/b-needle.txt"
+        ]
+    );
+    assert_eq!(
+        found(true),
+        [
+            "remote://box/tree/a-needle.txt",
+            "remote://box/tree/out/c-needle.txt",
+            "remote://box/tree/sub/b-needle.txt"
+        ]
+    );
+}

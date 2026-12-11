@@ -196,7 +196,7 @@ describe('comparing', () => {
     expect(backend.callsOf('folders_compare')[0]).toEqual({
       left: LEFT,
       right: RIGHT,
-      options: { includeHidden: false, maxDepth: 64 },
+      options: { includeHidden: false, maxDepth: 64, compareContents: false },
     });
     expect(summary()).toBe('Copy 5 items (419 bytes plus 1 folder) to the right, replacing 2');
     const shown = compareWindow();
@@ -265,10 +265,17 @@ describe('comparing', () => {
     );
     hidden?.querySelector('input')?.click();
     await expect.poll(() => backend.callsOf('folders_compare').length).toBe(2);
-    expect(backend.callsOf('folders_compare')[1]?.options).toEqual({ includeHidden: true, maxDepth: 64 });
+    expect(backend.callsOf('folders_compare')[1]?.options).toEqual({ includeHidden: true, maxDepth: 64, compareContents: false });
     await userEvent.keyboard('{Control>}a{/Control}hidden');
     await expect.poll(rowPaths).toEqual(['.hidden']);
     expect(buttonNamed('Only left 4')).not.toBeNull();
+
+    const contents = [...document.querySelectorAll<HTMLLabelElement>('label')].find((label) =>
+      label.textContent?.includes('Compare contents'),
+    );
+    contents?.querySelector('input')?.click();
+    await expect.poll(() => backend.callsOf('folders_compare').length).toBe(3);
+    expect(backend.callsOf('folders_compare')[2]?.options).toEqual({ includeHidden: true, maxDepth: 64, compareContents: true });
   });
 
   it('renders at most 1,000 rows, says how many more, and says when the backend stopped early', async () => {

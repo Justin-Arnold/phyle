@@ -9,14 +9,18 @@ import PdfView from './PdfView.vue';
  * in Helvetica, with a correct cross-reference table. `extra` adds objects
  * after the pages and entries to the trailer.
  */
-function makePdf(texts: readonly string[], extra: { objects?: string[]; trailer?: string } = {}): ArrayBuffer {
+function makePdf(
+  texts: readonly string[],
+  extra: { objects?: string[]; trailer?: string; font?: string; show?: (text: string) => string } = {},
+): ArrayBuffer {
   const objects: string[] = [];
   const pageIds = texts.map((_, index) => 4 + index * 2);
   objects[1] = '<< /Type /Catalog /Pages 2 0 R >>';
   objects[2] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${texts.length} >>`;
-  objects[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
+  objects[3] = extra.font ?? '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
+  const show = extra.show ?? ((text: string) => `(${text}) Tj`);
   texts.forEach((text, index) => {
-    const content = `BT /F1 24 Tf 20 60 Td (${text}) Tj ET`;
+    const content = `BT /F1 24 Tf 20 60 Td ${show(text)} ET`;
     objects[4 + index * 2] =
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 150] ` +
       `/Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + index * 2} 0 R >>`;
@@ -158,6 +162,25 @@ describe('the PDF view', () => {
     await expect
       .poll(() => view.querySelector('[aria-label="Page 2"] mark[data-current]')?.textContent, { timeout: 5000 })
       .toBe('page 2');
+  });
+
+  it('reads text in a font that needs one of the bundled character maps', async () => {
+    // 日本 in a Japanese font that isn't embedded, its codes given through the
+    // UniJIS-UCS2-H character map, and its text through Adobe-Japan1-UCS2.
+    const japanese = makePdf(['<65E5672C> Tj'], {
+      font: '<< /Type /Font /Subtype /Type0 /BaseFont /MS-Mincho /Encoding /UniJIS-UCS2-H /DescendantFonts [6 0 R] >>',
+      show: (text) => text,
+      objects: [
+        '<< /Type /Font /Subtype /CIDFontType0 /BaseFont /MS-Mincho ' +
+          '/CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 2 >> /FontDescriptor 7 0 R >>',
+        '<< /Type /FontDescriptor /FontName /MS-Mincho /Flags 4 /FontBBox [0 -141 1000 859] ' +
+          '/ItalicAngle 0 /Ascent 859 /Descent -141 /CapHeight 700 /StemV 80 >>',
+      ],
+    });
+    const view = mount(japanese);
+    await expect.poll(() => searchField(view).disabled).toBe(false);
+    await userEvent.fill(searchField(view), '日本');
+    await expect.poll(() => liveText(view)).toBe('1 of 1');
   });
 
   it('says when nothing matches', async () => {

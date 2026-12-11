@@ -203,9 +203,11 @@ describe('formatLocation', () => {
     );
   });
 
-  it('tidies the inner path, and writes one that climbs out as the root', () => {
+  it('tidies the inner path, and writes one that climbs out as given, which no reader takes', () => {
     expect(formatLocation({ kind: 'archive', file: '/tmp/a.zip', inner: '/a//b/./c/' })).toBe('archive:///tmp/a.zip!/a/b/c');
-    expect(formatLocation({ kind: 'archive', file: '/tmp/a.zip', inner: '../escape' })).toBe('archive:///tmp/a.zip!/');
+    const climbing = formatLocation({ kind: 'archive', file: '/tmp/a.zip', inner: 'a/../b' });
+    expect(climbing).toBe('archive:///tmp/a.zip!/a/../b');
+    expect(parseLocation(climbing)).toBeNull();
   });
 
   it('writes remote roots with a trailing slash and other paths without', () => {

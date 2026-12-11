@@ -2,7 +2,7 @@
 //! and paths are tidied. Also the fixtures the move and group tests share.
 
 use super::{fresh, raw, read_meta, Scratch};
-use crate::db::bookmarks::{clean_path, id_for, name_for, Bookmark, SEEDED};
+use crate::db::bookmarks::{clean_path, name_for, Bookmark, SEEDED};
 use crate::db::{Db, NewBookmark};
 use crate::error::ErrorKind;
 
@@ -181,12 +181,23 @@ fn adding_a_bookmark_trims_the_path_and_fills_in_name_icon_and_group() {
     assert_eq!(added.color, None);
     assert_eq!(added.group_id, "favorites");
     assert_eq!(added.position, 4);
-    assert_eq!(added.id, id_for("/tmp/projects"));
     assert!(added.id.starts_with("bookmark-"));
+    let again = store
+        .add_bookmark(new_bookmark("/tmp/other"))
+        .expect("add another bookmark");
+    assert_ne!(again.id, added.id);
+    assert_eq!(again.id.len(), "bookmark-".len() + 16);
     assert!(added.created_at > 0);
     assert_eq!(
         positions_in(&store, "favorites"),
-        numbered(&["Home", "Desktop", "Documents", "Downloads", "projects"])
+        numbered(&[
+            "Home",
+            "Desktop",
+            "Documents",
+            "Downloads",
+            "projects",
+            "other"
+        ])
     );
 }
 
@@ -292,7 +303,7 @@ fn a_bookmark_of_only_slashes_saves_an_empty_path_named_home() {
 }
 
 #[test]
-fn a_bookmark_of_the_root_folder_is_named_home() {
+fn a_bookmark_of_the_root_folder_is_named_slash() {
     let scratch = Scratch::new("favorite-root");
     let store = fresh(&scratch);
 
@@ -301,14 +312,15 @@ fn a_bookmark_of_the_root_folder_is_named_home() {
         .expect("add root bookmark");
 
     assert_eq!(added.path, "/");
-    assert_eq!(added.name, "Home");
+    assert_eq!(added.name, "/");
 }
 
 #[test]
 fn bookmark_names_come_from_the_last_path_segment() {
     assert_eq!(name_for("~"), "Home");
     assert_eq!(name_for(""), "Home");
-    assert_eq!(name_for("/"), "Home");
+    assert_eq!(name_for("/"), "/");
+    assert_eq!(name_for("//"), "/");
     assert_eq!(name_for("~/Music"), "Music");
     assert_eq!(name_for("/tmp/projects/"), "projects");
     assert_eq!(name_for("relative/dir"), "dir");
@@ -396,7 +408,7 @@ fn removing_an_unknown_bookmark_changes_nothing() {
 }
 
 #[test]
-fn bookmarks_are_listed_in_group_id_order_not_group_position() {
+fn bookmarks_are_listed_in_group_position_order() {
     let scratch = Scratch::new("favorite-list-order");
     let store = fresh(&scratch);
     let work = store.add_group("Work".to_string()).expect("add group");
@@ -415,7 +427,7 @@ fn bookmarks_are_listed_in_group_id_order_not_group_position() {
 
     assert_eq!(
         names,
-        vec!["Work Files", "Home", "Desktop", "Documents", "Downloads"]
+        vec!["Home", "Desktop", "Documents", "Downloads", "Work Files"]
     );
 }
 

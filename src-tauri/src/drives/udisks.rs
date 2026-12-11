@@ -111,22 +111,20 @@ pub fn eject(device: &str) -> Result<Vec<String>> {
     let mut unmounted = std::collections::HashSet::new();
     for (mounted, _) in &mounts {
         if unmounted.insert(mountinfo::canonical_device(mounted)) {
-            Call::new("unmount the volume", device).run(["unmount", "-b", mounted])?;
+            Call::new("unmount the volume", mounted).run(["unmount", "-b", mounted])?;
         }
     }
 
     for encrypted in family.iter().filter(|member| block::is_encrypted(member)) {
         for cleartext in block::holders_of(encrypted) {
-            Call::new("lock the encrypted volume", device).run(["lock", "-b", &cleartext])?;
+            Call::new("lock the encrypted volume", encrypted).run(["lock", "-b", &cleartext])?;
         }
     }
 
     let disk = block::disk_of(device).unwrap_or_else(|| device.to_string());
-    let power_off = Call::new("power off the device", device);
-
-    match power_off.run(["power-off", "-b", &disk]) {
+    match Call::new("power off the device", &disk).run(["power-off", "-b", &disk]) {
         Ok(_) => Ok(points),
-        Err(error) if disk != device => power_off
+        Err(error) if disk != device => Call::new("power off the device", device)
             .run(["power-off", "-b", device])
             .map(|_| points)
             .map_err(|_| error),

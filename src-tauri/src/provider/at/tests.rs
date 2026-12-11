@@ -2,6 +2,7 @@
 //! a server that stops answering.
 
 use std::collections::HashMap;
+use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 

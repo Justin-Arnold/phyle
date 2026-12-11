@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::{fresh, Scratch};
+use super::{fresh, raw, reopen, Scratch};
 use crate::db::Db;
 use crate::model::{Entry, EntryKind};
 
@@ -58,13 +58,40 @@ fn tags_are_set_and_cleared_and_survive_reopening() {
 }
 
 #[test]
-fn an_empty_tag_color_is_saved_rather_than_clearing_the_tag() {
+fn a_blank_tag_color_clears_the_tag() {
     let scratch = Scratch::new("file-tags-empty-color");
     let store = fresh(&scratch);
 
+    tag(&store, "/tmp/a", Some("red"));
+    tag(&store, "/tmp/b", Some("red"));
     tag(&store, "/tmp/a", Some(""));
+    tag(&store, "/tmp/b", Some("  "));
+    tag(&store, "/tmp/c", Some(""));
 
-    assert_eq!(store.tags(), tags(&[("/tmp/a", "")]));
+    assert_eq!(store.tags(), tags(&[]));
+    drop(store);
+    assert_eq!(reopen(&scratch).tags(), tags(&[]));
+}
+
+#[test]
+fn blank_tags_saved_before_are_deleted_when_the_store_opens() {
+    let scratch = Scratch::new("file-tags-blank-saved");
+    let store = fresh(&scratch);
+    tag(&store, "/tmp/kept", Some("green"));
+    raw(&store)
+        .execute(
+            "INSERT INTO tags (path, color, updated_at) VALUES ('/tmp/a', '', 0), ('/tmp/b', ' ', 0)",
+            [],
+        )
+        .expect("save blank tags as before");
+    drop(store);
+
+    let store = reopen(&scratch);
+    assert_eq!(store.tags(), tags(&[("/tmp/kept", "green")]));
+    let left: i64 = raw(&store)
+        .query_row("SELECT COUNT(*) FROM tags", [], |row| row.get(0))
+        .expect("count tags");
+    assert_eq!(left, 1);
 }
 
 #[test]

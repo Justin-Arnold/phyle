@@ -15,7 +15,8 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::jobs;
 
 /// Phrases in sudo's stderr that say why it refused, checked in this order.
-/// Nothing matching means the program itself failed.
+/// Nothing matching means the program itself failed. A rejected password
+/// counts only on sudo's own lines, since programs say "try again" too.
 const REFUSALS: &[(ErrorKind, &[&str])] = &[
     (
         ErrorKind::SudoForbidden,
@@ -39,10 +40,22 @@ const REFUSALS: &[(ErrorKind, &[&str])] = &[
 /// (forbidden, unavailable, rejected), else [`ErrorKind::SudoFailed`].
 pub(super) fn refusal(stderr: &str) -> ErrorKind {
     let lower = stderr.to_lowercase();
+    let own = lower
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("sudo:") || *line == "sorry, try again.")
+        .collect::<Vec<_>>();
+    let says = |kind: ErrorKind, phrase: &str| {
+        if kind == ErrorKind::SudoRejected {
+            own.iter().any(|line| line.contains(phrase))
+        } else {
+            lower.contains(phrase)
+        }
+    };
 
     REFUSALS
         .iter()
-        .find(|(_, phrases)| phrases.iter().any(|phrase| lower.contains(phrase)))
+        .find(|(kind, phrases)| phrases.iter().any(|phrase| says(*kind, phrase)))
         .map_or(ErrorKind::SudoFailed, |(kind, _)| *kind)
 }
 
@@ -204,10 +217,14 @@ impl Sudo {
     }
 
     /// Runs a script built with `cancelable!`, holding its stdin open while
-    /// it runs. When this sudo's job is cancelled, it writes a line there,
-    /// which stops the script's command; the run then exits with
+    /// it runs. When this sudo's job is cancelled, it closes stdin, which
+    /// stops the script's command; the run then exits with
     /// `script::CANCELLED`.
+    ///
+    /// The password is checked first, with nothing left open: sudo asks
+    /// again after a wrong one, and with stdin held open it would wait.
     pub(super) fn run_watched(&self, call: &Call) -> Result<Output> {
+        self.validate(call)?;
         let mut child = self.start(call)?;
         let mut stdin = child.stdin.take();
         let stdout = child.stdout.take().map(drain);
@@ -226,11 +243,8 @@ impl Sudo {
             }
 
             if self.cancelled() {
-                if let Some(mut pipe) = stdin.take() {
-                    // The script may be gone already; closing stdin is
-                    // enough either way.
-                    let _ = pipe.write_all(b"cancel\n");
-                }
+                // Closing stdin cancels; the script may be gone already.
+                drop(stdin.take());
             }
 
             thread::sleep(WATCH_POLL);
@@ -245,9 +259,43 @@ impl Sudo {
         })
     }
 
+    /// Checks the password with `sudo -v`, which runs nothing and, with a
+    /// cached sign-in, reads nothing. A wrong password fails at once, as
+    /// stdin is closed after it.
+    fn validate(&self, call: &Call) -> Result<()> {
+        let mut child = self.spawn(call, &["-S", "-v", "-p", ""], &[])?;
+        drop(child.stdin.take());
+        let output = child.wait_with_output().map_err(|error| {
+            call.error(
+                ErrorKind::SudoFailed,
+                format!("Unable to wait for sudo: {error}"),
+            )
+        })?;
+        let output = Output {
+            status: output.status,
+            stdout: Vec::new(),
+            stderr: output.stderr,
+        };
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(call.failure(&output))
+        }
+    }
+
     /// Starts `call` through sudo with the password written to its stdin,
-    /// which is left open.
+    /// which is left open. With a cached sign-in sudo doesn't read it, and
+    /// the program gets the line instead; nothing run here reads stdin but
+    /// the cancel watcher, which passes over it.
     fn start(&self, call: &Call) -> Result<Child> {
+        let mut arguments = vec![OsStr::new(call.program)];
+        arguments.extend(call.args.iter().map(OsString::as_os_str));
+        self.spawn(call, &["-S", "-p", "", "--"], &arguments)
+    }
+
+    /// Starts sudo with `options`, then `arguments`, and writes the password
+    /// to its stdin.
+    fn spawn(&self, call: &Call, options: &[&str], arguments: &[&OsStr]) -> Result<Child> {
         if self.password.is_empty() {
             return Err(call.error(
                 ErrorKind::SudoNeedsPassword,
@@ -257,8 +305,8 @@ impl Sudo {
 
         let mut command = Command::new(&self.program);
         command
-            .args(["-S", "-p", "", "--", call.program])
-            .args(&call.args)
+            .args(options)
+            .args(arguments)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -297,12 +345,14 @@ impl Sudo {
     }
 
     /// Runs a `test` call: true when it holds, false when the test fails.
+    /// Only `test`'s own "no", exit 1 with nothing said, is false; a test
+    /// that couldn't be run is an error.
     pub(super) fn holds(&self, call: &Call) -> Result<bool> {
         let output = self.run(call)?;
 
         if output.status.success() {
             Ok(true)
-        } else if output.program_failed() {
+        } else if output.status.code() == Some(1) && output.stderr().trim().is_empty() {
             Ok(false)
         } else {
             Err(call.failure(&output))

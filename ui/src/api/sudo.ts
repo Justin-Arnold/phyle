@@ -1,6 +1,7 @@
 // Running a command again with sudo when access was denied. The password is
 // asked for in a dialog, handed to the one command, and never kept. sudo is
-// offered for local paths only, and a rejected password gets one more try.
+// offered for local paths, and for the few commands that change a remote's
+// folder on this machine as root, and a rejected password gets one more try.
 
 import type { JobState_Serialize } from './bindings';
 import { PhyleError } from './call';
@@ -51,18 +52,20 @@ export async function withPassword<T>(what: string, original: PhyleError, task: 
 }
 
 /**
- * Runs `task` without a password and, when access to local `paths` is
- * denied, asks for the password and runs it once more with it.
+ * Runs `task` without a password and, when access to `paths` is denied and
+ * sudo is `allowed` for them (by default, when they're local), asks for the
+ * password and runs it once more with it.
  */
 export async function withSudo<T>(
   paths: readonly string[],
   what: string,
   task: (password: string | null) => Promise<T>,
+  allowed = sudoAllowed(paths),
 ): Promise<T> {
   try {
     return await task(null);
   } catch (failure) {
-    if (!(failure instanceof PhyleError) || failure.code !== 'denied' || !sudoAllowed(paths)) {
+    if (!(failure instanceof PhyleError) || failure.code !== 'denied' || !allowed) {
       throw failure;
     }
     return withPassword(what, failure, task);

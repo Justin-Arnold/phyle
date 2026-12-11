@@ -5,15 +5,13 @@
 mod groups;
 mod seed;
 
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
-
 use rusqlite::{params, Connection, Row};
 use serde::{Deserialize, Serialize};
 
 use super::query::{with_tx, Context, Record, Sql};
 use super::{now_secs, Db};
 use crate::error::{Error, ErrorKind, Result};
+use crate::paths;
 
 pub use groups::BookmarkGroup;
 #[cfg(test)]
@@ -74,12 +72,13 @@ impl Record for Bookmark {
 }
 
 impl Bookmark {
-    /// Every bookmark, ordered by group id (not by the groups' own order),
-    /// then position, then name.
+    /// Every bookmark, in the order of their groups, then by position, then
+    /// name.
     fn all(conn: &Connection) -> Sql<Vec<Self>> {
         Self::select_all(
             conn,
-            "ORDER BY group_id ASC, position ASC, name COLLATE NOCASE ASC",
+            "ORDER BY (SELECT position FROM bookmark_groups WHERE id = bookmarks.group_id) ASC, \
+             group_id ASC, position ASC, name COLLATE NOCASE ASC",
             [],
         )
         .ctx("Unable to read favorites")
@@ -156,7 +155,7 @@ impl Db {
             let last = Bookmark::next_position(conn, &group_id)?;
 
             let bookmark = Bookmark {
-                id: id_for(&path),
+                id: fresh_id::<Bookmark>(conn, "bookmark")?,
                 group_id,
                 name: filled(new.name).unwrap_or_else(|| name_for(&path)),
                 icon: filled(new.icon).unwrap_or_else(|| DEFAULT_ICON.to_string()),
@@ -191,8 +190,9 @@ impl Db {
     }
 
     /// Moves a bookmark to `index` in `target_group` (its own group when that
-    /// is missing or unknown), and returns every bookmark. An unknown
-    /// bookmark changes nothing.
+    /// is missing or unknown), and returns every bookmark. `index` is where
+    /// it ends up among the group's other bookmarks, as the sidebar counts
+    /// it. An unknown bookmark changes nothing.
     pub fn move_bookmark(
         &self,
         id: String,
@@ -226,7 +226,7 @@ fn relocate(conn: &Connection, id: &str, source: &str, target: &str, index: i64)
     } else {
         Bookmark::in_group(conn, target)?
     };
-    let at = landing(index, arrived.len(), same_group.then_some(from));
+    let at = index.clamp(0, arrived.len() as i64) as usize;
     arrived.insert(at, moving);
 
     let now = now_secs();
@@ -243,21 +243,6 @@ fn relocate(conn: &Connection, id: &str, source: &str, target: &str, index: i64)
             place(tx, target, &arrived, now)
         },
     )
-}
-
-/// Where a moved bookmark lands among `others` when dropped at `index`.
-///
-/// The index is clamped to the list. Within its own group (`from` is where it
-/// was), the index still counts the bookmark itself, so one more slot is
-/// allowed, and moving down lands it before the bookmark that was at `index`.
-fn landing(index: i64, others: usize, from: Option<usize>) -> usize {
-    let slots = others + usize::from(from.is_some());
-    let at = index.clamp(0, slots as i64) as usize;
-
-    match from {
-        Some(from) if from < at => at - 1,
-        _ => at,
-    }
 }
 
 /// Renumbers one group's bookmarks in their current order.
@@ -298,9 +283,13 @@ pub(super) fn clean_path(path: &str) -> Result<String> {
     Ok(trimmed.trim_end_matches('/').to_string())
 }
 
-/// The name a bookmark gets from its path: the last segment. With trailing
-/// slashes gone, `~` and an empty path (so `/` too) are "Home".
+/// The name a bookmark gets from its path: the last segment. `~` and an
+/// empty path are "Home", and `/` is itself.
 pub(super) fn name_for(path: &str) -> String {
+    if path.starts_with('/') && path.trim_matches('/').is_empty() {
+        return "/".to_string();
+    }
+
     let path = path.trim_end_matches('/');
 
     if path.is_empty() || path == "~" {
@@ -321,16 +310,21 @@ pub(super) fn name_for(path: &str) -> String {
         .to_string()
 }
 
-/// A bookmark's id, from its path.
-pub(super) fn id_for(path: &str) -> String {
-    hashed_id("bookmark", path)
-}
-
-/// `prefix-` and a hash of `value` in hex.
-fn hashed_id(prefix: &str, value: impl Hash) -> String {
-    let mut hasher = DefaultHasher::new();
-    value.hash(&mut hasher);
-    format!("{prefix}-{:x}", hasher.finish())
+/// A new id for a row of `R`: `prefix-` and 16 random lowercase letters
+/// and digits, drawn again in the unlikely case one is taken. Ids made
+/// before were hashes; they stay as they are.
+fn fresh_id<R: Record>(conn: &Connection, prefix: &str) -> Sql<String> {
+    let taken = format!("SELECT EXISTS(SELECT 1 FROM {} WHERE id = ?1)", R::TABLE);
+    for _ in 0..8 {
+        let id = format!("{prefix}-{}", paths::nonce(16).to_ascii_lowercase());
+        let clash: bool = conn
+            .query_row(&taken, [&id], |row| row.get(0))
+            .ctx("Unable to read favorites")?;
+        if !clash {
+            return Ok(id);
+        }
+    }
+    Err(Error::new(ErrorKind::Db, "Couldn't find a free id for a favorite.").into())
 }
 
 /// The text trimmed, unless that leaves it blank.

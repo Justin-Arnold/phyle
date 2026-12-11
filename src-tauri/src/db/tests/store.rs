@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 use rusqlite::{Connection, OpenFlags};
 
 use super::{
-    count_rows, fresh, open, raw, status_of, user_version, write_job, MemoryKeyring, Scratch,
+    count_rows, fresh, open, raw, reopen, status_of, user_version, write_job, MemoryKeyring,
+    Scratch,
 };
 use crate::db::schema::UPGRADES;
 use crate::db::{Db, PrefKey};
@@ -520,7 +521,7 @@ fn only_the_phyle_owning_the_store_reconciles_its_journal() {
 
     drop(first);
     drop(second);
-    let third = fresh(&scratch);
+    let third = reopen(&scratch);
 
     assert!(third.owns_store(), "the lock goes with the last owner");
     assert_eq!(status(&third), "interrupted");

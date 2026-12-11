@@ -399,12 +399,22 @@ export type CompareOptions_Deserialize = {
 	includeHidden?: boolean,
 	/**  How many folder levels below the roots to descend. */
 	maxDepth?: number,
+	/**
+	 *  Whether files of the same size and time are read to see whether
+	 *  they really are the same.
+	 */
+	compareContents?: boolean,
 };
 
 export type CompareOptions_Serialize = {
 	includeHidden: boolean,
 	/**  How many folder levels below the roots to descend. */
 	maxDepth: number,
+	/**
+	 *  Whether files of the same size and time are read to see whether
+	 *  they really are the same.
+	 */
+	compareContents: boolean,
 };
 
 /**  One side of a differing entry. */
@@ -428,7 +438,7 @@ export type CompareSide_Serialize = {
 export type CompareStatus = "only_left" | "only_right" | "left_newer" | "right_newer" | 
 /**
  *  Same age within the tolerance, or no age to go by, but a different
- *  size.
+ *  size; or, when contents are compared, different contents.
  */
 "differs" | 
 /**  A folder on one side and not on the other. */

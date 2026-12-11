@@ -1,5 +1,7 @@
 //! The runner and the scripts together, through a stand-in for `sudo` that
-//! takes the password `right` and runs the rest as the user.
+//! takes the password `right` and runs the rest as the user. Like sudo run
+//! without a terminal, it keeps the sign-in once given, then reads no
+//! password, and after a wrong one it reads stdin again.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,27 +15,48 @@ use crate::backend::sudo::Sudo;
 use crate::error::ErrorKind;
 use crate::jobs::Control;
 
-/// A stand-in `sudo` in `folder` that checks the password, then runs the
-/// command with `tools`, when given, first on `PATH`.
+/// A stand-in `sudo` in `folder` that checks the password unless it holds
+/// a sign-in, then runs the command with `tools`, when given, first on
+/// `PATH`. `-v` only checks.
 fn stand_in(folder: &Path, tools: Option<&Path>) -> PathBuf {
     let bin = folder.join("bin");
     fs::create_dir_all(&bin).expect("make bin folder");
     let path = tools.map_or_else(String::new, |tools| {
         format!("PATH='{}':\"$PATH\" ", tools.display())
     });
+    let signed_in = bin.join("signed-in");
     let sudo = bin.join("sudo");
     write_runnable(
         &sudo,
         &format!(
             r#"#!/bin/sh
-IFS= read -r password || exit 1
-if [ "$password" != right ]; then
-  echo "Sorry, try again." >&2
-  exit 1
+validate=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --) shift; break ;;
+    -v) validate=1; shift ;;
+    -p) shift 2 ;;
+    *) shift ;;
+  esac
+done
+if [ ! -e '{signed_in}' ]; then
+  tries=0
+  while :; do
+    IFS= read -r password || {{ echo "sudo: no password was provided" >&2; exit 1; }}
+    [ "$password" = right ] && break
+    echo "Sorry, try again." >&2
+    tries=$((tries + 1))
+    if [ "$tries" -ge 3 ]; then
+      echo "sudo: 3 incorrect password attempts" >&2
+      exit 1
+    fi
+  done
+  : > '{signed_in}'
 fi
-shift 4
+[ "$validate" = 1 ] && exit 0
 {path}exec "$@"
-"#
+"#,
+            signed_in = signed_in.display()
         ),
     );
     sudo
@@ -103,6 +126,75 @@ fn a_delete_as_root_runs_through_the_watched_command() {
 }
 
 #[test]
+fn copies_as_root_after_the_first_run_while_sudo_keeps_the_sign_in() {
+    let folder = Scratch::new("sudo-runner-signed-in");
+    let sudo = Sudo::new("right".to_string())
+        .through(stand_in(&folder, None))
+        .stopped_by(Some(Arc::new(Control::default())));
+
+    for name in ["first", "second", "third"] {
+        let source = folder.join(name);
+        fs::write(&source, name).expect("write source");
+        let destination = folder.join(format!("{name}-copy"));
+
+        sudo.copy(&path(&source), &path(&destination), false)
+            .unwrap_or_else(|error| panic!("{name} copied: {error:?}"));
+
+        assert_eq!(fs::read(&destination).expect("read copy"), name.as_bytes());
+    }
+    assert!(
+        folder.join("bin/signed-in").exists(),
+        "the stand-in kept the sign-in"
+    );
+}
+
+#[test]
+fn a_wrong_password_for_a_watched_run_fails_at_once() {
+    let folder = Scratch::new("sudo-runner-wrong-watched");
+    let doomed = folder.join("doomed");
+    fs::write(&doomed, b"x").expect("write file");
+    let sudo = Sudo::new("wrong".to_string())
+        .through(stand_in(&folder, None))
+        .stopped_by(Some(Arc::new(Control::default())));
+
+    // A delete goes straight to a watched run, whose stdin stays open.
+    let delete = {
+        let doomed = path(&doomed);
+        thread::spawn(move || sudo.delete(&doomed))
+    };
+    wait_for("the delete failing", || delete.is_finished());
+    let error = delete
+        .join()
+        .expect("the delete thread ends")
+        .expect_err("rejected");
+
+    assert_eq!(error.kind, ErrorKind::SudoRejected);
+    assert!(doomed.exists());
+}
+
+#[test]
+fn a_test_that_cannot_run_is_an_error_not_a_no() {
+    let folder = Scratch::new("sudo-runner-test");
+    let tools = folder.join("tools");
+    fs::create_dir_all(&tools).expect("make tools folder");
+    write_runnable(
+        &tools.join("test"),
+        "#!/bin/sh\necho 'test: too many arguments' >&2\nexit 2\n",
+    );
+    let broken =
+        Sudo::new("right".to_string()).through(stand_in(&folder.join("broken"), Some(&tools)));
+    let plain = Sudo::new("right".to_string()).through(stand_in(&folder.join("plain"), None));
+    let missing = folder.join("missing");
+
+    assert!(!plain.is_folder(&missing).expect("test says no"));
+    assert!(plain.is_folder(&folder).expect("test says yes"));
+    let error = broken
+        .is_folder(&missing)
+        .expect_err("a test that failed to run");
+    assert_eq!(error.kind, ErrorKind::SudoFailed);
+}
+
+#[test]
 fn a_wrong_password_is_rejected_before_a_watched_script_runs() {
     let folder = Scratch::new("sudo-runner-rejected");
     let doomed = folder.join("doomed");
@@ -141,4 +233,38 @@ fn an_archive_packed_as_root_replaces_the_old_one_only_when_written() {
     assert_ne!(archive, b"old");
     assert!(archive.windows(5).any(|window| window == b"a.txt"));
     assert!(stages(&folder).is_empty());
+}
+
+#[test]
+fn a_recursive_chmod_as_root_follows_the_x_rule_like_the_local_one() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = Scratch::new("sudo-chmod-x");
+    let shared = folder.join("shared");
+    let sub = shared.join("sub");
+    fs::create_dir_all(&sub).expect("nested folders");
+    let plain = shared.join("notes.txt");
+    let tool = sub.join("tool.sh");
+    fs::write(&plain, "x").expect("write plain");
+    fs::write(&tool, "y").expect("write tool");
+    let set = |path: &Path, mode: u32| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("set mode");
+    };
+    let mode = |path: &Path| fs::metadata(path).expect("metadata").permissions().mode() & 0o7777;
+    set(&plain, 0o600);
+    set(&tool, 0o700);
+    let sudo = Sudo::new("right".to_string()).through(stand_in(&folder, None));
+    let setgid = if folder.takes_setgid() { 0o2000 } else { 0 };
+
+    sudo.chmod(&path(&shared), 0o775 | setgid, true)
+        .expect("recursive chmod");
+    assert_eq!(mode(&shared), 0o775 | setgid);
+    assert_eq!(mode(&sub), 0o775 | setgid);
+    assert_eq!(mode(&plain), 0o664);
+    assert_eq!(mode(&tool), 0o775);
+
+    // A mode without setgid takes it off a folder again.
+    sudo.chmod(&path(&shared), 0o755, false)
+        .expect("plain chmod");
+    assert_eq!(mode(&shared), 0o755);
 }

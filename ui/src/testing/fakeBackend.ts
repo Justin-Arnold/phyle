@@ -636,8 +636,10 @@ export class FakeBackend {
       case 'favorites_list':
         return this.favorites.map((each) => ({ ...each }));
       case 'favorite_add': {
+        // As the backend does, a path already saved comes back as it is, in its own group.
         const added = args.favorite as { path: string; groupId?: string };
-        const id = this.favorite(added.path, added.groupId ?? 'favorites');
+        const saved = this.favorites.find((each) => each.path === added.path);
+        const id = saved?.id ?? this.favorite(added.path, added.groupId ?? 'favorites');
         return this.favorites.find((each) => each.id === id);
       }
       case 'favorite_remove':

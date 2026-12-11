@@ -79,21 +79,66 @@ pub(super) fn stored_name(path: &Path, kind: &str) -> Result<PathBuf> {
     Ok(name)
 }
 
-/// When a zip entry was last changed, from its DOS date and time.
+/// When a zip entry was last changed, from its DOS date and time, which zip
+/// tools write in local time. `None` for a date that can't be.
 pub(super) fn dos_seconds(stamp: zip::DateTime) -> Option<u64> {
-    calendar_seconds(
+    let (year, month, day) = (
         i32::from(stamp.year()),
         u32::from(stamp.month()),
         u32::from(stamp.day()),
+    );
+    let (hour, minute, second) = (
         u32::from(stamp.hour()),
         u32::from(stamp.minute()),
         u32::from(stamp.second()),
+    );
+    // Checked as a date first: `mktime` would take 31 February for March.
+    calendar_seconds(year, month, day, hour, minute, second)?;
+
+    // SAFETY: `tm` is a plain C struct, zeroed and then filled in; `mktime`
+    // reads and normalises it and touches nothing else.
+    let seconds = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        tm.tm_year = year - 1900;
+        tm.tm_mon = month as libc::c_int - 1;
+        tm.tm_mday = day as libc::c_int;
+        tm.tm_hour = hour as libc::c_int;
+        tm.tm_min = minute as libc::c_int;
+        tm.tm_sec = second as libc::c_int;
+        tm.tm_isdst = -1;
+        libc::mktime(&mut tm)
+    };
+    u64::try_from(seconds).ok()
+}
+
+/// The DOS date and time a zip entry changed at `seconds` gets, in local
+/// time as zip tools write it. `None` outside the years DOS dates hold,
+/// 1980 to 2107, which leaves the zip library's 1980-01-01.
+pub(super) fn dos_stamp(seconds: u64) -> Option<zip::DateTime> {
+    let time = libc::time_t::try_from(seconds).ok()?;
+    // SAFETY: `localtime_r` writes into `tm`, which outlives the call, and
+    // reads only `time`.
+    let tm = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&time, &mut tm).is_null() {
+            return None;
+        }
+        tm
+    };
+    zip::DateTime::from_date_and_time(
+        u16::try_from(tm.tm_year + 1900).ok()?,
+        u8::try_from(tm.tm_mon + 1).ok()?,
+        u8::try_from(tm.tm_mday).ok()?,
+        u8::try_from(tm.tm_hour).ok()?,
+        u8::try_from(tm.tm_min).ok()?,
+        u8::try_from(tm.tm_sec.min(59)).ok()?,
     )
+    .ok()
 }
 
 /// Seconds since the Unix epoch for a UTC date and time, `None` before the
-/// epoch or when a field is out of range. Any day up to 31 is taken, so
-/// 31 February runs on into March, and a leap second counts as one more.
+/// epoch or for a date that can't be, such as 31 February. A leap second
+/// counts as one more.
 pub(super) fn calendar_seconds(
     year: i32,
     month: u32,
@@ -103,7 +148,7 @@ pub(super) fn calendar_seconds(
     second: u32,
 ) -> Option<u64> {
     if !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
+        || !(1..=days_in(year, month)).contains(&day)
         || hour > 23
         || minute > 59
         || second > 60
@@ -118,6 +163,16 @@ pub(super) fn calendar_seconds(
         .checked_add(i64::from(second))?;
 
     u64::try_from(seconds).ok()
+}
+
+/// The days in `month` of `year`, in the proleptic Gregorian calendar.
+fn days_in(year: i32, month: u32) -> u32 {
+    match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
 }
 
 /// Days from 1970-01-01 to a date of the proleptic Gregorian calendar. Years

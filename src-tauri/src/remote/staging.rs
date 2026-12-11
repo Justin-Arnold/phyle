@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::{Error, Result};
+use crate::jobs::TransferControl;
 use crate::paths;
 use crate::remote::{RemoteRef, Remotes};
 
@@ -45,6 +46,7 @@ pub async fn stage_sources(
     remotes: &Remotes,
     paths: &[String],
     workspace: &Workspace,
+    ctl: &TransferControl,
 ) -> Result<Vec<String>> {
     let mut staged_paths = Vec::with_capacity(paths.len());
 
@@ -54,7 +56,9 @@ pub async fn stage_sources(
             continue;
         };
         let target = workspace.child(&leaf_name(&remote_path, "remote-item"));
-        remotes.download(remote_path, &target, true).await?;
+        remotes
+            .download_with(remote_path, &target, true, ctl)
+            .await?;
         staged_paths.push(target.to_string_lossy().into_owned());
     }
 

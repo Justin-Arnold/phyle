@@ -165,8 +165,7 @@ fn extracting_each_format_ends_with_processed_equal_to_measured_totals() {
         (PackFormat::Tar, "bundle.tar", 6),
         (PackFormat::TarGz, "bundle.tar.gz", 6),
         (PackFormat::TarZst, "bundle.tar.zst", 6),
-        // Folder entries in these 7z archives read back as anti-items and are skipped.
-        (PackFormat::SevenZ, "bundle.7z", 3),
+        (PackFormat::SevenZ, "bundle.7z", 6),
     ] {
         pack_quietly(
             &[path_string(&source)],
@@ -262,4 +261,68 @@ fn cancelling_a_zip_create_after_the_first_entry_removes_the_partial_archive() {
     assert!(!archive_path.exists());
 
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_cancel_partway_through_a_file_stops_every_format_and_leaves_nothing() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    for format in [
+        PackFormat::Zip,
+        PackFormat::Tar,
+        PackFormat::TarGz,
+        PackFormat::TarZst,
+        PackFormat::SevenZ,
+    ] {
+        let root = test_root(&format!("cancel-mid-file-{}", format.extension()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("create test directory");
+        let big = root.join("big.bin");
+        fs::write(&big, vec![7_u8; 1 << 20]).expect("write a 1 MiB file");
+        let archive = root.join(format!("bundle.{}", format.extension()));
+        // Each read of the file asks first, so the fifth answer lands in it.
+        let asked = Arc::new(AtomicUsize::new(0));
+        let run = {
+            let (sources, destination) = (vec![path_string(&big)], path_string(&archive));
+            let asked = asked.clone();
+            let options = PackOptions {
+                format,
+                ..PackOptions::default()
+            };
+            thread::spawn(move || {
+                pack(
+                    &sources,
+                    &destination,
+                    false,
+                    &options,
+                    |_| {},
+                    || asked.fetch_add(1, Ordering::SeqCst) >= 4,
+                )
+            })
+        };
+
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !run.is_finished() {
+            assert!(
+                Instant::now() < deadline,
+                "{format:?}: the cancel never stopped it"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        let error = run
+            .join()
+            .expect("the pack thread ends")
+            .expect_err("the pack was cancelled");
+
+        assert_eq!(error.kind, ErrorKind::Cancelled, "{format:?}: {error:?}");
+        let left = fs::read_dir(&root)
+            .expect("read test directory")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect::<Vec<_>>();
+        assert_eq!(left, vec!["big.bin"], "{format:?} left a partial archive");
+        let _ = fs::remove_dir_all(&root);
+    }
 }

@@ -1483,6 +1483,25 @@ mod tests {
         assert!(preview.truncated);
         assert_eq!(preview.total_bytes, 12);
 
+        let sum = tauri::async_runtime::block_on(crate::preview::checksum(
+            &state,
+            "remote://test/preview.txt".to_string(),
+        ))
+        .expect("a remote file's checksum");
+        assert_eq!(
+            (sum.hash.as_str(), sum.bytes),
+            (
+                "14feba111828019cfa60b7ce26e6999ba18fdc717bb2c20e47e191ba669a169c",
+                12
+            )
+        );
+        let folder = tauri::async_runtime::block_on(crate::preview::checksum(
+            &state,
+            "remote://test/Folder".to_string(),
+        ))
+        .expect_err("a folder has no checksum");
+        assert_eq!(folder.kind, ErrorKind::NotAFile);
+
         let materialized =
             tauri::async_runtime::block_on(at(&state, "remote://test/preview.txt").materialize())
                 .expect("remote file should materialize");

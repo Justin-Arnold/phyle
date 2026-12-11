@@ -123,7 +123,7 @@ fn unescapes_mount_points_with_spaces() {
 }
 
 #[test]
-fn stacked_mounts_on_the_same_point_resolve_to_the_first_listed() {
+fn stacked_mounts_on_the_same_point_resolve_to_the_one_on_top() {
     let mountinfo = "\
 28 1 8:1 / / rw - ext4 /dev/sda1 rw
 40 28 8:17 / /data rw - ext4 /dev/sdb1 rw
@@ -131,7 +131,7 @@ fn stacked_mounts_on_the_same_point_resolve_to_the_first_listed() {
 
     assert_eq!(
         source_under(mountinfo, "/data/file").as_deref(),
-        Some("/dev/sdb1")
+        Some("/dev/sdc1")
     );
 }
 

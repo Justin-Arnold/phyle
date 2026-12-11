@@ -63,15 +63,22 @@ impl HitList {
 
     /// Adds `hit`, or folds it into the listed hit for its path. Returns
     /// whether the path is new. A path seen before whose hit was cut from the
-    /// buffer is dropped.
+    /// buffer comes back with this hit alone, to compete on its own score.
     pub(crate) fn add(&mut self, hit: Hit) -> bool {
         if !self.seen.insert(hit.path.clone()) {
-            if let Some(listed) = self.hits.iter_mut().find(|listed| listed.path == hit.path) {
-                listed.absorb(hit);
+            match self.hits.iter_mut().find(|listed| listed.path == hit.path) {
+                Some(listed) => listed.absorb(hit),
+                None => self.push(hit),
             }
             return false;
         }
 
+        self.push(hit);
+        true
+    }
+
+    /// Lists `hit`, cutting the buffer back once it's full.
+    fn push(&mut self, hit: Hit) {
         self.hits.push(hit);
 
         if self.hits.len() > self.limit.saturating_mul(SLACK).max(self.limit) {
@@ -80,8 +87,6 @@ impl HitList {
                 self.limit.saturating_mul(KEEP).max(self.limit),
             );
         }
-
-        true
     }
 
     /// The best hits, in order, at most the limit.
@@ -96,3 +101,6 @@ fn sort_and_cut(hits: &mut Vec<Hit>, len: usize) {
     hits.sort_by(rank::by_rank);
     hits.truncate(len);
 }
+
+#[cfg(test)]
+mod tests;

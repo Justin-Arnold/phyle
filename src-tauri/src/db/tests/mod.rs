@@ -140,6 +140,21 @@ fn fresh(scratch: &Scratch) -> Db {
     open(scratch, Arc::new(MemoryKeyring::default()))
 }
 
+/// Opens the store at `scratch` again once the last one is gone, waiting up
+/// to two seconds for its lock: a process another test forks holds a copy
+/// of the lock's descriptor until it execs, so the lock can outlast a drop.
+fn reopen(scratch: &Scratch) -> Db {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let store = fresh(scratch);
+        if store.owns_store() || std::time::Instant::now() >= deadline {
+            return store;
+        }
+        drop(store);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 /// The store's connection, for statements the tests run themselves.
 fn raw(store: &Db) -> MutexGuard<'_, Connection> {
     store.conn.lock().expect("lock test store")

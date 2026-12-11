@@ -136,10 +136,12 @@ fn gnome_clipboard_payloads_need_a_known_action_and_a_file_uri() {
 }
 
 #[test]
-fn a_file_clipboard_payload_with_a_header_line_is_not_recognised() {
-    assert!(
-        read_gnome_payload("x-special/nautilus-clipboard\ncopy\nfile:///tmp/a.txt\n").is_none()
-    );
+fn a_file_clipboard_payload_with_a_header_line_is_read() {
+    let read = read_gnome_payload("x-special/nautilus-clipboard\ncut\nfile:///tmp/a.txt\n")
+        .expect("a payload with its header");
+    assert_eq!(read.mode, Mode::Move);
+    assert_eq!(read.paths, strings(&["/tmp/a.txt"]));
+    assert!(read_gnome_payload("x-special/nautilus-clipboard\n").is_none());
 }
 
 #[test]

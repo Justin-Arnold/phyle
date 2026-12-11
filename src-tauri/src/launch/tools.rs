@@ -259,13 +259,19 @@ struct Fill {
 }
 
 impl Fill {
-    /// Fills the placeholders in `words`. A word that is just `%paths%`
-    /// becomes one word per path; inside a word it is the paths joined by
-    /// spaces. Placeholders are filled in the order `%path%`, `%paths%`,
-    /// `%name%`, `%parent%`, so one inside an earlier value is filled too.
+    /// Fills the placeholders in `words`, in one pass over each word, so a
+    /// placeholder inside a filled-in value stays as it is. A word that is
+    /// just `%paths%` becomes one word per path; inside a word it is the
+    /// paths joined by spaces.
     fn apply(&self, words: &[String]) -> Vec<String> {
         let joined = self.paths.join(" ");
         let first = self.paths.first().map_or("", String::as_str);
+        let values = [
+            first,
+            joined.as_str(),
+            self.name.as_str(),
+            self.parent.as_str(),
+        ];
         let mut filled = Vec::new();
 
         for word in words {
@@ -274,12 +280,21 @@ impl Fill {
                 continue;
             }
 
-            filled.push(
-                word.replace("%path%", first)
-                    .replace("%paths%", &joined)
-                    .replace("%name%", &self.name)
-                    .replace("%parent%", &self.parent),
-            );
+            let mut out = String::new();
+            let mut rest = word.as_str();
+            'scan: while !rest.is_empty() {
+                for (placeholder, value) in PLACEHOLDERS.iter().zip(values) {
+                    if let Some(after) = rest.strip_prefix(placeholder) {
+                        out.push_str(value);
+                        rest = after;
+                        continue 'scan;
+                    }
+                }
+                let next = rest.chars().next().map_or(1, char::len_utf8);
+                out.push_str(&rest[..next]);
+                rest = &rest[next..];
+            }
+            filled.push(out);
         }
 
         filled

@@ -12,6 +12,7 @@ import {
   type RenderTask,
 } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { BundledCMaps, BundledFonts } from './pdfData';
 import {
   findMatches,
   firstMatchFrom,
@@ -230,7 +231,12 @@ async function open(source: ArrayBuffer): Promise<void> {
   current.value = null;
   let task: PDFDocumentLoadingTask;
   try {
-    task = getDocument({ data: new Uint8Array(source.slice(0)), isEvalSupported: false });
+    task = getDocument({
+      data: new Uint8Array(source.slice(0)),
+      isEvalSupported: false,
+      CMapReaderFactory: BundledCMaps,
+      StandardFontDataFactory: BundledFonts,
+    });
   } catch (error) {
     status.value = failure(error);
     return;

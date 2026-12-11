@@ -152,6 +152,12 @@ pub trait Provider: Send + Sync {
         Err(self.unsupported("Reading an item's metadata", inner))
     }
 
+    /// Where `inner` really is, every link on the way followed, as the
+    /// remote names it; `None` when the remote can't say.
+    async fn real_path(&self, _inner: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
+
     /// Like [`Provider::stat`], with `None` for an item that isn't there.
     async fn lookup(&self, inner: &str) -> Result<Option<Stat>> {
         Err(self.unsupported("Reading an item's metadata", inner))

@@ -314,6 +314,16 @@ impl Sftp {
         .await
     }
 
+    /// The server's own path for `inner`, its links followed.
+    async fn resolve(&self, inner: &str) -> std::result::Result<String, Failure> {
+        let path = self.path(inner).map_err(Failure::Connect)?;
+        self.call(true, |channel| {
+            let path = path.clone();
+            async move { realpath(&channel, &path).await }
+        })
+        .await
+    }
+
     async fn stat_attrs(&self, inner: &str) -> std::result::Result<FileAttributes, Failure> {
         let path = self.path(inner).map_err(Failure::Connect)?;
         self.call(true, |channel| {
@@ -673,6 +683,13 @@ impl Provider for Sftp {
         self.stat_attrs(inner)
             .await
             .map(|attrs| stat_of(&attrs))
+            .map_err(|failure| self.fault(ErrorKind::RemoteStatFailed, inner, failure))
+    }
+
+    async fn real_path(&self, inner: &str) -> Result<Option<String>> {
+        self.resolve(inner)
+            .await
+            .map(Some)
             .map_err(|failure| self.fault(ErrorKind::RemoteStatFailed, inner, failure))
     }
 

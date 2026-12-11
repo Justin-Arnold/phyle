@@ -25,6 +25,14 @@ const SAVE: &str = "INSERT INTO tags (path, color, updated_at) VALUES (?1, ?2, ?
 
 const DELETE: &str = "DELETE FROM tags WHERE path = ?1";
 
+/// Deletes tags saved with a blank color, as Phyle once did; a blank color
+/// now clears the tag. Run when the database opens.
+pub(super) fn drop_blank(conn: &Connection) -> Sql<()> {
+    conn.execute("DELETE FROM tags WHERE trim(color) = ''", [])
+        .ctx("Unable to tidy file tags")?;
+    Ok(())
+}
+
 /// Every saved tag, path to color. Read once, when the database opens.
 pub(super) fn load(conn: &Connection) -> Sql<HashMap<String, String>> {
     query_all(conn, "SELECT path, color FROM tags", [], |row| {
@@ -101,9 +109,10 @@ impl Db {
         }
     }
 
-    /// Tags `path` with `color`, or clears its tag when `color` is `None`.
-    /// An empty color is saved like any other.
+    /// Tags `path` with `color`, or clears its tag when `color` is `None`
+    /// or blank.
     pub fn set_tag(&self, path: String, color: Option<String>) -> Result<()> {
+        let color = color.filter(|color| !color.trim().is_empty());
         self.run(|conn| match &color {
             Some(color) => conn
                 .execute(SAVE, params![path, color, now_secs()])

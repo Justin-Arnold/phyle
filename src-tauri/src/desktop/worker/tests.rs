@@ -89,3 +89,42 @@ fn a_worker_that_cannot_start_passes_its_error_on() {
 
     assert_eq!(error.message, "Unavailable: no watcher");
 }
+
+#[test]
+fn a_worker_that_retires_when_idle_loses_no_command() {
+    let worker = std::sync::Arc::new(LazyWorker::<u32>::default());
+    let starts = std::sync::Arc::new(AtomicUsize::new(0));
+    let (echo, echoed) = mpsc::channel();
+
+    for command in 0..500 {
+        let shared = worker.clone();
+        let starts = starts.clone();
+        let echo = echo.clone();
+        worker
+            .send(command, "Unavailable", move |_, receiver| {
+                starts.fetch_add(1, Ordering::SeqCst);
+                let shared = shared.clone();
+                let echo = echo.clone();
+                thread::spawn(move || {
+                    let mut next = receiver.recv().ok();
+                    while let Some(command) = next {
+                        let _ = echo.send(command);
+                        next = shared.retire(&receiver);
+                    }
+                });
+                Ok(())
+            })
+            .expect("send");
+    }
+
+    let mut got = (0..500)
+        .map(|_| {
+            echoed
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("every command arrives")
+        })
+        .collect::<Vec<_>>();
+    got.sort_unstable();
+    assert_eq!(got, (0..500).collect::<Vec<_>>());
+    assert!(starts.load(Ordering::SeqCst) >= 1);
+}

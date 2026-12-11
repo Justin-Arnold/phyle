@@ -60,6 +60,8 @@ export const useFolderCompare = defineStore('folderCompare', () => {
   const comparing = ref(false);
   const syncing = ref(false);
   const includeHidden = ref(false);
+  /** Whether files of the same size and time are read to check they're the same. */
+  const compareContents = ref(false);
   const direction = ref<SyncDirection>('to-right');
   const mirror = ref(false);
   /** Include choices made by hand; every other row takes its default. */
@@ -109,7 +111,11 @@ export const useFolderCompare = defineStore('folderCompare', () => {
     problem.value = null;
     try {
       const found = await call(
-        commands.foldersCompare(open.left, open.right, { includeHidden: includeHidden.value, maxDepth: COMPARE_DEPTH }),
+        commands.foldersCompare(open.left, open.right, {
+          includeHidden: includeHidden.value,
+          maxDepth: COMPARE_DEPTH,
+          compareContents: compareContents.value,
+        }),
       );
       if (ticket === latest) {
         comparison.value = found;
@@ -185,6 +191,14 @@ export const useFolderCompare = defineStore('folderCompare', () => {
   function setIncludeHidden(on: boolean): void {
     if (on !== includeHidden.value) {
       includeHidden.value = on;
+      void compare();
+    }
+  }
+
+  /** Compares again, reading the contents of files that look the same, or not. */
+  function setCompareContents(on: boolean): void {
+    if (on !== compareContents.value) {
+      compareContents.value = on;
       void compare();
     }
   }
@@ -286,6 +300,7 @@ export const useFolderCompare = defineStore('folderCompare', () => {
     comparing,
     syncing,
     includeHidden,
+    compareContents,
     direction,
     mirror,
     choices,
@@ -303,6 +318,7 @@ export const useFolderCompare = defineStore('folderCompare', () => {
     setDirection,
     setMirror,
     setIncludeHidden,
+    setCompareContents,
     toggleStatus,
     actionOf,
     included,

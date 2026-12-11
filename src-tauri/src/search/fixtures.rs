@@ -41,6 +41,19 @@ pub(crate) fn search_with(
     )
 }
 
+/// Searches the opened remote folder `start`, written `root`, with a fresh
+/// index.
+pub(crate) fn search_remote_at(
+    start: &crate::provider::At<'_>,
+    root: &str,
+    query: &str,
+    options: SearchOptions,
+) -> Result<SearchResults> {
+    let plan = Plan::new(options, query)?;
+    let job = JobCtx::detached(Jobs::default(), None);
+    tauri::async_runtime::block_on(super::walk::search_at(&job, root, start, &plan))
+}
+
 /// A stored zip of `parts`, each a name and its text.
 pub(crate) fn office_zip(parts: &[(&str, &str)]) -> Vec<u8> {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));

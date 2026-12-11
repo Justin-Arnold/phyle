@@ -5,35 +5,35 @@
 
 use std::fs;
 use std::io::{self, Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use super::browse;
 use super::entry::{self, lies_under};
 use super::error;
 use super::read::{self, visit, Flow, Scope};
-use super::stage::{self, Stage};
+use super::stage::Stage;
 use super::{uri, ArchiveRef, PackFormat};
 use crate::copier::{unstaged, StagedReplace};
 use crate::error::{Error, ErrorKind, Result};
 use crate::model::EntryKind;
-
-/// The folder, under the system's temporary folder, that entries are
-/// copied into to be opened.
-const OPEN_FOLDER: &str = "phyle-archive-open";
+use crate::opened;
 
 /// Copies the entry `at` names, file or folder, to `destination`, through
 /// a stage named `stage`, or a random name without one. `before` runs
 /// before each entry is written, with where it goes: an error from it stops
 /// the copy there, and throws the stage away.
-pub(super) fn extract<B>(
+pub(super) fn extract<B, W>(
     at: &ArchiveRef,
     destination: &Path,
     overwrite: bool,
     stage: Option<&str>,
     mut before: B,
+    mut wrote: W,
 ) -> Result<()>
 where
     B: FnMut(&Path) -> Result<()>,
+    W: FnMut(u64) -> Result<()>,
 {
     let format = browse::browsable(at.file())?;
 
@@ -80,8 +80,10 @@ where
         };
         let size = info.size.unwrap_or(0);
         before(&shown)?;
-        place(contents, info.kind, &output, false, size)
-            .map_err(|error| unstaged(error, &root, destination))?;
+        place(
+            contents, info.kind, &output, false, size, item.mode, &mut wrote,
+        )
+        .map_err(|error| unstaged(error, &root, destination))?;
         Ok(Flow::Continue(()))
     }))?;
 
@@ -93,8 +95,8 @@ where
     }
 }
 
-/// Copies the file `at` names into a new folder of its own under the
-/// temporary folder, and returns the copy's path.
+/// Copies the file `at` names into a new folder of its own among this
+/// Phyle's opened copies (see [`opened`]), and returns the copy's path.
 pub(super) fn materialize(at: &ArchiveRef) -> Result<PathBuf> {
     let info = browse::find(at)?.ok_or_else(|| error::missing(at))?;
 
@@ -104,22 +106,43 @@ pub(super) fn materialize(at: &ArchiveRef) -> Result<PathBuf> {
         );
     }
 
-    let folder = std::env::temp_dir().join(OPEN_FOLDER).join(format!(
-        "{}-{}",
-        std::process::id(),
-        stage::clock_nanos()
-    ));
-    fs::create_dir_all(&folder).map_err(|error| {
-        Error::io(
-            "Unable to create temporary archive preview directory",
-            &folder,
-            error,
-        )
-    })?;
+    let folder = opened::new_folder(opened::Kind::Archive)?;
 
     let target = folder.join(entry::leaf(&info.path));
-    extract(at, &target, true, None, |_| Ok(()))?;
+    extract(at, &target, true, None, |_| Ok(()), |_| Ok(()))?;
     Ok(target)
+}
+
+/// See [`ArchiveRef::read_head`].
+pub(super) fn read_head(at: &ArchiveRef, limit: u64) -> Result<(Vec<u8>, bool)> {
+    let format = browse::browsable(at.file())?;
+    let mut head = None;
+
+    read::open(at.file(), format, Scope::Entry)?.read(&mut visit(|item, contents| {
+        if item.path()? != Some(at.inner()) {
+            return Ok(Flow::Continue(()));
+        }
+        let Some(info) = item.extractable()? else {
+            return Ok(Flow::Continue(()));
+        };
+        if info.kind != EntryKind::File {
+            return Err(
+                Error::new(ErrorKind::NotAFile, "Choose a file inside the archive.").at(at.uri()),
+            );
+        }
+
+        let mut bytes = Vec::new();
+        contents
+            .take(limit.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(|error| error::from_io("Unable to read archive entry", at.file(), error))?;
+        let truncated = bytes.len() as u64 > limit;
+        bytes.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        head = Some((bytes, truncated));
+        Ok(Flow::Break(()))
+    }))?;
+
+    head.ok_or_else(|| error::missing(at))
 }
 
 /// Checks every entry that would be copied before anything is written, so a
@@ -187,13 +210,17 @@ fn relative_to(selected: &str, path: &str) -> Option<PathBuf> {
 }
 
 /// Writes one entry at `output`: a folder, or a file of `size` bytes staged
-/// beside it and moved into place once it is whole.
+/// beside it and moved into place once it is whole, with the entry's
+/// permission bits, as unpacking the whole archive gives it. Setuid, setgid
+/// and sticky are left off.
 fn place(
     contents: &mut dyn Read,
     kind: EntryKind,
     output: &Path,
     overwrite: bool,
     size: u64,
+    mode: Option<u32>,
+    wrote: &mut dyn FnMut(u64) -> Result<()>,
 ) -> Result<()> {
     if kind == EntryKind::Directory {
         return fs::create_dir_all(output)
@@ -211,8 +238,17 @@ fn place(
     }
 
     let (stage, mut file) = Stage::create(output)?;
-    let copied = io::copy(contents, &mut file)
-        .map_err(|error| Error::io("Unable to write extracted file", output, error))?;
+    let mut counting = Counting {
+        contents,
+        wrote,
+        stopped: None,
+    };
+    let copied = io::copy(&mut counting, &mut file);
+    if let Some(stopped) = counting.stopped {
+        return Err(stopped);
+    }
+    let copied =
+        copied.map_err(|error| Error::io("Unable to write extracted file", output, error))?;
 
     if copied != size {
         return Err(Error::new(
@@ -224,9 +260,34 @@ fn place(
 
     file.flush()
         .map_err(|error| Error::io("Unable to flush extracted file", output, error))?;
+    if let Some(mode) = mode {
+        file.set_permissions(fs::Permissions::from_mode(mode & 0o777))
+            .map_err(|error| {
+                Error::io("Unable to apply extracted file permissions", output, error)
+            })?;
+    }
     file.sync_all()
         .map_err(|error| Error::io("Unable to sync extracted file", output, error))?;
     drop(file);
 
     stage.commit(output, overwrite)
+}
+
+/// An entry's contents, telling `wrote` the bytes of each read. When
+/// `wrote` fails, for a cancel, the read stops and keeps its error.
+struct Counting<'a> {
+    contents: &'a mut dyn Read,
+    wrote: &'a mut dyn FnMut(u64) -> Result<()>,
+    stopped: Option<Error>,
+}
+
+impl Read for Counting<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.contents.read(buffer)?;
+        if let Err(error) = (self.wrote)(read as u64) {
+            self.stopped = Some(error);
+            return Err(io::Error::other("stopped"));
+        }
+        Ok(read)
+    }
 }

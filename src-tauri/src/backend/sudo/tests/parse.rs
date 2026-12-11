@@ -124,7 +124,6 @@ fn a_symlink_in_a_find_listing_takes_its_target_kind_but_stays_a_symlink() {
 #[test]
 fn an_empty_find_listing_is_an_empty_folder() {
     assert!(listing(b"").expect("empty parses").is_empty());
-    assert!(listing(b"\0\0").expect("only NULs parse").is_empty());
 }
 
 #[test]
@@ -139,12 +138,16 @@ fn a_find_listing_with_a_missing_field_fails_to_parse() {
 }
 
 #[test]
-fn an_empty_field_in_a_find_listing_is_dropped_and_breaks_the_record_count() {
-    let stdout = record(&["a", "/a", "f", "f", "1", "1", "644", "u", ""]);
+fn an_empty_field_in_a_find_listing_keeps_the_fields_after_it_in_place() {
+    let mut stdout = record(&["a", "/a", "f", "f", "1", "1", "644", "u", ""]);
+    stdout.extend(record(&["b", "/b", "d", "d", "2", "2", "755", "", "g"]));
 
-    let error = listing(&stdout).expect_err("the empty group is dropped");
+    let entries = listing(&stdout).expect("blank owner and group parse");
 
-    assert_eq!(error.kind, ErrorKind::SudoOutput);
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].name, "a");
+    assert_eq!(entries[1].name, "b");
+    assert_eq!(entries[1].kind, EntryKind::Directory);
 }
 
 #[test]
@@ -297,8 +300,8 @@ fn stat_output_with_a_bad_size_or_mode_fails() {
 }
 
 #[test]
-fn nul_fields_split_on_nul_and_skip_empty_fields() {
-    assert_eq!(nul_split(b"a\0\0b\0"), vec!["a", "b"]);
+fn nul_fields_split_on_each_nul_and_keep_empty_fields() {
+    assert_eq!(nul_split(b"a\0\0b\0"), vec!["a", "", "b"]);
     assert_eq!(nul_split(b"no-terminator"), vec!["no-terminator"]);
     assert_eq!(nul_split(b""), Vec::<String>::new());
     assert_eq!(nul_split(b"\xff\0ok"), vec!["\u{fffd}", "ok"]);

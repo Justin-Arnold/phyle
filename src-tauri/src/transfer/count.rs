@@ -77,12 +77,33 @@ async fn counted(
             _ => entries = entries.saturating_add(1),
         }
     }
-    entries = entries.saturating_add(sorted.archived.len() as u64);
+    // A copy out of an archive counts its bytes, and one entry to a local
+    // path or each entry its upload sends.
+    let archived = sorted
+        .archived
+        .iter()
+        .map(|(_, source)| (source.clone(), false))
+        .chain(
+            sorted
+                .archived_up
+                .iter()
+                .map(|(_, source, _)| (source.clone(), true)),
+        )
+        .collect::<Vec<_>>();
 
     let job = job.clone();
     let (more, items) = jobs::blocking(move || {
         let mut bytes = 0_u64;
         let mut entries = 0_u64;
+        for (source, uploaded) in archived {
+            job.checkpoint(None)?;
+            let (more, items) = match source.measure() {
+                Ok((more, items)) => (more, if uploaded { items } else { 1 }),
+                Err(_) => (0, 1),
+            };
+            bytes = bytes.saturating_add(more);
+            entries = entries.saturating_add(items);
+        }
         for (from, to, symlinks) in local {
             let (more, items) = if (elevated && to.is_some())
                 || (op == Op::Move && to.as_deref().is_some_and(|to| same_filesystem(&from, to)))
@@ -106,10 +127,12 @@ async fn counted(
     Some((bytes.saturating_add(more), entries.saturating_add(items)))
 }
 
-/// Whether `from` and the folder `to` goes in are on one filesystem.
+/// Whether `from` and the folder `to` goes in are on one filesystem: the
+/// folder where it really is, `from` as itself, since a link moves as one.
 fn same_filesystem(from: &Path, to: &Path) -> bool {
-    let device = |path: &Path| std::fs::symlink_metadata(path).map(|metadata| metadata.dev());
-    match (device(from), to.parent().map(device)) {
+    let from_device = std::fs::symlink_metadata(from).map(|metadata| metadata.dev());
+    let device = |path: &Path| std::fs::metadata(path).map(|metadata| metadata.dev());
+    match (from_device, to.parent().map(device)) {
         (Ok(from), Some(Ok(to))) => from == to,
         _ => false,
     }

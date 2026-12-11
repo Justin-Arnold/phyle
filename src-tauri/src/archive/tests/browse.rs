@@ -317,13 +317,8 @@ fn tar_bz2_and_tar_xz_are_not_supported_for_browsing_or_extracting() {
             "This archive format is not supported for extraction."
         );
         assert!(
-            output.is_dir(),
-            "the destination folder is created before the format is checked"
-        );
-        assert_eq!(
-            fs::read_dir(&output).expect("read output").count(),
-            0,
-            "nothing is extracted"
+            !output.exists(),
+            "nothing is made before every format is checked"
         );
     }
 
@@ -331,10 +326,26 @@ fn tar_bz2_and_tar_xz_are_not_supported_for_browsing_or_extracting() {
 }
 
 #[test]
-fn zip_entries_written_here_carry_the_dos_epoch_timestamp() {
+fn zip_entries_written_here_keep_the_files_modified_time() {
     let root = test_root("zip-entry-timestamps");
     let _ = fs::remove_dir_all(&root);
-    let archive_path = write_two_file_zip(&root);
+    fs::create_dir_all(&root).expect("create test root");
+    let note = root.join("note.txt");
+    fs::write(&note, "hello").expect("write note");
+    // DOS times hold even seconds only.
+    let changed = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&note)
+        .and_then(|file| file.set_modified(changed))
+        .expect("set the note's time");
+    let archive_path = root.join("bundle.zip");
+    pack_quietly(
+        &[path_string(&note)],
+        &path_string(&archive_path),
+        &PackOptions::default(),
+    )
+    .expect("create archive");
 
     let metadata = ArchiveRef {
         file: archive_path,
@@ -342,7 +353,7 @@ fn zip_entries_written_here_carry_the_dos_epoch_timestamp() {
     }
     .details()
     .expect("stat zip entry");
-    assert_eq!(metadata.modified_at, Some(315_532_800));
+    assert_eq!(metadata.modified_at, Some(1_700_000_000));
 
     assert_eq!(calendar_seconds(1980, 1, 1, 0, 0, 0), Some(315_532_800));
     assert_eq!(
@@ -352,7 +363,11 @@ fn zip_entries_written_here_carry_the_dos_epoch_timestamp() {
     assert_eq!(calendar_seconds(1970, 1, 1, 0, 0, 60), Some(60));
     assert_eq!(calendar_seconds(1969, 12, 31, 23, 59, 59), None);
     assert_eq!(calendar_seconds(2024, 13, 1, 0, 0, 0), None);
-    assert_eq!(calendar_seconds(2024, 2, 31, 0, 0, 0), Some(1_709_337_600));
+    assert_eq!(calendar_seconds(2024, 2, 31, 0, 0, 0), None);
+    assert_eq!(calendar_seconds(2023, 2, 29, 0, 0, 0), None);
+    assert_eq!(calendar_seconds(2000, 2, 29, 0, 0, 0), Some(951_782_400));
+    assert_eq!(calendar_seconds(1900, 2, 29, 0, 0, 0), None);
+    assert_eq!(calendar_seconds(2024, 4, 31, 0, 0, 0), None);
     assert_eq!(calendar_seconds(2024, 1, 1, 24, 0, 0), None);
 
     let _ = fs::remove_dir_all(&root);

@@ -1,6 +1,7 @@
 //! Comparing two local folders: which entries exist on one side only, and
-//! which differ in type, size or modification time. Contents are never
-//! read.
+//! which differ in type, size or modification time, and, when asked, in
+//! their contents. A folder given as a link to one is followed; links
+//! inside are compared as links.
 
 mod walk;
 
@@ -23,6 +24,10 @@ pub struct Options {
     /// How many folder levels below the roots to descend.
     #[serde(default = "Options::default_depth")]
     pub max_depth: usize,
+    /// Whether files of the same size and time are read to see whether
+    /// they really are the same.
+    #[serde(default)]
+    pub compare_contents: bool,
 }
 
 impl Options {
@@ -36,6 +41,7 @@ impl Default for Options {
         Self {
             include_hidden: false,
             max_depth: Self::default_depth(),
+            compare_contents: false,
         }
     }
 }
@@ -51,7 +57,7 @@ pub enum Status {
     LeftNewer,
     RightNewer,
     /// Same age within the tolerance, or no age to go by, but a different
-    /// size.
+    /// size; or, when contents are compared, different contents.
     Differs,
     /// A folder on one side and not on the other.
     TypeConflict,
@@ -136,9 +142,9 @@ fn compare(left: &str, right: &str, options: &Options) -> Result<Comparison> {
     Ok(walk::Walk::new(&left_root, &right_root, options).run())
 }
 
-/// Fails unless `path` is a folder itself, not a link to one.
+/// Fails unless `path` is a folder, or a link to one.
 fn ensure_folder(path: &Path) -> Result<()> {
-    let metadata = std::fs::symlink_metadata(path)
+    let metadata = std::fs::metadata(path)
         .map_err(|error| Error::io("Unable to read folder for comparison", path, error))?;
 
     if !metadata.is_dir() {

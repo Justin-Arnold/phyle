@@ -17,12 +17,15 @@ use crate::paths;
 /// The path is an argument, never part of the script.
 const CREATE_FILE: &str = "if [ -e \"$1\" ]; then exit 1; fi; : > \"$1\"";
 
-/// A recursive chmod of `$1`: folders below it take `$3`, files below it
-/// `$2`, and the item itself `$2` last, so a mode without search on a folder
-/// can't block the descent.
-const CHMOD_TREE: &str = "find \"$1\" -mindepth 1 -type d -exec chmod \"$3\" {} +; \
-                          find \"$1\" -mindepth 1 -type f -exec chmod \"$2\" {} +; \
-                          chmod \"$2\" \"$1\"";
+/// A recursive chmod of `$1`: folders below it take `$2`, files below it
+/// with no execute `$3`, then those with some `$4`, and the item itself
+/// `$5` last, so a mode without search on a folder can't block the descent.
+/// Files with no execute go first, and `$3` never adds any, so each file
+/// changes once.
+const CHMOD_TREE: &str = "find \"$1\" -mindepth 1 -type d -exec chmod \"$2\" {} +; \
+                          find \"$1\" -mindepth 1 -type f ! -perm /111 -exec chmod \"$3\" {} +; \
+                          find \"$1\" -mindepth 1 -type f -perm /111 -exec chmod \"$4\" {} +; \
+                          chmod \"$5\" \"$1\"";
 
 impl Sudo {
     pub fn list(&self, path: &str) -> Result<Vec<Entry>> {
@@ -69,19 +72,25 @@ impl Sudo {
         self.exec(&call).map(drop)
     }
 
-    /// Sets `mode` on `path`. With `recursive`, files below it take `mode`
-    /// and folders take it with search added wherever read is set.
+    /// Sets `mode` on `path`, as the local backend does: with `recursive`,
+    /// files below it take it as chmod's `X` would and folders take it with
+    /// search added wherever read is set.
     pub fn chmod(&self, path: &str, mode: u32, recursive: bool) -> Result<()> {
         let path = paths::expand(path)?;
-        let mode = mode & 0o7777;
+        let mode = Mode(mode & 0o7777);
+        // Five digits, so chmod clears a folder's setuid and setgid when the
+        // mode has none, as it sets them when it has.
+        let octal = |mode: u32| format!("{mode:05o}");
         let call = if recursive {
             Call::new("sh")
                 .args(["-c", CHMOD_TREE, "sh"])
                 .arg(&path)
-                .arg(format!("{mode:o}"))
-                .arg(format!("{:o}", Mode(mode).searchable()))
+                .arg(octal(mode.searchable()))
+                .arg(octal(mode.for_file(false)))
+                .arg(octal(mode.for_file(true)))
+                .arg(octal(mode.0))
         } else {
-            Call::new("chmod").arg(format!("{mode:o}")).arg(&path)
+            Call::new("chmod").arg(octal(mode.0)).arg(&path)
         };
 
         self.exec(&call.about(&path)).map(drop)

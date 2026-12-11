@@ -104,8 +104,8 @@ impl DesktopEntry {
 }
 
 /// The unlocalised keys of the `[Desktop Entry]` group; a repeated key keeps
-/// its last value. A line must read `Key=value` exactly: `Key = value` is
-/// the key `Key ` and so isn't found.
+/// its last value. Spaces around the `=` are allowed, as the spec and GLib
+/// allow them.
 fn entry_keys(text: &str) -> HashMap<String, String> {
     let mut in_entry = false;
     let mut keys = HashMap::new();
@@ -125,7 +125,7 @@ fn entry_keys(text: &str) -> HashMap<String, String> {
         };
 
         if !key.contains('[') {
-            keys.insert(key.to_string(), value.trim().to_string());
+            keys.insert(key.trim_end().to_string(), value.trim().to_string());
         }
     }
 
@@ -211,12 +211,11 @@ fn split_exec(exec: &str) -> Vec<String> {
     words
 }
 
-/// Fills an `Exec` line's field codes for `path`: `%f`/`%F` with the path,
-/// `%u`/`%U` with its `file://` URI, appending the path when neither
-/// appears. Words that are only `%i`, `%c` or `%k` are dropped; any other
-/// `%` takes the character after it with it, and `%%` is one `%`. The
-/// codes are filled before that, so a `%` in the path itself is treated
-/// the same way.
+/// Fills an `Exec` line's field codes for `path`, in one pass over each
+/// word: `%f`/`%F` with the path, `%u`/`%U` with its `file://` URI, and the
+/// path appended when neither appears. Words that are only `%i`, `%c` or
+/// `%k` are dropped; any other code goes, and `%%` is one `%`. What goes in
+/// is never read again, so a `%` in the path stays as it is.
 fn expand(words: &[String], path: &Path) -> Vec<String> {
     let path_text = path.to_string_lossy().into_owned();
     let uri = url::Url::from_file_path(path)
@@ -230,22 +229,32 @@ fn expand(words: &[String], path: &Path) -> Vec<String> {
             continue;
         }
 
-        let mut word = word.clone();
+        let mut filled = String::new();
+        let mut chars = word.chars();
 
-        if word.contains("%f") || word.contains("%F") {
-            word = word.replace("%f", &path_text).replace("%F", &path_text);
-            has_file = true;
+        while let Some(character) = chars.next() {
+            if character != '%' {
+                filled.push(character);
+                continue;
+            }
+
+            match chars.next() {
+                Some('f' | 'F') => {
+                    filled.push_str(&path_text);
+                    has_file = true;
+                }
+                Some('u' | 'U') => {
+                    filled.push_str(&uri);
+                    has_file = true;
+                }
+                // `%%`, or a `%` at the end.
+                Some('%') | None => filled.push('%'),
+                Some(_) => {}
+            }
         }
 
-        if word.contains("%u") || word.contains("%U") {
-            word = word.replace("%u", &uri).replace("%U", &uri);
-            has_file = true;
-        }
-
-        let word = without_field_codes(&word);
-
-        if !word.is_empty() {
-            command.push(word);
+        if !filled.is_empty() {
+            command.push(filled);
         }
     }
 
@@ -254,27 +263,6 @@ fn expand(words: &[String], path: &Path) -> Vec<String> {
     }
 
     command
-}
-
-/// `value` with each `%` and the character after it removed; `%%` and a
-/// trailing `%` give one `%`.
-fn without_field_codes(value: &str) -> String {
-    let mut result = String::new();
-    let mut chars = value.chars();
-
-    while let Some(character) = chars.next() {
-        if character != '%' {
-            result.push(character);
-            continue;
-        }
-
-        match chars.next() {
-            Some('%') | None => result.push('%'),
-            Some(_) => {}
-        }
-    }
-
-    result
 }
 
 #[cfg(test)]

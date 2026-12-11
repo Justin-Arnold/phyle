@@ -412,3 +412,71 @@ fn a_video_on_an_smb_share_streams_through_one_open_handle() {
     }
     assert_eq!(server.open_files(), 0, "the handle closes once it's left");
 }
+
+#[test]
+fn a_file_inside_an_archive_is_read_whole_or_copied_out_once_to_stream() {
+    let root = temp_root("archive-media");
+    let photo = root.join("photo.png");
+    fs::write(&photo, b"\x89PNG one").expect("write photo");
+    let archive = root.join("pack.zip");
+    let pack = || {
+        crate::archive::pack(
+            &[path_str(&photo)],
+            &path_str(&archive),
+            true,
+            &crate::archive::PackOptions::default(),
+            |_| {},
+            || false,
+        )
+        .expect("pack the photo");
+    };
+    pack();
+    let uri = format!("archive://{}!/photo.png", path_str(&archive));
+    let remotes = Remotes::default();
+
+    let read = tauri::async_runtime::block_on(bytes(&remotes, uri.clone(), None))
+        .expect("read the photo from the archive");
+    assert_eq!(read, b"\x89PNG one");
+
+    let server = MediaServer::default();
+    let served = |server: &MediaServer| -> Option<PathBuf> {
+        let url = match tauri::async_runtime::block_on(stream_url(server, &remotes, uri.clone())) {
+            Ok(url) => url,
+            Err(error)
+                if error.kind == ErrorKind::MediaServer
+                    && error.message.contains("Operation not permitted") =>
+            {
+                return None;
+            }
+            Err(error) => panic!("create stream URL: {error:?}"),
+        };
+        let id = url.rsplit('/').nth(1).expect("the URL holds the file's id");
+        let registry = server.registry.lock().expect("registry");
+        match &registry.get(id).expect("registered").source {
+            server::Source::Local(path) => Some(path.clone()),
+            server::Source::Remote(_) => panic!("an archive entry is served from a copy"),
+        }
+    };
+
+    let Some(first) = served(&server) else {
+        let _ = fs::remove_dir_all(&root);
+        return;
+    };
+    assert_eq!(fs::read(&first).expect("read the copy"), b"\x89PNG one");
+    assert_eq!(served(&server), Some(first.clone()), "the copy is reused");
+
+    // A changed archive gets a new copy. Its size changes, so the stamp
+    // does whatever the clock's resolution.
+    fs::write(&photo, b"\x89PNG second").expect("change the photo");
+    pack();
+    let second = served(&server).expect("served again");
+    assert_ne!(second, first);
+    assert_eq!(fs::read(&second).expect("read the copy"), b"\x89PNG second");
+
+    for copy in [first, second] {
+        if let Some(folder) = copy.parent() {
+            let _ = fs::remove_dir_all(folder);
+        }
+    }
+    let _ = fs::remove_dir_all(&root);
+}

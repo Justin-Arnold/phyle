@@ -77,7 +77,7 @@ fn a_full_index_evicts_the_oldest_scan() {
 }
 
 #[test]
-fn storing_a_key_again_in_a_full_index_still_evicts_the_oldest_scan() {
+fn storing_a_key_again_in_a_full_index_replaces_it_and_evicts_nothing() {
     let index = NameIndex::default();
     fill(&index);
 
@@ -85,7 +85,7 @@ fn storing_a_key_again_in_a_full_index_still_evicts_the_oldest_scan() {
 
     assert_eq!(
         keys(&index),
-        vec!["key-1", "key-2", "key-3", "key-4", "key-5", "key-6", "key-7"]
+        vec!["key-0", "key-1", "key-2", "key-3", "key-4", "key-5", "key-6", "key-7"]
     );
     assert_eq!(
         index.lookup("key-7").expect("replaced entry")[0].name,

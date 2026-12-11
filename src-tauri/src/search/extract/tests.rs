@@ -55,13 +55,13 @@ fn pdf_text_comes_from_its_pages() {
 }
 
 #[test]
-fn opendocument_text_comes_from_content_and_meta_parts_only() {
+fn opendocument_text_comes_from_content_and_meta_parts_only_with_its_breaks_tabs_and_spaces() {
     let text_document = office_zip(&[
         ("mimetype", "application/vnd.oasis.opendocument.text"),
         (
             "content.xml",
             &opendocument(
-                "<office:text><text:h>Title &amp; heading</text:h><text:p>First<text:line-break/>second</text:p><text:p>Tab<text:tab/>bed  spaced   words</text:p></office:text>",
+                r#"<office:text><text:h>Title &amp; heading</text:h><text:p>First<text:line-break/>second</text:p><text:p>Tab<text:tab/>bed  spaced   words</text:p><text:p>Gap<text:s text:c="2"/>here<text:s/>and<text:s text:c="x"/>there</text:p></office:text>"#,
             ),
         ),
         (
@@ -96,7 +96,10 @@ fn opendocument_text_comes_from_content_and_meta_parts_only() {
         ]
         .to_vec(),
         vec![
-            Some("Title & headingFirstsecond\nTabbed spaced words\nMeta title".to_string()),
+            Some(
+                "Title & heading\nFirst\nsecond\nTab\tbed spaced words\nGap  here and there\nMeta title"
+                    .to_string()
+            ),
             Some("A1\nB1\n".to_string()),
             Some("Slide words\n".to_string()),
         ]

@@ -17,11 +17,16 @@ const LIST_FIELDS: usize = 9;
 /// owner and group names, and their ids.
 pub(super) const STAT_FORMAT: &str = "%F\\0%s\\0%Y\\0%W\\0%X\\0%a\\0%U\\0%G\\0%u\\0%g\\0";
 
-/// The fields between NULs, empty ones dropped.
+/// The fields between NULs, each ended by one; an empty field, such as a
+/// blank group name, is kept so the fields after it stay in place.
 pub(super) fn nul_split(stdout: &[u8]) -> Vec<String> {
+    if stdout.is_empty() {
+        return Vec::new();
+    }
     stdout
+        .strip_suffix(&[0])
+        .unwrap_or(stdout)
         .split(|byte| *byte == 0)
-        .filter(|field| !field.is_empty())
         .map(|field| String::from_utf8_lossy(field).into_owned())
         .collect()
 }

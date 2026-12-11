@@ -57,6 +57,14 @@ impl Mode {
         self.0 | ((self.0 & 0o444) >> 2)
     }
 
+    /// What a file below the folder takes in a recursive chmod, as chmod's
+    /// `X` gives it: the mode's read and write, its execute only when the
+    /// file is already `executable` by someone, and never setuid, setgid or
+    /// sticky.
+    pub(crate) fn for_file(self, executable: bool) -> u32 {
+        self.0 & if executable { 0o777 } else { 0o666 }
+    }
+
     /// The mode as the properties view shows it, with whatever is known of
     /// the owner and group.
     pub(crate) fn perms(

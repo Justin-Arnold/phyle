@@ -1,6 +1,7 @@
 //! Collecting the words of XML parts: text, CDATA and character references,
 //! with runs of whitespace squeezed to one space, a line break after each
-//! paragraph or table row, and the whole capped at 8 MiB.
+//! paragraph, heading or table row, OpenDocument's tabs and runs of spaces
+//! kept, and the whole capped at 8 MiB.
 
 use std::borrow::Cow;
 
@@ -56,7 +57,26 @@ impl TextSink {
                     }
                 }
                 Ok(Event::End(event)) if ends_line(event.name().as_ref()) => self.line_break(),
-                Ok(Event::Empty(event)) if breaks_line(event.name().as_ref()) => self.line_break(),
+                Ok(Event::Empty(event)) => match event.name().as_ref() {
+                    name if breaks_line(name) => self.line_break(),
+                    b"text:tab" => self.push_capped("\t"),
+                    // `text:c` spaces, one when it doesn't say.
+                    b"text:s" => {
+                        let count = event
+                            .try_get_attribute("text:c")
+                            .ok()
+                            .flatten()
+                            .and_then(|count| {
+                                std::str::from_utf8(&count.value).ok()?.trim().parse().ok()
+                            })
+                            .unwrap_or(1_usize)
+                            .clamp(1, 64);
+                        if !self.text.is_empty() {
+                            self.push_capped(&" ".repeat(count));
+                        }
+                    }
+                    _ => {}
+                },
                 Ok(_) => {}
             }
         }
@@ -125,14 +145,15 @@ impl TextSink {
     }
 }
 
-/// Elements after which a line ends: paragraphs and table rows.
+/// Elements after which a line ends: paragraphs, OpenDocument headings and
+/// table rows.
 fn ends_line(name: &[u8]) -> bool {
-    matches!(local_name(name), b"p" | b"row" | b"tr")
+    name == b"text:h" || matches!(local_name(name), b"p" | b"row" | b"tr")
 }
 
 /// Empty elements that stand for a line break.
 fn breaks_line(name: &[u8]) -> bool {
-    matches!(local_name(name), b"br" | b"cr")
+    name == b"text:line-break" || matches!(local_name(name), b"br" | b"cr")
 }
 
 /// `name` without its namespace prefix.

@@ -1,5 +1,6 @@
 //! SHA-256 checksums of local and remote files, one at a time or as a pair.
-//! A remote file is downloaded first; archive entries are refused.
+//! A remote file is hashed as it's read, with nothing written to disk;
+//! archive entries are refused.
 
 use std::fs::{self, File};
 use std::io;
@@ -16,6 +17,7 @@ use crate::provider::{self, Role};
 use crate::remote::{RemoteRef, Remotes};
 
 const ALGORITHM: &str = "SHA-256";
+const FILES_ONLY: &str = "Checksum comparison is available for files only.";
 
 /// Two files' checksums, and whether they match.
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -54,12 +56,18 @@ pub async fn checksum_pair(
         ));
     }
 
-    let left = local_copy(remotes, &left_path).await?;
-    let right = local_copy(remotes, &right_path).await?;
-    let mut pair = jobs::blocking(move || compare(&left, &right)).await?;
-    pair.left_path = left_path;
-    pair.right_path = right_path;
-    Ok(pair)
+    let left = sum_of(remotes, &left_path).await?;
+    let right = sum_of(remotes, &right_path).await?;
+    Ok(ChecksumPair {
+        algorithm: ALGORITHM.to_string(),
+        left_path,
+        right_path,
+        equal: left.hex == right.hex,
+        left_hash: left.hex,
+        right_hash: right.hex,
+        left_bytes: left.bytes,
+        right_bytes: right.bytes,
+    })
 }
 
 /// The SHA-256 of one file.
@@ -71,8 +79,7 @@ pub async fn checksum(remotes: &Remotes, path: String) -> Result<Checksum> {
         ));
     }
 
-    let local = local_copy(remotes, &path).await?;
-    let sum = jobs::blocking(move || Sum::of(&paths::expand(&local)?)).await?;
+    let sum = sum_of(remotes, &path).await?;
 
     Ok(Checksum {
         algorithm: ALGORITHM.to_string(),
@@ -82,36 +89,29 @@ pub async fn checksum(remotes: &Remotes, path: String) -> Result<Checksum> {
     })
 }
 
-/// `path` itself, or for a remote file the path of its downloaded copy.
-async fn local_copy(remotes: &Remotes, path: &str) -> Result<String> {
+/// The checksum of the file at `path`: a local one, `~`-expanded, read on
+/// the blocking pool, or a remote one hashed as it's read.
+async fn sum_of(remotes: &Remotes, path: &str) -> Result<Sum> {
     match RemoteRef::parse(path) {
-        Some(remote) => Ok(provider::open_remote(remotes, remote, Role::Transfer)
-            .await?
-            .materialize()
-            .await?
-            .to_string_lossy()
-            .into_owned()),
-        None => Ok(path.to_string()),
+        Some(remote) => {
+            let at = provider::open_remote(remotes, remote, Role::Transfer).await?;
+            let mut hasher = Sha256::new();
+            let bytes = at
+                .read_each(FILES_ONLY, |chunk| {
+                    hasher.update(chunk);
+                    Ok(())
+                })
+                .await?;
+            Ok(Sum {
+                hex: format!("{:x}", hasher.finalize()),
+                bytes,
+            })
+        }
+        None => {
+            let path = path.to_string();
+            jobs::blocking(move || Sum::of(&paths::expand(&path)?)).await
+        }
     }
-}
-
-/// The checksums of two local files, both paths `~`-expanded first.
-fn compare(left: &str, right: &str) -> Result<ChecksumPair> {
-    let left = paths::expand(left)?;
-    let right = paths::expand(right)?;
-    let left_sum = Sum::of(&left)?;
-    let right_sum = Sum::of(&right)?;
-
-    Ok(ChecksumPair {
-        algorithm: ALGORITHM.to_string(),
-        left_path: left.to_string_lossy().into_owned(),
-        right_path: right.to_string_lossy().into_owned(),
-        equal: left_sum.hex == right_sum.hex,
-        left_hash: left_sum.hex,
-        right_hash: right_sum.hex,
-        left_bytes: left_sum.bytes,
-        right_bytes: right_sum.bytes,
-    })
 }
 
 /// A file's SHA-256 in lowercase hex, and how many bytes were hashed.
@@ -127,11 +127,9 @@ impl Sum {
             .map_err(|error| Error::io("Unable to read checksum metadata", path, error))?;
 
         if !metadata.is_file() {
-            return Err(Error::new(
-                ErrorKind::NotAFile,
-                "Checksum comparison is available for files only.",
-            )
-            .at(path.to_string_lossy().into_owned()));
+            return Err(
+                Error::new(ErrorKind::NotAFile, FILES_ONLY).at(path.to_string_lossy().into_owned())
+            );
         }
 
         let unreadable = |error: io::Error| Error::io("Unable to read file checksum", path, error);

@@ -9,7 +9,7 @@ use crate::archive::{self, PackOptions};
 use crate::backend;
 use crate::copier::Symlinks;
 use crate::error::Result;
-use crate::jobs::{self, JobCtx};
+use crate::jobs::{self, JobCtx, TransferControl};
 use crate::location::Location;
 use crate::remote::staging::{self, Workspace};
 use crate::remote::{RemoteRef, Remotes};
@@ -150,7 +150,9 @@ async fn create_staged(
     remote_destination: Option<RemoteRef>,
 ) -> Result<()> {
     let workspace = Workspace::new("archive")?;
-    let local_paths = staging::stage_sources(remotes, &paths, &workspace).await?;
+    // Downloads and uploads stop for the job's pause and cancel too.
+    let ctl = TransferControl::of(job);
+    let local_paths = staging::stage_sources(remotes, &paths, &workspace, &ctl).await?;
     let local_destination = match remote_destination.as_ref() {
         Some(remote) => workspace
             .child(&staging::leaf_name(remote, "archive"))
@@ -182,7 +184,13 @@ async fn create_staged(
 
     if let Some(remote_destination) = remote_destination {
         remotes
-            .upload(&built, remote_destination, overwrite, Symlinks::Preserve)
+            .upload_with(
+                &built,
+                remote_destination,
+                overwrite,
+                Symlinks::Preserve,
+                &ctl,
+            )
             .await?;
     }
 
@@ -199,7 +207,9 @@ async fn extract_staged(
     remote_destination: Option<RemoteRef>,
 ) -> Result<Vec<String>> {
     let workspace = Workspace::new("unarchive")?;
-    let local_paths = staging::stage_sources(remotes, &paths, &workspace).await?;
+    // Downloads and uploads stop for the job's pause and cancel too.
+    let ctl = TransferControl::of(job);
+    let local_paths = staging::stage_sources(remotes, &paths, &workspace, &ctl).await?;
     let local_destination = if remote_destination.is_some() {
         workspace
             .path()
@@ -245,7 +255,7 @@ async fn extract_staged(
             inner: staging::join(&remote_destination.inner, name),
         };
         remotes
-            .upload(&folder, target.clone(), false, Symlinks::Preserve)
+            .upload_with(&folder, target.clone(), false, Symlinks::Preserve, &ctl)
             .await?;
         uploaded.push(target.uri());
     }

@@ -242,47 +242,34 @@ fn creates_password_protected_sevenz() {
 }
 
 #[test]
-fn short_tar_suffixes_are_browsable_but_cannot_be_chosen_when_creating() {
+fn short_tar_endings_can_name_a_new_archive_and_read_back() {
     let root = test_root("short-suffixes");
     let _ = fs::remove_dir_all(&root);
     let source = write_nested_source(&root);
 
-    let tgz_error = pack_quietly(
-        &[path_string(&source)],
-        &path_string(&root.join("bundle.tgz")),
-        &with_format(PackFormat::TarGz),
-    )
-    .expect_err("tgz destination is rejected");
-    assert_eq!(tgz_error.kind, ErrorKind::InvalidPath);
-    assert_eq!(
-        tgz_error.message,
-        "TAR.GZ archive names must end in .tar.gz."
-    );
-    assert!(!root.join("bundle.tgz").exists());
-
-    let tzst_error = pack_quietly(
+    let mismatched = pack_quietly(
         &[path_string(&source)],
         &path_string(&root.join("bundle.tzst")),
-        &with_format(PackFormat::TarZst),
+        &with_format(PackFormat::TarGz),
     )
-    .expect_err("tzst destination is rejected");
-    assert_eq!(tzst_error.kind, ErrorKind::InvalidPath);
+    .expect_err("a .tzst name for a TAR.GZ is refused");
+    assert_eq!(mismatched.kind, ErrorKind::InvalidPath);
     assert_eq!(
-        tzst_error.message,
-        "TAR.ZST archive names must end in .tar.zst."
+        mismatched.message,
+        "TAR.GZ archive names must end in .tar.gz."
     );
+    assert!(!root.join("bundle.tzst").exists());
 
-    for (format, created, renamed) in [
-        (PackFormat::TarGz, "bundle.tar.gz", "bundle.tgz"),
-        (PackFormat::TarZst, "bundle.tar.zst", "bundle.tzst"),
+    for (format, renamed) in [
+        (PackFormat::TarGz, "bundle.tgz"),
+        (PackFormat::TarZst, "bundle.tzst"),
     ] {
         pack_quietly(
             &[path_string(&source)],
-            &path_string(&root.join(created)),
+            &path_string(&root.join(renamed)),
             &with_format(format),
         )
         .expect("create archive");
-        fs::rename(root.join(created), root.join(renamed)).expect("rename archive");
 
         let entries = ArchiveRef {
             file: root.join(renamed),
@@ -325,19 +312,20 @@ fn short_tar_suffixes_are_browsable_but_cannot_be_chosen_when_creating() {
 }
 
 #[test]
-fn an_empty_folder_survives_zip_and_tar_round_trips_but_not_sevenz() {
+fn an_empty_folder_and_an_empty_file_survive_every_round_trip() {
     let root = test_root("empty-folder-round-trip");
     let _ = fs::remove_dir_all(&root);
     let source = root.join("source");
     fs::create_dir_all(source.join("empty")).expect("create empty folder");
     fs::write(source.join("note.txt"), "hello").expect("write note");
+    fs::write(source.join("blank.txt"), "").expect("write empty file");
 
-    for (format, name, keeps_empty_folder) in [
-        (PackFormat::Zip, "bundle.zip", true),
-        (PackFormat::Tar, "bundle.tar", true),
-        (PackFormat::TarGz, "bundle.tar.gz", true),
-        (PackFormat::TarZst, "bundle.tar.zst", true),
-        (PackFormat::SevenZ, "bundle.7z", false),
+    for (format, name) in [
+        (PackFormat::Zip, "bundle.zip"),
+        (PackFormat::Tar, "bundle.tar"),
+        (PackFormat::TarGz, "bundle.tar.gz"),
+        (PackFormat::TarZst, "bundle.tar.zst"),
+        (PackFormat::SevenZ, "bundle.7z"),
     ] {
         let archive_path = root.join(name);
         pack_quietly(
@@ -347,7 +335,7 @@ fn an_empty_folder_survives_zip_and_tar_round_trips_but_not_sevenz() {
         )
         .expect("create archive");
 
-        let listed = ArchiveRef {
+        let mut listed = ArchiveRef {
             file: archive_path.clone(),
             inner: "source".to_string(),
         }
@@ -356,25 +344,30 @@ fn an_empty_folder_survives_zip_and_tar_round_trips_but_not_sevenz() {
         .into_iter()
         .map(|entry| entry.name)
         .collect::<Vec<_>>();
-        let expected_listing = if keeps_empty_folder {
-            vec!["empty".to_string(), "note.txt".to_string()]
-        } else {
-            vec!["note.txt".to_string()]
-        };
-        assert_eq!(listed, expected_listing, "{name}");
+        listed.sort();
+        assert_eq!(listed, ["blank.txt", "empty", "note.txt"], "{name}");
 
         let output = root.join("out");
         let extracted = unpack_quietly(&[path_string(&archive_path)], &path_string(&output))
             .expect("extract archive");
         let extracted_source = PathBuf::from(&extracted[0]).join("source");
         assert!(extracted_source.join("note.txt").is_file(), "{name}");
-        assert_eq!(
-            extracted_source.join("empty").is_dir(),
-            keeps_empty_folder,
-            "{name}"
-        );
+        assert!(extracted_source.join("empty").is_dir(), "{name}");
+        assert!(extracted_source.join("blank.txt").is_file(), "{name}");
         fs::remove_dir_all(&output).expect("clear output");
     }
+
+    // Other 7z tools skip anti-items, so none may be marked. If a newer
+    // sevenz-rust2 writes the flag the right way round, this fails: then
+    // `plain` in create/sevenz.rs must go.
+    let archive = SevenZArchive::open(root.join("bundle.7z")).expect("open the 7z");
+    let anti = archive
+        .files
+        .iter()
+        .filter(|entry| entry.is_anti_item())
+        .map(|entry| entry.name().to_string())
+        .collect::<Vec<_>>();
+    assert!(anti.is_empty(), "marked as anti-items: {anti:?}");
 
     let _ = fs::remove_dir_all(&root);
 }

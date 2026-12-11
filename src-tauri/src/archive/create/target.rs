@@ -3,7 +3,6 @@
 //! asked and only if it's a file, and it may not be one of the sources or
 //! lie inside one. What's there stays until the new archive replaces it.
 
-use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -19,14 +18,9 @@ pub(super) fn prepare(
     let refuse = |kind: ErrorKind, message: String| {
         Error::new(kind, message).at(destination.to_string_lossy().into_owned())
     };
-    let name = destination
-        .file_name()
-        .and_then(OsStr::to_str)
-        .unwrap_or("")
-        .to_ascii_lowercase();
     let extension = format.extension();
 
-    if !name.ends_with(extension) {
+    if !format.names(destination) {
         return Err(refuse(
             ErrorKind::InvalidPath,
             format!("{} archive names must end in {extension}.", format.label()),

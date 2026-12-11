@@ -2,10 +2,8 @@
 //! callers share, such as a remote's short-lived listings and the bounded
 //! reads previews and search make.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use futures::future;
 use futures::stream::{self, StreamExt};
@@ -18,6 +16,7 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::jobs::{JobCtx, TransferControl};
 use crate::location::Location;
 use crate::model::{Entry, EntryDetails, EntryKind};
+use crate::opened;
 use crate::remote::{RemoteRef, Remotes};
 
 /// What a remote connection is wanted for. Browsing stays quick while a
@@ -41,6 +40,20 @@ pub struct At<'a> {
 }
 
 /// The start of a file, or the whole of a small one.
+impl<'a> At<'a> {
+    /// The remote item `remote` on `provider`, for tests that make their
+    /// own provider.
+    #[cfg(test)]
+    pub(crate) fn on(provider: Arc<dyn Provider>, remote: RemoteRef, remotes: &'a Remotes) -> Self {
+        Self {
+            provider,
+            inner: remote.inner.clone(),
+            remote: Some(remote),
+            remotes,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Head {
     pub bytes: Vec<u8>,
@@ -325,6 +338,37 @@ impl<'a> At<'a> {
         })
     }
 
+    /// Reads the whole file in chunks, handing each to `each`, and returns
+    /// how many bytes there were. A read that ends early is refused, and
+    /// anything but a file is refused with `not_a_file`.
+    pub async fn read_each(
+        &self,
+        not_a_file: &str,
+        mut each: impl FnMut(&[u8]) -> Result<()>,
+    ) -> Result<u64> {
+        let stat = self.provider.stat(&self.inner).await?;
+        if !stat.is_file() {
+            return Err(Error::new(ErrorKind::NotAFile, not_a_file).at(self.uri()));
+        }
+
+        let reader = self.provider.open_read(&self.inner).await?;
+        let mut offset = 0;
+        while offset < stat.size {
+            let end = offset.saturating_add(transfer::CHUNK).min(stat.size);
+            let chunk = reader.read(offset..end).await?;
+            if chunk.is_empty() {
+                break;
+            }
+            each(&chunk)?;
+            offset += chunk.len() as u64;
+        }
+
+        if let Some(remote) = &self.remote {
+            transfer::check_length(&remote.remote, &remote.inner, stat.size, offset)?;
+        }
+        Ok(offset)
+    }
+
     /// The size of the file, refusing anything else.
     async fn file_size(&self) -> Result<u64> {
         let stat = self.provider.stat(&self.inner).await?;
@@ -425,22 +469,7 @@ impl<'a> At<'a> {
             .at(self.uri()));
         }
 
-        // Under `phyle-remote-open`. Nothing clears these up yet.
-        let folder = std::env::temp_dir().join("phyle-remote-open").join(format!(
-            "{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&folder).map_err(|error| {
-            Error::io(
-                "Unable to create temporary remote file directory",
-                &folder,
-                error,
-            )
-        })?;
+        let folder = opened::new_folder(opened::Kind::Remote)?;
 
         let name = object::leaf(&remote.inner);
         let target = folder.join(if name.is_empty() {

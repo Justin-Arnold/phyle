@@ -40,10 +40,12 @@ pub async fn same_device(paths: Vec<String>, target_directory: String) -> Result
     }
 
     jobs::blocking_as("Volume comparison failed", None, move || {
-        let target = device(&paths::expand(&target_directory)?)?;
+        // Items land where the folder really is; a link among them moves as
+        // itself.
+        let target = device(&paths::expand(&target_directory)?, true)?;
 
         for path in &paths {
-            if device(&paths::expand(path)?)? != target {
+            if device(&paths::expand(path)?, false)? != target {
                 return Ok(false);
             }
         }
@@ -53,9 +55,15 @@ pub async fn same_device(paths: Vec<String>, target_directory: String) -> Result
     .await
 }
 
-/// The device `path` itself is on, not following a symlink.
-fn device(path: &Path) -> Result<u64> {
-    std::fs::symlink_metadata(path)
+/// The device `path` is on: the one its target is on when `follow`ing a
+/// symlink, else the link's own.
+fn device(path: &Path, follow: bool) -> Result<u64> {
+    let metadata = if follow {
+        std::fs::metadata(path)
+    } else {
+        std::fs::symlink_metadata(path)
+    };
+    metadata
         .map(|metadata| metadata.dev())
         .map_err(|error| Error::io("Unable to read volume metadata", path, error))
 }

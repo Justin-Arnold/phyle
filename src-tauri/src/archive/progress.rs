@@ -5,7 +5,7 @@
 use std::io::{self, Read, Write};
 use std::path::Path;
 
-use super::error::{self, CANCEL_SIGNAL};
+use super::error;
 use super::measure::Tally;
 use crate::error::{Error, Result};
 use crate::model::Progress;
@@ -185,7 +185,7 @@ pub(super) struct Tap<'m, 'a, R> {
 impl<R: Read> Read for Tap<'_, '_, R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         if (self.meter.stop)() {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, CANCEL_SIGNAL));
+            return Err(error::cancel_signal());
         }
 
         if self.meter.counts.file_total != self.size {

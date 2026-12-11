@@ -121,7 +121,7 @@ fn plain_text_search_finds_matches_across_read_boundaries() {
 }
 
 #[test]
-fn ignoring_case_reports_offsets_into_the_lowercased_line() {
+fn ignoring_case_reports_offsets_into_the_line_as_written() {
     let find = |line: &str, query: &str, case_sensitive: bool| {
         Needle::literal(query, case_sensitive).find(line)
     };
@@ -134,12 +134,17 @@ fn ignoring_case_reports_offsets_into_the_lowercased_line() {
     assert_eq!(find("İstanbul needle", "needle", true), Some((10, 16)));
     assert_eq!(
         find("İstanbul needle", "needle", false),
-        Some((11, 17)),
-        "İ lowercases to three bytes, shifting the offsets past the match"
+        Some((10, 16)),
+        "İ lowercases to three bytes, but the offsets are the line's"
     );
     assert_eq!(
         find("\u{212A}elvin needle", "needle", false),
-        Some((7, 13)),
-        "the Kelvin sign lowercases to one byte, shifting the offsets before the match"
+        Some((9, 15)),
+        "the Kelvin sign lowercases to one byte, but the offsets are the line's"
     );
+    let kelvin = "\u{212A}elvin needle";
+    assert_eq!(find(kelvin, "kelvin", false), Some((0, 8)));
+    assert_eq!(&kelvin[0..8], "\u{212A}elvin");
+    // Matching part of İ's lowercase takes the whole character.
+    assert_eq!(find("aİb", "i", false), Some((1, 3)));
 }

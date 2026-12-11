@@ -921,9 +921,9 @@ impl Shared {
                 error = refused;
                 Some(previous.clone())
             }
-            (Some(positions), Some(previous), Some(report)) => {
-                Some(retry::merged(previous, positions, report))
-            }
+            (Some(positions), Some(previous), Some(_)) => own
+                .as_ref()
+                .map(|own| retry::merged(previous, positions, own)),
             _ => own.clone(),
         };
         let own = if retrying.is_some() && error.as_ref().is_some_and(is_password_problem) {

@@ -130,8 +130,9 @@ fn archive_uri_inner_paths_are_normalized() {
         compose(archive, "  spaced  / name "),
         format!("{root}spaced/name")
     );
-    assert_eq!(compose(archive, "../escape"), root);
-    assert_eq!(compose(archive, "a/../b"), root);
+    assert_eq!(compose(archive, "../escape"), format!("{root}../escape"));
+    assert_eq!(compose(archive, "a/../b"), format!("{root}a/../b"));
+    assert_eq!(ArchiveRef::parse(&compose(archive, "a/../b")), None);
 
     let entry = |inner: &str| ArchiveRef {
         file: PathBuf::from("/tmp/a.zip"),

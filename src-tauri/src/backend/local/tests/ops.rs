@@ -8,7 +8,7 @@ use crate::backend::{Backend, LocalFs};
 use crate::error::ErrorKind;
 
 fn mode_of(path: &std::path::Path) -> u32 {
-    fs::metadata(path).expect("metadata").permissions().mode() & 0o777
+    fs::metadata(path).expect("metadata").permissions().mode() & 0o7777
 }
 
 #[test]
@@ -32,6 +32,45 @@ fn a_new_file_is_empty_and_never_replaces_an_existing_one() {
         fs::read_to_string(&target).expect("read preserved file"),
         "keep me"
     );
+}
+
+#[test]
+fn recursive_chmod_gives_files_execute_only_when_they_had_some_and_no_setgid() {
+    let root = Scratch::new("set-perms-x");
+    let folder = root.join("shared");
+    let sub = folder.join("sub");
+    fs::create_dir_all(&sub).expect("nested folders");
+    let plain = folder.join("notes.txt");
+    let tool = sub.join("tool.sh");
+    fs::write(&plain, "x").expect("write plain");
+    fs::write(&tool, "y").expect("write tool");
+    set_mode(&plain, 0o600);
+    set_mode(&tool, 0o700);
+    let setgid = if root.takes_setgid() { 0o2000 } else { 0 };
+
+    LocalFs
+        .chmod(&Scratch::text(&folder), 0o775 | setgid, true)
+        .expect("recursive chmod");
+
+    assert_eq!(
+        mode_of(&folder),
+        0o775 | setgid,
+        "the top folder takes the mode"
+    );
+    assert_eq!(
+        mode_of(&sub),
+        0o775 | setgid,
+        "a folder inside keeps setgid"
+    );
+    assert_eq!(mode_of(&plain), 0o664, "no execute, no setgid");
+    assert_eq!(mode_of(&tool), 0o775, "execute kept, no setgid");
+
+    LocalFs
+        .chmod(&Scratch::text(&folder), 0o644, true)
+        .expect("recursive chmod without execute");
+    set_mode(&folder, 0o755);
+    assert_eq!(mode_of(&sub), 0o755);
+    assert_eq!(mode_of(&tool), 0o644, "the mode's execute is off");
 }
 
 #[test]

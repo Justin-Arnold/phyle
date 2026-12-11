@@ -8,6 +8,8 @@ mod remote;
 use super::category::Kind;
 
 pub(crate) use local::{local_root, search_local};
+#[cfg(test)]
+pub(crate) use remote::search_at;
 pub(crate) use remote::search_remote;
 
 /// One entry met on a walk, as matching and the filters see it.

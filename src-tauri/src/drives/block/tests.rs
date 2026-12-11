@@ -88,15 +88,3 @@ fn device_names_are_the_last_path_component() {
     assert_eq!(name(""), None);
     assert_eq!(Block::named("sdb1").dev_path(), "/dev/sdb1");
 }
-
-#[test]
-fn block_device_candidates_add_the_name_without_its_partition_number() {
-    let names = |name: &str| Block::named(name).with_disk_name();
-
-    assert_eq!(names("sdb1"), vec!["sdb", "sdb1"]);
-    assert_eq!(names("sda"), vec!["sda"]);
-    assert_eq!(names("nvme0n1p2"), vec!["nvme0n1", "nvme0n1p2"]);
-    assert_eq!(names("mmcblk0p1"), vec!["mmcblk0", "mmcblk0p1"]);
-    assert_eq!(names("nvme0n1"), vec!["nvme0n", "nvme0n1"]);
-    assert_eq!(names("123"), vec!["123"]);
-}

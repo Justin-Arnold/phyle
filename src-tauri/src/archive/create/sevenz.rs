@@ -42,6 +42,16 @@ fn methods(options: &PackOptions) -> Vec<EncoderConfiguration> {
     }
 }
 
+/// `entry`, marked so the archive calls it an ordinary item. sevenz-rust2
+/// up to 0.20 writes the anti-item flag reversed: an entry with no data, a
+/// folder or an empty file, that isn't marked comes out as an anti-item,
+/// which other tools take for a deletion and skip. Marked, none are listed
+/// as anti-items. The writer reads the flag only for entries without data.
+fn plain(mut entry: ArchiveEntry) -> ArchiveEntry {
+    entry.is_anti_item = true;
+    entry
+}
+
 fn entry_name(name: &Path) -> Result<String> {
     Ok(stored_name(name, "7z")?.to_string_lossy().into_owned())
 }
@@ -54,7 +64,7 @@ impl Sink for SevenZSink {
         name: &Path,
         _: &Metadata,
     ) -> Result<()> {
-        let entry = ArchiveEntry::from_path(source, entry_name(name)?);
+        let entry = plain(ArchiveEntry::from_path(source, entry_name(name)?));
 
         self.writer
             .push_archive_entry::<&[u8]>(entry, None)
@@ -74,7 +84,7 @@ impl Sink for SevenZSink {
         let name = entry_name(name)?;
         let file = File::open(source)
             .map_err(|error| Error::io("Unable to open archive source file", source, error))?;
-        let entry = ArchiveEntry::from_path(source, name);
+        let entry = plain(ArchiveEntry::from_path(source, name));
 
         self.writer
             .push_archive_entry(entry, Some(meter.tap(file, source, metadata.len())))

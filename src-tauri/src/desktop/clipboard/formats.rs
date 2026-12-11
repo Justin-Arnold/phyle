@@ -60,7 +60,14 @@ pub fn read_uri_list(text: &str) -> Vec<String> {
 /// A GNOME file payload: `copy` or `cut`, then file URIs. `None` when the
 /// action is unknown or no line is a local file URI.
 pub fn read_gnome_payload(text: &str) -> Option<ClipboardFiles> {
-    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let mut lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .peekable();
+    // Nautilus puts its format's name on a line of its own first, when the
+    // payload is offered as plain text.
+    lines.next_if_eq(&"x-special/nautilus-clipboard");
     let mode = match lines.next()? {
         "copy" => Mode::Copy,
         "cut" => Mode::Move,

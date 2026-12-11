@@ -6,6 +6,7 @@ use super::*;
 fn compare_classify_files_uses_a_two_second_mtime_window() {
     let meta = |size: u64, secs: Option<u64>| Meta {
         is_dir: false,
+        is_link: false,
         size: Some(size),
         modified_at: secs,
     };

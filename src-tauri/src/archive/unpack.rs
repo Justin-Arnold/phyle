@@ -48,13 +48,18 @@ where
     }
 
     let destination = paths::expand(destination_directory)?;
-    fs::create_dir_all(&destination)
-        .map_err(|error| Error::io("Unable to create extraction directory", &destination, error))?;
-
     let archives = paths
         .iter()
         .map(|path| paths::expand(path))
         .collect::<Result<Vec<_>>>()?;
+    // Every archive is checked before anything is made.
+    let formats = archives
+        .iter()
+        .map(|archive| archive_format(archive))
+        .collect::<Result<Vec<_>>>()?;
+    fs::create_dir_all(&destination)
+        .map_err(|error| Error::io("Unable to create extraction directory", &destination, error))?;
+
     let mut meter = Meter::new(&mut on_progress, &mut should_cancel);
     meter.report(Some(&destination), true);
     let tally = measure::archives(&archives, &mut meter)?;
@@ -63,8 +68,7 @@ where
 
     let mut folders = Vec::new();
 
-    for (archive, path) in archives.iter().zip(paths) {
-        let format = archive_format(archive)?;
+    for ((archive, path), format) in archives.iter().zip(paths).zip(formats) {
         // Where it's meant to go, for what's shown while it unpacks.
         let shown = free_folder(&destination, archive)?;
         let staged = StagedReplace::named(&shown, stage(path).as_deref(), "extract")?;

@@ -13,7 +13,7 @@ mod unified;
 mod walk;
 
 #[cfg(test)]
-mod fixtures;
+pub(crate) mod fixtures;
 
 pub use category::{Category, Kind};
 pub use events::SearchBatch;

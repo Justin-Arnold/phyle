@@ -49,14 +49,20 @@ fn a_folder_copied_out_shows_only_once_complete_under_the_jobs_stage() {
     let seen = Cell::new(0);
 
     entry
-        .extract_each(&destination, false, Some(".phyle-copy-1-0.tmp"), |shown| {
-            assert!(!destination.exists(), "the folder showed half copied");
-            assert!(!shown.to_string_lossy().contains(".phyle-"), "{shown:?}");
-            if root.join(".phyle-copy-1-0.tmp").exists() {
-                seen.set(seen.get() + 1);
-            }
-            Ok(())
-        })
+        .extract_each(
+            &destination,
+            false,
+            Some(".phyle-copy-1-0.tmp"),
+            |shown| {
+                assert!(!destination.exists(), "the folder showed half copied");
+                assert!(!shown.to_string_lossy().contains(".phyle-"), "{shown:?}");
+                if root.join(".phyle-copy-1-0.tmp").exists() {
+                    seen.set(seen.get() + 1);
+                }
+                Ok(())
+            },
+            |_| Ok(()),
+        )
         .expect("copied out");
 
     assert!(seen.get() > 0, "the copy never went through its stage");
@@ -81,14 +87,20 @@ fn a_cancelled_copy_out_leaves_nothing() {
     let calls = Cell::new(0);
 
     let error = entry
-        .extract_each(&destination, false, None, |_| {
-            calls.set(calls.get() + 1);
-            if calls.get() > 2 {
-                Err(Error::new(ErrorKind::Cancelled, "Cancelled."))
-            } else {
-                Ok(())
-            }
-        })
+        .extract_each(
+            &destination,
+            false,
+            None,
+            |_| {
+                calls.set(calls.get() + 1);
+                if calls.get() > 2 {
+                    Err(Error::new(ErrorKind::Cancelled, "Cancelled."))
+                } else {
+                    Ok(())
+                }
+            },
+            |_| Ok(()),
+        )
         .expect_err("cancelled");
 
     assert_eq!(error.kind, ErrorKind::Cancelled);

@@ -134,3 +134,30 @@ fn a_local_snapshot_expands_the_home_folder() {
     );
     assert!(Snapshot::take("~").is_some());
 }
+
+#[test]
+fn same_device_follows_a_destination_folder_that_is_a_link_but_not_a_source_link() {
+    let root = Scratch::new("same-device-links");
+    let file = root.join("notes.txt");
+    fs::write(&file, "x").expect("write file");
+    let here = root.join("here");
+    fs::create_dir_all(&here).expect("make folder");
+    // /proc is a filesystem of its own on Linux, never the scratch folder's.
+    let elsewhere = root.join("elsewhere");
+    std::os::unix::fs::symlink("/proc", &elsewhere).expect("link to /proc");
+    let to_here = root.join("to-here");
+    std::os::unix::fs::symlink(&here, &to_here).expect("link to here");
+    let same = |paths: Vec<String>, into: &std::path::Path| {
+        tauri::async_runtime::block_on(crate::transfer::same_device(paths, Scratch::text(into)))
+            .expect("compare devices")
+    };
+
+    assert!(same(vec![Scratch::text(&file)], &here));
+    assert!(same(vec![Scratch::text(&file)], &to_here));
+    assert!(
+        !same(vec![Scratch::text(&file)], &elsewhere),
+        "the folder the link leads to is elsewhere"
+    );
+    // A link moves as itself, so its own device counts, not /proc's.
+    assert!(same(vec![Scratch::text(&elsewhere)], &here));
+}

@@ -217,7 +217,19 @@ const head = 'sticky top-0 bg-surface font-normal';
           >
             {{ compare.comparing ? 'Comparing…' : `${identical.toLocaleString()} identical` }}
           </span>
-          <label class="ml-auto flex items-center gap-2 text-sm text-fg">
+          <label
+            class="ml-auto flex items-center gap-2 text-sm text-fg"
+            title="Reads files of the same size and time to check they hold the same bytes. Slower on big folders."
+          >
+            <input
+              type="checkbox"
+              class="accent-accent"
+              :checked="compare.compareContents"
+              @change="compare.setCompareContents(isChecked($event))"
+            >
+            Compare contents
+          </label>
+          <label class="flex items-center gap-2 text-sm text-fg">
             <input
               type="checkbox"
               class="accent-accent"

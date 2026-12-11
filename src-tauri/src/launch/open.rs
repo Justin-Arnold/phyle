@@ -28,9 +28,9 @@ pub async fn by_default(
     edit_sync: &EditSync,
     path: String,
 ) -> Result<()> {
-    let item = Item::new(path);
-    let (_, remembered) = item.remembered(store)?;
+    let item = Item::new(path)?;
     let copy = item.fetch(remotes).await?;
+    let (_, remembered) = item.remembered(store, Some(&copy.path))?;
 
     apps::open_in_default(&copy.path, remembered)?;
     copy.keep_synced(&app, edit_sync);
@@ -40,10 +40,11 @@ pub async fn by_default(
 /// The apps that can open `path`, and which one is its default. A remote
 /// file isn't downloaded for this.
 pub async fn choices(store: &Db, path: String) -> Result<AppChoices> {
-    let item = Item::new(path);
-    let (file_type, remembered) = item.remembered(store)?;
+    let item = Item::new(path)?;
+    let copy = item.local_copy().await?;
+    let (file_type, remembered) = item.remembered(store, copy.as_deref())?;
 
-    Ok(match item.local_copy().await? {
+    Ok(match copy {
         Some(path) => AppChoices::for_file(&path, remembered),
         None => AppChoices::for_type(file_type, remembered),
     })
@@ -60,12 +61,12 @@ pub async fn in_editor(
     editor_command: Option<String>,
 ) -> Result<()> {
     let editor = tools::editor_command(editor_command);
-    let item = Item::new(path);
+    let item = Item::new(path)?;
+    let copy = item.fetch(remotes).await?;
     let remembered = match editor {
         Some(_) => None,
-        None => item.remembered(store)?.1,
+        None => item.remembered(store, Some(&copy.path))?.1,
     };
-    let copy = item.fetch(remotes).await?;
 
     match &editor {
         Some(command) => tools::run_editor(command, &copy.path)?,
@@ -87,9 +88,9 @@ pub async fn with_app(
     app_id: String,
     remember: bool,
 ) -> Result<()> {
-    let item = Item::new(path);
-    let (file_type, remembered) = item.remembered(store)?;
+    let item = Item::new(path)?;
     let copy = item.fetch(remotes).await?;
+    let (file_type, remembered) = item.remembered(store, Some(&copy.path))?;
     let choices = if copy.remote.is_some() {
         AppChoices::for_type(file_type.clone(), remembered)
     } else {
@@ -138,17 +139,25 @@ struct Item {
 }
 
 impl Item {
-    fn new(path: String) -> Self {
-        let location = Location::parse(&path);
-        Self { path, location }
+    /// The item at `path`; a `remote://` path that names no remote is
+    /// refused rather than taken for a local file.
+    fn new(path: String) -> Result<Self> {
+        let location = Location::read(&path)?;
+        Ok(Self { path, location })
     }
 
     /// The item's type, and the app remembered for it. A remote file is
-    /// typed by its name; anything else by the file at its path.
-    fn remembered(&self, store: &Db) -> Result<(FileType, Option<DefaultApp>)> {
-        let file_type = match &self.location {
-            Location::Remote(remote) => FileType::of_name(&remote.inner),
-            _ => FileType::of_file(Path::new(&self.path)),
+    /// typed by its name; anything else by its local `copy`, which for an
+    /// archive entry is the entry extracted.
+    fn remembered(
+        &self,
+        store: &Db,
+        copy: Option<&Path>,
+    ) -> Result<(FileType, Option<DefaultApp>)> {
+        let file_type = match (&self.location, copy) {
+            (Location::Remote(remote), _) => FileType::of_name(&remote.inner),
+            (_, Some(copy)) => FileType::of_file(copy),
+            (_, None) => FileType::of_file(Path::new(&self.path)),
         };
         let remembered = store.default_app(&file_type.key)?;
         Ok((file_type, remembered))

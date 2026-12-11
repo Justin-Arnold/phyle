@@ -23,7 +23,7 @@ export type PermissionsView =
       /** The mode as read, with only the permission and special bits. */
       readonly mode: number;
       readonly isFolder: boolean;
-      /** Whether everything inside can be changed too: a local folder that isn't a link. */
+      /** Whether everything inside can be changed too: a folder on this machine that isn't a link. */
       readonly canRecurse: boolean;
     };
 
@@ -43,6 +43,22 @@ export const usePermissions = defineStore('permissions', () => {
   const failure = ref<string | null>(null);
   /** Counts openings, so a late answer for an earlier item is dropped. */
   let opening = 0;
+
+  /**
+   * Whether `path` is on this machine: a local path, or on a remote that's a
+   * folder here. Changing everything inside, and sudo, work there.
+   */
+  function onThisMachine(path: string): boolean {
+    const location = parseLocation(path);
+    if (location?.kind === 'local') {
+      return true;
+    }
+    if (location?.kind !== 'remote') {
+      return false;
+    }
+    const remote = useDrives().remotes.find((each) => each.id === location.remoteId);
+    return remote?.drive.capabilities?.isMountBacked === true;
+  }
 
   /** Why permissions at `path` can't be changed, or null when they can. */
   function unsupportedReason(path: string): string | null {
@@ -92,7 +108,7 @@ export const usePermissions = defineStore('permissions', () => {
         perms,
         mode: perms.mode & MODE_BITS,
         isFolder,
-        canRecurse: isFolder && !details.isSymlink && !item.isSymlink && parseLocation(item.path)?.kind === 'local',
+        canRecurse: isFolder && !details.isSymlink && !item.isSymlink && onThisMachine(item.path),
       };
     } catch (error) {
       if (ticket === opening) {
@@ -125,8 +141,11 @@ export const usePermissions = defineStore('permissions', () => {
     applying.value = true;
     failure.value = null;
     try {
-      await withSudo([item.path], `Changing the permissions of ${quoted(item.name)}`, (password) =>
-        call(commands.entryChmod(item.path, mode, inside, password)),
+      await withSudo(
+        [item.path],
+        `Changing the permissions of ${quoted(item.name)}`,
+        (password) => call(commands.entryChmod(item.path, mode, inside, password)),
+        onThisMachine(item.path),
       );
     } catch (error) {
       if (ticket === opening) {
