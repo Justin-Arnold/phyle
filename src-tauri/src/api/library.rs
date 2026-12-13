@@ -1,0 +1,164 @@
+//! Commands for what Phyle keeps in its database: bookmarks and their groups,
+//! tags, recent locations, the job journal, settings, the window size and
+//! the UI's keyed preferences.
+//!
+//! Each runs on the blocking thread pool through [`Db::in_background`]. A
+//! synchronous command would run on the main thread, which also carries
+//! every other command and event, so a commit waiting seconds on a busy disk
+//! would freeze the whole window, Cancel included.
+
+use std::collections::HashMap;
+
+use serde_json::Value;
+use tauri::State;
+
+use crate::db::{
+    Bookmark, BookmarkGroup, Db, JournalEntry, LogLine, NewBookmark, PrefKey, Recent, TagShift,
+};
+use crate::error::Result;
+
+#[tauri::command]
+#[specta::specta]
+pub async fn favorites_list(store: State<'_, Db>) -> Result<Vec<Bookmark>> {
+    store.in_background(Db::bookmarks).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn favorite_add(favorite: NewBookmark, store: State<'_, Db>) -> Result<Bookmark> {
+    store
+        .in_background(move |db| db.add_bookmark(favorite))
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn favorite_remove(id: String, store: State<'_, Db>) -> Result<()> {
+    store.in_background(move |db| db.remove_bookmark(id)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn favorite_move(
+    id: String,
+    target_group_id: Option<String>,
+    target_index: i64,
+    store: State<'_, Db>,
+) -> Result<Vec<Bookmark>> {
+    store
+        .in_background(move |db| db.move_bookmark(id, target_group_id, target_index))
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn groups_list(store: State<'_, Db>) -> Result<Vec<BookmarkGroup>> {
+    store.in_background(Db::bookmark_groups).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn group_add(name: String, store: State<'_, Db>) -> Result<BookmarkGroup> {
+    store.in_background(move |db| db.add_group(name)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn group_remove(id: String, store: State<'_, Db>) -> Result<()> {
+    store.in_background(move |db| db.remove_group(id)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn tags_list(store: State<'_, Db>) -> Result<HashMap<String, String>> {
+    store.in_background(|db| Ok(db.tags())).await
+}
+
+/// Tags every path with `color`, or clears their tags when it is `None`.
+/// Stops at the first path that fails.
+#[tauri::command]
+#[specta::specta]
+pub async fn tags_set(
+    paths: Vec<String>,
+    color: Option<String>,
+    store: State<'_, Db>,
+) -> Result<()> {
+    store
+        .in_background(move |db| {
+            paths
+                .into_iter()
+                .try_for_each(|path| db.set_tag(path, color.clone()))
+        })
+        .await
+}
+
+/// Carries each tag to where its item moved. Stops at the first that fails.
+#[tauri::command]
+#[specta::specta]
+pub async fn tags_move(moves: Vec<TagShift>, store: State<'_, Db>) -> Result<()> {
+    store
+        .in_background(move |db| {
+            moves
+                .iter()
+                .try_for_each(|tag| db.move_tag(&tag.from, &tag.to))
+        })
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn recents_list(store: State<'_, Db>) -> Result<Vec<Recent>> {
+    store.in_background(Db::recents).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn recents_push(path: String, name: String, store: State<'_, Db>) -> Result<()> {
+    store
+        .in_background(move |db| db.push_recent(path, name))
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn recents_remove(path: String, store: State<'_, Db>) -> Result<()> {
+    store.in_background(move |db| db.remove_recent(path)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn recents_clear(store: State<'_, Db>) -> Result<()> {
+    store.in_background(Db::clear_recents).await
+}
+
+/// The newest `limit` journal entries, newest first: what the Log shows.
+#[tauri::command]
+#[specta::specta]
+pub async fn journal_list(limit: u32, store: State<'_, Db>) -> Result<Vec<JournalEntry>> {
+    store
+        .in_background(move |db| db.journal_summaries(limit))
+        .await
+}
+
+/// Logs something done at once rather than as a job, such as a rename.
+#[tauri::command]
+#[specta::specta]
+pub async fn journal_log(line: LogLine, store: State<'_, Db>) -> Result<JournalEntry> {
+    store.in_background(move |db| db.journal_log(line)).await
+}
+
+/// The JSON saved under `key`, or `null` if nothing was saved there.
+#[tauri::command]
+#[specta::specta]
+pub async fn prefs_load(key: PrefKey, store: State<'_, Db>) -> Result<Option<Value>> {
+    store.in_background(move |db| db.pref(key)).await
+}
+
+/// Replaces what is saved under `key` with `value`.
+#[tauri::command]
+#[specta::specta]
+pub async fn prefs_save(key: PrefKey, value: Value, store: State<'_, Db>) -> Result<()> {
+    store
+        .in_background(move |db| db.save_pref(key, value))
+        .await
+}

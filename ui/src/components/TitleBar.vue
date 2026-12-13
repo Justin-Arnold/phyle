@@ -1,0 +1,189 @@
+<script setup vapor lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { PanelLeft, PanelRight, SlidersHorizontal } from 'lucide';
+import {
+  PopoverContent,
+  PopoverPortal,
+  PopoverRoot,
+  PopoverTrigger,
+  TooltipContent,
+  TooltipPortal,
+  TooltipProvider,
+  TooltipRoot,
+  TooltipTrigger,
+} from 'reka-ui/vapor';
+import { inDesktopApp, windowActions } from '@/api/window';
+import { appCommandById, appKeymap } from '@/commands/app';
+import { appCommandContext } from '@/commands/appContext';
+import { windowDragHandlers } from '@/interaction/windowDrag';
+import { ICONS } from '@/model/icons';
+import { keysFor } from '@/model/keymap';
+import { useLayout } from '@/stores/layout';
+import { useSettings } from '@/stores/settings';
+import { useWindowButtons } from '@/stores/windowButtons';
+import BarDivider from './BarDivider.vue';
+import IconButton from './IconButton.vue';
+import LucideIcon from './LucideIcon.vue';
+import PaneToolbar from './PaneToolbar.vue';
+import { TOOLTIP_DELAY_MS } from './tooltips';
+import SidebarPanel from './sidebar/SidebarPanel.vue';
+import WindowControls from './WindowControls.vue';
+import WorkspaceMenu from './WorkspaceMenu.vue';
+
+const windowButtons = useWindowButtons();
+const layout = useLayout();
+const settings = useSettings();
+const desktop = inDesktopApp();
+const drag = windowDragHandlers();
+const maximized = ref(false);
+
+const buttonsLeft = computed(() => (desktop ? windowButtons.buttons.left : []));
+const buttonsRight = computed(() => (desktop ? windowButtons.buttons.right : []));
+
+/**
+ * With the sidebar open, the left part reaches from the window's edge to the
+ * sidebar's, so its last divider sits on that edge. The divider's own space
+ * after it (8px) reaches over the panes, as the tabs' does below.
+ */
+const DIVIDER_SPACE = 8;
+const startStyle = computed(() => {
+  if (!layout.sidebarVisible) {
+    return undefined;
+  }
+  return { width: `${layout.sidebarWidth + DIVIDER_SPACE}px` };
+});
+
+/** The keys bound to an app command, for its button's tooltip. */
+const keysOf = (id: string) => keysFor(appKeymap, id);
+
+/** Runs an app command, as its keys would. */
+function run(id: string): void {
+  appCommandById.get(id)?.run(appCommandContext());
+}
+
+let stopWatching: (() => void) | null = null;
+
+onMounted(() => {
+  const refresh = () => {
+    void windowActions.isMaximized().then((value) => {
+      maximized.value = value;
+    });
+  };
+  refresh();
+  stopWatching = windowActions.onResized(refresh);
+});
+
+onBeforeUnmount(() => stopWatching?.());
+</script>
+
+<template>
+  <TooltipProvider :delay-duration="TOOLTIP_DELAY_MS">
+    <!-- Dragging the bar's own space moves the window, and a double click maximizes it. -->
+    <header
+      class="flex h-11 shrink-0 items-center bg-surface pr-2 select-none"
+      @pointerdown="drag.onPointerdown"
+      @pointermove="drag.onPointermove"
+      @pointerup="drag.onPointerup"
+      @pointercancel="drag.onPointercancel"
+      @dblclick="drag.onDblclick"
+    >
+      <!--
+        The left part: the window's buttons and what acts on the whole window.
+        With the sidebar open it sits above the sidebar, so the pane's
+        controls start where the panes do.
+      -->
+      <div
+        class="flex shrink-0 items-center self-stretch pl-2"
+        data-bar-start
+        :style="startStyle"
+      >
+        <WindowControls
+          v-if="buttonsLeft.length > 0"
+          :buttons="buttonsLeft"
+          :maximized="maximized"
+        />
+        <BarDivider v-if="buttonsLeft.length > 0" />
+        <div class="flex shrink-0 items-center gap-1">
+          <IconButton
+            :icon="PanelLeft"
+            :label="layout.sidebarVisible ? 'Hide the sidebar' : 'Show the sidebar'"
+            :keys="keysOf('sidebar.toggle')"
+            :pressed="layout.sidebarVisible"
+            @press="run('sidebar.toggle')"
+          />
+          <!-- With the sidebar hidden, its places, and the workspaces when they're on, are a click away here. -->
+          <PopoverRoot v-if="!layout.sidebarVisible">
+            <!-- A wrapping element rather than as-child, which Vapor's interop handles poorly. -->
+            <TooltipRoot>
+              <TooltipTrigger
+                as="span"
+                class="flex"
+              >
+                <PopoverTrigger
+                  class="grid size-7 shrink-0 place-items-center rounded-sm text-fg-muted outline-none hover:bg-elevated hover:text-fg focus-visible:outline-1 focus-visible:outline-accent data-[state=open]:bg-elevated data-[state=open]:text-fg"
+                  aria-label="Places"
+                >
+                  <LucideIcon :icon="ICONS['map-pin']" />
+                </PopoverTrigger>
+              </TooltipTrigger>
+              <TooltipPortal>
+                <TooltipContent
+                  side="bottom"
+                  :side-offset="6"
+                  :collision-padding="8"
+                  class="z-(--layer-popover) rounded-sm border border-line bg-elevated px-2 py-1 text-sm text-fg shadow-overlay"
+                >
+                  Places
+                </TooltipContent>
+              </TooltipPortal>
+            </TooltipRoot>
+            <PopoverPortal>
+              <PopoverContent
+                align="start"
+                :side-offset="4"
+                class="z-(--layer-popover) flex max-h-160 w-72 flex-col rounded-md border border-line bg-surface shadow-overlay outline-none"
+              >
+                <SidebarPanel :workspaces="false" />
+              </PopoverContent>
+            </PopoverPortal>
+          </PopoverRoot>
+          <WorkspaceMenu
+            v-if="!layout.sidebarVisible && settings.settings.features.workspaces"
+            class="w-48"
+          />
+        </div>
+        <span
+          v-if="layout.sidebarVisible"
+          data-window-drag
+          class="min-w-0 flex-1 self-stretch"
+        />
+        <!-- With the sidebar open, this one sits on the sidebar's edge. -->
+        <BarDivider />
+      </div>
+      <PaneToolbar />
+      <BarDivider />
+      <!-- The panel toggle sits at the edge, above the panel, as the sidebar's does on the left. -->
+      <div class="flex shrink-0 items-center gap-1">
+        <IconButton
+          :icon="SlidersHorizontal"
+          label="Open settings"
+          :keys="keysOf('app.settings')"
+          @press="run('app.settings')"
+        />
+        <IconButton
+          :icon="PanelRight"
+          :label="layout.previewVisible ? 'Hide the preview panel' : 'Show the preview panel'"
+          :keys="keysOf('preview.toggle')"
+          :pressed="layout.previewVisible"
+          @press="run('preview.toggle')"
+        />
+      </div>
+      <BarDivider v-if="buttonsRight.length > 0" />
+      <WindowControls
+        v-if="buttonsRight.length > 0"
+        :buttons="buttonsRight"
+        :maximized="maximized"
+      />
+    </header>
+  </TooltipProvider>
+</template>

@@ -1,0 +1,92 @@
+[package]
+name = "phyle"
+version = "0.1.0"
+description = "A dual-pane file manager for Linux."
+authors = ["Justin Arnold"]
+license = "MIT"
+repository = "https://github.com/Justin-Arnold/phyle"
+edition = "2021"
+rust-version = "1.95"
+
+[lib]
+name = "phyle_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+opendal = { version = "0.60", features = [
+    # Recursive listing and deleting on services that lack them natively.
+    "auto-simulate",
+    "services-b2",
+    "services-dropbox",
+    "services-fs",
+    "services-ftp",
+    "services-gdrive",
+    "services-memory",
+    "services-onedrive",
+    "services-s3",
+    "services-swift",
+    "services-webdav",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The bindings generator is a release candidate, so all three are pinned
+# exactly and moved up together.
+specta = { version = "=2.0.0-rc.28", features = ["derive", "function", "serde_json"] }
+specta-typescript = "=0.0.15"
+tauri-specta = { version = "=2.0.0-rc.29", features = ["typescript"] }
+tauri = { version = "~2.12", features = [] }
+tauri-plugin-opener = "2"
+# Native drag of files out of the window, to other apps (GTK on Linux).
+tauri-plugin-drag = "2.1"
+libc = "0.2"
+futures = "0.3"
+async-trait = "0.1"
+bytes = "1"
+tokio = { version = "1", features = ["sync", "time", "process", "net", "io-util"] }
+# Native SFTP: the client, and the server for its tests.
+russh = "0.66"
+russh-sftp = "4.0"
+# Native SMB. Pinned exactly: its releases change the API often.
+smb2 = "=0.44.0"
+# mDNS (Bonjour) browsing for the Network section, pinned exactly like the
+# other network clients.
+mdns-sd = "=0.22.1"
+# Hashed names in known_hosts.
+hmac = "0.12"
+sha1 = "0.10"
+base64 = "0.22"
+rand = "0.9"
+regex = "1.12"
+quick-xml = "0.39"
+rusqlite = { version = "0.32", features = ["bundled"] }
+sha2 = "0.10"
+url = "2"
+keyring = { version = "3.6.3", default-features = false, features = ["linux-native-sync-persistent", "crypto-rust", "vendored"] }
+nucleo-matcher = "0.3.1"
+ignore = "0.4.25"
+pdf-extract = "0.10.0"
+percent-encoding = "2.3"
+zip = { version = "0.6.6", default-features = false, features = ["deflate"] }
+tar = "0.4"
+flate2 = "1"
+zstd = "0.13"
+notify = "6"
+sevenz-rust2 = { version = "0.20.2", features = ["deflate", "lz4", "zstd", "brotli"] }
+trash = "5.2.6"
+
+
+[dev-dependencies]
+# Paused time for the listing tests.
+tokio = { version = "1", features = ["macros", "rt", "test-util"] }
+[target.'cfg(target_os = "linux")'.dependencies]
+gdk = "0.18.2"
+gtk = "0.18.2"
+# The same WebKit binding wry uses, to hear when the window's page stops.
+webkit2gtk = { version = "2.0.2", features = ["v2_20"] }
+# The GIO that GTK brings, to find a file's default app as GNOME does.
+gio = "0.18"
+# The same D-Bus crate the opener plugin uses, to answer as the file manager.
+zbus = "5.15"
