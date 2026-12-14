@@ -1,0 +1,20 @@
+---
+// The site's one code block, for pages and MDX. Fenced blocks in the docs are
+// drawn by the same function (src/lib/code-block.mjs), so they match exactly.
+import { toHtml } from 'hast-util-to-html';
+import { codeBlock } from '../lib/code-block.mjs';
+
+interface Props {
+	code: string;
+	/** sh (a command, with a prompt), nix, conf or text */
+	lang?: string;
+	/** The name in the title bar: a file name such as flake.nix. Shell blocks default to "Terminal". */
+	title?: string;
+	/** "lg" for the headline install command, "try" for the try-it command. */
+	variant?: string;
+}
+const { code, lang = 'sh', title, variant } = Astro.props;
+const html = toHtml(await codeBlock({ code, lang, title, variant }));
+---
+
+<Fragment set:html={html} />

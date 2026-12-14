@@ -1,0 +1,160 @@
+---
+title: Transfers, compare and tools
+description: The transfer queue, compare and sync, archives, previews, search, tags, tools and settings.
+---
+
+Everything Phyle does with files once you've found them.
+
+## Copying and moving
+
+- <kbd>F5</kbd> copies the selection to the other pane, and <kbd>F6</kbd> moves it.
+- <kbd>Ctrl</kbd>+<kbd>C</kbd>, <kbd>Ctrl</kbd>+<kbd>X</kbd> and <kbd>Ctrl</kbd>+<kbd>V</kbd> work too, and the clipboard works with other file managers.
+- Drag and drop works between panes, tabs and the sidebar, and to and from other apps.
+
+### The transfer queue
+
+Copies and moves run as jobs in a queue. You'll find it in the preview panel's Work tab, and in a strip at the bottom of the window. Each job shows its progress, speed and time left.
+
+- **Pause** a job, even halfway through a file, then **resume** it.
+- **Cancel** or **retry** it.
+- **Start a queued job now.**
+
+Jobs that use the same disk or server wait their turn. Jobs on different ones run side by side. Several files copy at once; that's a setting, on by default.
+
+Jobs cut short by a crash or quit come back as interrupted and can be resumed. Quitting with jobs running asks first.
+
+### When a name is taken
+
+Phyle asks what to do:
+
+- Skip
+- Keep Both (the default)
+- Replace
+- Replace if newer
+- Replace if older
+
+There's an option to do the same for the rest, and the dialog can compare the two files' checksums.
+
+### Undo
+
+<kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> redoes, for local moves, renames, copies and moves to the Trash, up to 50 steps.
+
+### Deleting
+
+Deleting moves to the Trash by default, or deletes for good if you choose. Phyle asks first unless you turn that off.
+
+Remote items have no Trash: [deleting one is permanent](/docs/remotes/#deleting-is-permanent).
+
+There's no Trash browser in Phyle yet; the system Trash is used. A Trash view is planned for 0.4.
+
+### When access is denied
+
+When access is denied on a local folder or file, Phyle offers to run that one operation with sudo. It asks for the password each time and never keeps it.
+
+### The Log
+
+The Log tab lists what Phyle did: jobs, and quick actions such as renames.
+
+## Compare and sync folders
+
+<kbd>F9</kbd> compares two local folders, such as a project and its copy on a USB drive.
+
+It compares by type, size and date modified, and can also compare contents byte by byte.
+
+Each row shows its status:
+
+- only on the left;
+- only on the right;
+- newer on the left;
+- newer on the right;
+- differs;
+- a type conflict.
+
+Filter by status or path, and tick the rows to include.
+
+**Sync** goes one way at a time, left to right or right to left. **Mirror** also moves items found only on the target to the Trash. The sync runs as a job in the queue, and its copies can be undone.
+
+Compare and sync is for local folders only. Two-way sync is planned for 0.4.
+
+## Archives
+
+- **Open** zip, tar, tar.gz, tar.zst and 7z files like folders. This is for local archives.
+- **Extract here**, from local or remote archives.
+- **Create** archives in the same formats, with fast, balanced or best compression, and an optional password for zip and 7z.
+
+## Previews
+
+The preview panel (<kbd>F3</kbd>) has three tabs: Info, Work and Log.
+
+It previews images, video, audio, PDFs (with zoom and find) and about 90 kinds of text and code file, with syntax highlighting. Previews work for local files, remote files and files inside archives.
+
+- **Info** shows type, size, dimensions for images, dates, permissions, a folder's size, and a git repository's branch and status.
+- **SHA-256.** Compute a checksum, copy it, paste one to verify, or compare with the file in the other pane.
+- **Quick Look** (<kbd>Space</kbd>) shows a big preview, and the arrow keys step through files.
+
+## Search
+
+- <kbd>Ctrl</kbd>+<kbd>P</kbd> searches names, and the match is fuzzy.
+- <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> searches contents, inside text files, PDFs, and Office and OpenDocument files.
+
+Search the folder you're in, local or remote, or your home folder. The filters are kind, date changed, size, extension and hidden files, plus match case and regular expressions for contents. Local searches can skip files ignored by `.gitignore`.
+
+## Tags
+
+There are seven colours: red, orange, yellow, green, blue, purple and gray.
+
+Set a tag from the right-click menu. Tags show on rows, grid cards, the path bar and tabs, and they follow files when they move.
+
+## Tools
+
+### Batch rename
+
+<kbd>Shift</kbd>+<kbd>F2</kbd> renames many files at once: replace text or a regular expression, add a prefix or suffix, number, or change case, with a live preview.
+
+### Permissions
+
+Set owner, group and others, in octal or symbolic form, and optionally for everything inside. This works on local files and over SFTP.
+
+### Custom tools
+
+Add your own commands, up to 24, to the right-click menu's Tools submenu. A tool can be for files, folders or certain extensions, and takes placeholders such as `%path%` and `%paths%`.
+
+Custom tools work on remote files too: Phyle downloads them first and sends changes back.
+
+### Open With and Edit
+
+- **Open With** lists the apps installed for a file's type, with "always use this app".
+- **Edit** (<kbd>F4</kbd>) opens the file in the default app, or in one of Phyle's editor presets, chosen in Settings › Tools.
+
+### A terminal here
+
+<kbd>Ctrl</kbd>+<kbd>{'`'}</kbd> opens a terminal in the folder shown. Phyle uses your terminal setting. Without one it tries `xdg-terminal-exec`, then `$TERMINAL`, then the first common terminal it finds installed.
+
+## In the desktop
+
+- Phyle can be the default file manager. It handles `inode/directory`.
+- It answers "Show in folder" from browsers and other apps, by providing `org.freedesktop.FileManager1` over D-Bus.
+- `phyle <path>` opens a folder, or shows a file in its folder. A second launch hands its paths to the running window.
+- Local folders refresh by themselves when their contents change.
+
+## Settings
+
+<kbd>Ctrl</kbd>+<kbd>,</kbd> opens Settings.
+
+| Section | What's there |
+|---|---|
+| Appearance | Theme, accent colour, and window buttons: follow the desktop, close only, close, minimize and maximize, or none; on the left or the right. |
+| Files | The view for new tabs, date format, hidden files, striped rows. |
+| Startup | Reopen last session's tabs. |
+| Safety | Trash or delete permanently, ask before deleting, copy several files at once. |
+| Tools | Editor and custom tools. |
+| Terminal | Your terminal command. |
+| Features | Network discovery, Workspaces. |
+| About | |
+
+The light theme still shows dark. A light theme is planned for 0.3.
+
+## Where Phyle keeps things
+
+- **Settings, favourites, tags, saved connections and the session** are in an SQLite database in `$XDG_DATA_HOME/xyz.lab118.phyle/`, which is usually `~/.local/share/xyz.lab118.phyle/`.
+- **Passwords and keys** for saved connections are in the desktop keyring (Secret Service), under `xyz.lab118.phyle.connections.v1`.

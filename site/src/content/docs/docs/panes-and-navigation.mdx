@@ -1,0 +1,95 @@
+---
+title: Panes and navigation
+description: Panes, tabs and views, the path bar, history, sorting, filtering, favourites and workspaces.
+---
+
+Phyle shows two folders at once, side by side.
+
+## Panes and tabs
+
+- There are two panes, and each has its own tabs: up to 64 per pane.
+- Tabs can be dragged between panes.
+- <kbd>Tab</kbd> switches pane. <kbd>Alt</kbd>+<kbd>F1</kbd> goes to the left pane and <kbd>Alt</kbd>+<kbd>F2</kbd> to the right.
+- <kbd>Ctrl</kbd>+<kbd>U</kbd> swaps the two panes.
+- <kbd>Ctrl</kbd>+<kbd>T</kbd> opens a tab and <kbd>Ctrl</kbd>+<kbd>W</kbd> closes it.
+
+The session comes back when you reopen Phyle: tabs, views and the window size.
+
+## Three views
+
+Each tab has its own view:
+
+- **List.**
+- **Grid**, with image thumbnails.
+- **Columns.**
+
+<kbd>Ctrl</kbd>+<kbd>F1</kbd> switches to the grid and <kbd>Ctrl</kbd>+<kbd>F2</kbd> to the list.
+
+### Folders open in place
+
+In list view, a folder opens in place, with its chevron or the arrow keys: <kbd>→</kbd> expands it and <kbd>←</kbd> collapses it. That way you can see inside several folders at once.
+
+## The path bar
+
+The path bar shows where you are as breadcrumbs.
+
+<kbd>Ctrl</kbd>+<kbd>L</kbd> lets you type a path instead. It takes:
+
+- an absolute path;
+- `~`;
+- a path relative to the folder shown;
+- a `file://` URL.
+
+## History
+
+Each tab keeps its own back and forward history: <kbd>Alt</kbd>+<kbd>←</kbd> and <kbd>Alt</kbd>+<kbd>→</kbd>, or <kbd>Ctrl</kbd>+<kbd>[</kbd> and <kbd>Ctrl</kbd>+<kbd>]</kbd>.
+
+## Sorting
+
+Sort by name, extension, date modified or size, or leave the list unsorted, and reverse any of them.
+
+- Sorting is natural: 2 comes before 10.
+- Folders come first.
+- Each tab keeps its own sort.
+
+## Finding things in a folder
+
+- **Filter.** The filter box, "Search this folder", narrows the list as you type. Its key is <kbd>Ctrl</kbd>+<kbd>F</kbd>.
+- **Jump.** Type a name to jump to it.
+- **Hidden files.** <kbd>Ctrl</kbd>+<kbd>.</kbd> turns them on or off.
+
+To search by name or by contents beyond the folder you're in, see [Search](/docs/transfers-and-tools/#search).
+
+## The sidebar
+
+| Section | What's in it |
+|---|---|
+| Locations | The whole file system. |
+| Network | SMB and SSH servers found on the local network. See [network discovery](/docs/remotes/#network-discovery). |
+| Devices | Removable and mounted drives. Mount, unlock encrypted (LUKS) drives and eject. |
+| Favourites | Your folders, in named groups. |
+| Recent | The last folders you opened. |
+| Remote Storage | Your saved connections, each with its status. See [Remotes](/docs/remotes/). |
+| Workspaces | Optional. Both panes' tabs, saved under a name. |
+
+<kbd>Ctrl</kbd>+<kbd>B</kbd> shows or hides the sidebar.
+
+### Favourites and groups
+
+Favourites live in named groups that you make and reorder. New installs start with Home, Desktop, Documents and Downloads.
+
+- The star on the toolbar adds or removes the open folder.
+- Folders can be dropped onto a group.
+
+### Workspaces
+
+A workspace saves both panes' tabs under a name, so you can switch back to them later. Workspaces are optional: turn them on in Settings › Features.
+
+## Coming later
+
+Both of these are planned, not in Phyle today:
+
+- Sidebar sections that fold, planned for 0.2.
+- A view that stays with each folder, planned for 0.3.
+
+The [roadmap](/roadmap/) has the rest.
