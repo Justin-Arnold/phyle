@@ -9,6 +9,7 @@ import { emit } from '@tauri-apps/api/event';
 import type {
   BatchItem_Deserialize,
   BatchReport_Serialize,
+  Comparison_Serialize,
   Disposal,
   ErrorKind,
   HostKey,
@@ -105,6 +106,7 @@ function fail(code: string, message: string, path: string | null = null, batch?:
 export class FakeBackend {
   readonly home = '/home/test';
   readonly items = new Map<string, FakeItem>();
+  comparison: Comparison_Serialize | null = null;
   /** Trashed items by the path they had, with what was inside them. */
   readonly trash = new Map<string, Map<string, FakeItem>>();
   readonly calls: FakeCall[] = [];
@@ -628,6 +630,8 @@ export class FakeBackend {
       }
       case 'paths_same_device':
         return this.sameDevice(args.paths as string[], args.targetDirectory as string);
+      case 'folders_compare':
+        return this.comparison;
       case 'checksum_compare': {
         const left = this.items.get(args.leftPath as string);
         const right = this.items.get(args.rightPath as string);
