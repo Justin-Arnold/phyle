@@ -8,7 +8,7 @@ if (road && list) {
 	const tabs = [...list.querySelectorAll<HTMLAnchorElement>('[data-tab]')];
 	const panels = [...road.querySelectorAll<HTMLElement>('[data-panel]')];
 	const slugs = tabs.map((t) => t.dataset.tab!);
-	const narrow = matchMedia('(max-width: 56rem)');
+	const narrow = matchMedia('(width < 56rem)');
 
 	road.classList.add('is-tabs');
 	list.setAttribute('role', 'tablist');

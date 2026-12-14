@@ -5,11 +5,11 @@ import { href } from '../lib/url';
 
 <Base title="Not found" description="This page isn’t here.">
 	<section class="page-hero">
-		<div class="wrap">
+		<div class="wrap" data-reveal>
 			<p class="eyebrow">404</p>
 			<h1 class="h-xl">Nothing in this folder.</h1>
 			<p class="lede">The page you asked for isn’t here. It may have moved, or the address may be mistyped.</p>
-			<div class="hero-ctas" style="margin-top:2rem">
+			<div style="display:flex; flex-wrap:wrap; gap:0.75rem; margin-top:2rem">
 				<a class="btn btn-primary" href={href('/')}>Go home</a>
 				<a class="btn" href={href('/docs/getting-started/')}>Read the docs</a>
 			</div>

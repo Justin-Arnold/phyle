@@ -178,7 +178,7 @@ a:hover {
 	text-decoration: none;
 	cursor: pointer;
 	transition:
-		transform var(--ph-dur) var(--ph-ease-spring),
+		transform var(--ph-dur-fast) var(--ph-ease-out),
 		background-color var(--ph-dur-fast) ease,
 		border-color var(--ph-dur-fast) ease,
 		box-shadow var(--ph-dur) ease;
@@ -247,12 +247,6 @@ a:hover {
 	color: var(--ph-yellow);
 	border-color: rgba(235, 203, 139, 0.35);
 	background: rgba(235, 203, 139, 0.06);
-}
-.pill-later {
-	color: var(--ph-muted);
-}
-.pill-later::before {
-	border-style: dashed;
 }
 
 /* ---------- Screenshot frame ---------- */
@@ -325,10 +319,10 @@ a.shot-link:focus-visible {
 /* ---------- Reveal ---------- */
 .reveal-ready [data-reveal] {
 	opacity: 0;
-	transform: translateY(28px);
+	transform: translateY(12px);
 	transition:
-		opacity 700ms var(--ph-ease-out),
-		transform 900ms var(--ph-ease-out);
+		opacity var(--ph-dur) var(--ph-ease-out),
+		transform var(--ph-dur) var(--ph-ease-out);
 	transition-delay: calc(var(--i, 0) * 70ms);
 }
 .reveal-ready [data-reveal='left'] {
@@ -354,7 +348,9 @@ a.shot-link:focus-visible {
 	.btn svg {
 		transition: none;
 	}
-	.btn:hover {
+	.btn:hover,
+	.btn:active,
+	.btn:hover svg.arrow {
 		transform: none;
 	}
 }
@@ -430,7 +426,7 @@ a.shot-link:focus-visible {
 	background-repeat: no-repeat;
 	background-size: auto 100%;
 	image-rendering: pixelated;
-	animation: dusk-in 1100ms var(--ph-ease-out) both;
+	animation: dusk-in var(--ph-dur) var(--ph-ease-out) both;
 }
 .dusk-l {
 	left: 0;
@@ -474,16 +470,7 @@ a.shot-link:focus-visible {
 		transform: translate(-120px, 60px);
 	}
 }
-.dusk-short {
-	--dusk-h: clamp(26rem, 36vw, 40rem);
-}
 @media (max-width: 40rem) {
-	.dusk {
-		--dusk-h: 34rem;
-	}
-	.dusk-short {
-		--dusk-h: 24rem;
-	}
 	.dusk-meteor {
 		left: 8%;
 	}
@@ -495,12 +482,4 @@ a.shot-link:focus-visible {
 	.dusk-meteor {
 		display: none;
 	}
-}
-.pill-in-progress {
-	color: var(--ph-frost);
-	border-color: rgba(136, 192, 208, 0.4);
-	background: rgba(136, 192, 208, 0.08);
-}
-.pill-in-progress::before {
-	background: linear-gradient(90deg, currentColor 50%, transparent 50%);
 }

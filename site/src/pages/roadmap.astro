@@ -84,7 +84,7 @@ const counts = {
 
 	<section class="road" aria-label="Releases" data-road>
 		<div class="wrap">
-			<div class="rm">
+			<div class="rm" data-reveal style="--i:4">
 				<div class="rm-bar" aria-hidden="true">
 					<span class="rm-path">Phyle <span>›</span> Roadmap</span>
 					<span class="rm-count">{counts.released} released · {counts.planned} planned</span>
@@ -97,14 +97,13 @@ const counts = {
 						</div>
 						<ol class="rm-tabs" role="list" data-tabs>
 							{
-								releases.map((r, i) => (
+								releases.map((r) => (
 									<li class:list={['rm-item', `is-${r.status}`]}>
-										<a class="rm-tab" href={`#${r.slug}`} id={`tab-${r.slug}`} data-tab={r.slug}>
+										<a class="rm-tab" href={`#${r.slug}`} id={`tab-${r.slug}`} data-tab={r.slug} aria-label={`${r.version} ${r.name}, ${r.statusLabel}`}>
 											<span class:list={['mark', `mark-${r.status}`]} aria-hidden="true" />
 											<span class="rm-ver mono">{r.version}</span>
 											<span class="rm-name">{r.name}</span>
 											<span class="rm-state">{r.statusLabel}</span>
-											{i === 0 && <span class="rm-here">You are here</span>}
 										</a>
 									</li>
 								))
@@ -119,16 +118,11 @@ const counts = {
 								const next = releases[i + 1];
 								return (
 									<section class:list={['rm-panel', `is-${r.status}`]} id={r.slug} data-panel={r.slug} aria-labelledby={`h-${r.slug}`}>
-										<p class="rm-crumbs mono" aria-hidden="true">
-											Roadmap <span>›</span> {r.version}
+										<p class="rm-status">
+											<span class:list={['mark', `mark-${r.status}`]} aria-hidden="true" />
+											<span class="mono">{r.version}</span> {r.statusLabel}
 										</p>
-										<div class="rm-titlerow">
-											<h2 id={`h-${r.slug}`}>
-												<span class="rm-bigver">{r.version}</span>
-												<span class="rm-bigname">{r.name}</span>
-											</h2>
-											<span class:list={['pill', `pill-${r.status}`]}>{r.statusLabel}</span>
-										</div>
+										<h2 id={`h-${r.slug}`}><span class="sr-only">{r.version} </span>{r.name}</h2>
 										<p class="rm-summary">{r.summary}</p>
 										<h3 class="rm-brings">
 											{r.status === 'released'

@@ -1,7 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
 import CodeBlock from '../components/CodeBlock.astro';
-import Dusk from '../components/Dusk.astro';
 import { cmd, snippet, comingPackages } from '../data/install';
 import { href } from '../lib/url';
 import '../styles/install.css';
@@ -10,10 +9,9 @@ import '../styles/install.css';
 <Base
 	title="Install"
 	current="install"
-	description="Install Phyle with Nix: as a flake input on NixOS or Home Manager, or into your profile on any Linux with Nix. Packages for other distributions come with 1.0."
+	description="Install Phyle with Nix: as a flake input on NixOS or Home Manager, or into your profile on any Linux with Nix. Packages for other distributions are planned for 1.0."
 >
 	<section class="page-hero install-hero">
-		<Dusk class="dusk-short" />
 		<div class="wrap">
 			<p class="eyebrow" data-reveal>Install</p>
 			<h1 class="h-xl" data-reveal style="--i:1">Install Phyle</h1>
@@ -25,7 +23,7 @@ import '../styles/install.css';
 	</section>
 
 	<div class="wrap install-main">
-		<section class="way way-nixos" id="nixos" aria-labelledby="nixos-title" data-reveal>
+		<section class="way way-nixos" id="nixos" aria-labelledby="nixos-title" data-reveal style="--i:3">
 			<header class="way-head">
 				<span class="way-n mono" aria-hidden="true">1</span>
 				<div>
@@ -73,7 +71,7 @@ import '../styles/install.css';
 		</p>
 
 		<section class="coming" id="coming" aria-labelledby="coming-title" data-reveal>
-			<h2 id="coming-title" class="h-m">Packages, from 1.0</h2>
+			<h2 id="coming-title" class="h-m">Packages planned for 1.0</h2>
 			<p>
 				Until then Phyle is Nix only. These start with <a href={href('/roadmap/#v1-0')}>the 1.0 release</a>, along with
 				GitHub Releases. None of them can be installed yet.

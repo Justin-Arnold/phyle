@@ -1,16 +1,13 @@
 /* Install: two first-class ways in, the try-it command played down, the rest in the docs. */
 .install-hero {
-	isolation: isolate;
 	text-align: center;
 }
 .install-hero .h-xl {
 	max-width: none;
-	text-shadow: 0 0 0.12em rgba(28, 28, 28, 0.9);
 }
 .install-hero .lede {
 	margin-inline: auto;
 	max-width: 36rem;
-	text-shadow: 0 1px 12px rgba(28, 28, 28, 0.95);
 }
 .install-hero .eyebrow {
 	justify-content: center;
@@ -27,25 +24,12 @@
 }
 
 .way {
-	position: relative;
 	padding: clamp(1.25rem, 3.4vw, 2.25rem);
 	border: 1px solid var(--ph-line);
 	border-radius: var(--ph-radius-l);
 	background: var(--ph-surface);
 	box-shadow: 0 24px 60px -32px rgba(0, 0, 0, 0.8);
 	scroll-margin-top: 5.5rem;
-}
-.way::before {
-	/* the active-pane bar */
-	content: '';
-	position: absolute;
-	inset: -1px 1.25rem auto;
-	height: 2px;
-	border-radius: 2px;
-	background: var(--ph-frost);
-}
-.way-profile::before {
-	background: var(--ph-green);
 }
 .way-head {
 	display: grid;
