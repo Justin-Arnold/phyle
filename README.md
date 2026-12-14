@@ -8,27 +8,44 @@ rest of Linux is best effort.
 
 ## What it does
 
-- Two panes with tabs, list/grid/column views, and keyboard shortcuts for
-  copy, move, rename and delete between them.
-- Saved connections to remote storage (SFTP, SMB, FTP, WebDAV and
-  S3-compatible), shown in the sidebar alongside local folders. An SMB
-  server can be added alone, its shares the folders at its top.
-- Quick Look–style previews for images, video, audio, PDF and text.
-- Browsing into zip, tar and 7z archives as if they were folders.
-- Folder compare, fast file and content search, tags and favorites.
-- Custom tools: your own commands, run on the selected files.
-- "Open terminal here", using your own terminal.
+- Two panes with tabs, list, grid and column views, and keyboard shortcuts
+  to copy, move, rename and delete. The interface uses Vue, TypeScript and
+  the dark [Gneiss](https://github.com/gneiss-theme/gneiss) palette.
+- A shared Rust provider layer for local folders, archives and remote storage.
+  Listings stream in batches. If a listing fails partway through, the entries
+  that arrived stay visible.
+- Native SFTP and SMB clients. Save connections to SFTP, SMB, FTP, WebDAV
+  and S3-compatible storage in the sidebar. Add an SMB server on its own
+  to browse its shares as folders.
+- Network discovery in the sidebar. Phyle looks for SMB and SSH services
+  on the local network over mDNS while discovery is on.
+- A transfer queue in Rust. Queue copies and moves, pause and resume them,
+  and keep browsing while they run.
+- A sync window for two local folders. Compare them, choose what to copy
+  and sync in one direction at a time.
+- Previews for images, video, audio, PDFs and text.
+- Browse zip, tar and 7z archives like folders.
+- Search by file name or contents. Tag files and star folders in the toolbar
+  to keep them in the sidebar.
+- Run your own commands on selected files and open your terminal in the
+  current folder.
 
 ## Where it's going
 
-- A provider layer in Rust, so local folders, archives and remotes all list
-  and transfer the same way, and one unreadable entry never blanks a folder.
-- Native SFTP and SMB clients with streaming listings, real pause and resume,
-  and a transfer queue owned by the backend; rclone for cloud drives.
-- A new interface in Vue and TypeScript: a design system on the
-  [Gneiss](https://github.com/gneiss-theme/gneiss) palette that can follow the
-  desktop theme, and a keymap you can edit.
-- A sync window for comparing and syncing folders across connections.
+On the way to 1.0:
+
+- **Everyday** — Add favourites from the right-click menu. Improve the menu’s
+  New File and New Folder actions. Have Open With suggest the right apps.
+  Fold and arrange the sidebar.
+- **Your layout** — Change shortcuts, choose columns per pane and group files.
+  Keep a view for each folder. Choose text size, a light theme, more palettes
+  and your own icons.
+- **Files over time** — Browse and empty the Trash. Sync in both directions
+  and save syncs for later.
+- **Tools** — Convert images, audio and video. Trim clips and sign PDFs.
+  Find what’s filling your disk, large files and duplicates.
+- **For everyone** — Packages for Debian and Ubuntu, Fedora and Arch, and an
+  AppImage. Screen-reader support, clear errors and an easy way to report bugs.
 
 ## Running it
 
@@ -46,8 +63,8 @@ npm ci
 npm run tauri dev
 ```
 
-Without Nix you need Node 22, Rust 1.85+, and the WebKitGTK 4.1 and GTK 3
-development packages.
+Without Nix you need Node 22, Rust 1.95+, and the WebKitGTK 4.1 and GTK 3
+development packages. From the checkout, run the same two npm commands above.
 
 ## Checks
 
