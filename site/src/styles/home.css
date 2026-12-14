@@ -218,9 +218,10 @@
 
 @media (min-width: 64rem) and (min-height: 24rem) {
 	html.js .tour-grid.is-enhanced {
+		--tour-gap: clamp(2.5rem, 5vw, 5rem);
 		display: grid;
 		grid-template-columns: minmax(18rem, 0.7fr) 1.45fr;
-		gap: clamp(2.5rem, 5vw, 5rem);
+		gap: var(--tour-gap);
 	}
 	html.js .is-enhanced .tour-steps {
 		gap: 0;
@@ -251,9 +252,8 @@
 	}
 	html.js .is-enhanced .tour-stage {
 		display: block;
-	}
-	.tour-stage {
-		margin-right: min(0px, calc((76rem - 100vw) / 2 + 1.5rem));
+		/* Extend at most one column gap past the wrap, leaving 1.5rem at the viewport edge. */
+		margin-right: clamp(-1 * var(--tour-gap), (76rem - 100vw) / 2 + 1.5rem, 0px);
 	}
 	.tour-stage-sticky {
 		position: sticky;

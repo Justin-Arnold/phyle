@@ -49,8 +49,9 @@ so the reader can see which release, link or code block is in use.
   Reduced motion shows the settled state immediately.
 - **Tour.** The active screenshot follows the step at the middle of the
   screen. A 16:10 frame fits below the fixed header with space for all five
-  progress marks. Its 1600 px limit keeps two source pixels per CSS pixel on
-  2× displays. Lazy pictures use their rendered width to choose a source.
+  progress marks. The window extends at most one column gap past the content
+  edge so the two panes stay together on wide screens. A 1600 px ceiling
+  preserves 2× detail. Lazy pictures use their rendered width to choose a source.
   Narrow and very short screens use inline pictures. Phones swipe between
   steps and omit the first picture because the hero already shows it.
 
