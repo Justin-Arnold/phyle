@@ -317,7 +317,7 @@ a.shot-link:focus-visible {
 /* Animate on entry without hiding offscreen content from find or print. */
 @media (prefers-reduced-motion: no-preference) {
 	[data-enter],
-	[data-reveal].is-in:not(:focus-within) {
+	[data-reveal].is-in:not(.is-done, :focus-within) {
 		animation: enter var(--ph-dur) var(--ph-ease-out) backwards;
 		animation-delay: calc(var(--i, 0) * 70ms);
 	}

@@ -16,7 +16,17 @@ if ('IntersectionObserver' in window && !reduce.matches) {
 		},
 		{ rootMargin: '0px 0px 60px 0px' },
 	);
-	revealables.forEach((el) => io.observe(el));
+	revealables.forEach((el) => {
+		const finish = () => el.classList.add('is-done');
+		const onAnimation = (event: AnimationEvent) => {
+			if (event.target === el && event.animationName === 'enter') finish();
+		};
+		el.addEventListener('animationend', onAnimation);
+		el.addEventListener('animationcancel', onAnimation);
+		// Tabbing here before the entrance starts produces no animation events.
+		el.addEventListener('focusin', finish, { once: true });
+		io.observe(el);
+	});
 }
 
 // Header: a hairline and shadow once the page scrolls
