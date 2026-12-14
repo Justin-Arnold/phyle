@@ -23,8 +23,9 @@
 		background-color var(--ph-dur) ease;
 }
 .site-header.is-scrolled {
+	/* opaque once the page moves, so no headline shows through behind the nav */
 	border-bottom-color: var(--ph-line-soft);
-	background: rgba(28, 28, 28, 0.95);
+	background: #1c1c1c;
 }
 .site-header-inner {
 	display: flex;

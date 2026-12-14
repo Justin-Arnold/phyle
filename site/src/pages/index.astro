@@ -97,8 +97,9 @@ const tourTint = ['frost', 'purple', 'green', 'yellow', 'frost'];
 				<p class="eyebrow">What it does today</p>
 				<h2 id="tour-title" class="h-l">A file manager for files that live in more than one place.</h2>
 			</div>
+			<p class="tour-swipe" aria-hidden="true">Five steps. Swipe for the next one <span>→</span></p>
 			<div class="tour-grid" data-tour>
-				<ol class="tour-steps" role="list">
+				<ol class="tour-steps" role="list" aria-label="What Phyle does, in five steps">
 					{
 						tour.map((step, i) => (
 							<li class="tour-step" id={`tour-${step.id}`} data-step={i} data-reveal data-tint={tourTint[i]}>
@@ -131,7 +132,7 @@ const tourTint = ['frost', 'purple', 'green', 'yellow', 'frost'];
 							{
 								tour.map((step, i) => (
 									<div class="tour-stage-shot" data-stage={i} data-active={i === 0 ? '' : undefined}>
-										<Shot name={step.shot} sizes="(min-width: 90rem) 52rem, 60vw" />
+										<Shot name={step.shot} zoom={false} sizes="(min-width: 90rem) 52rem, 60vw" />
 									</div>
 								))
 							}
@@ -157,10 +158,10 @@ const tourTint = ['frost', 'purple', 'green', 'yellow', 'frost'];
 					Phyle is for people who keep their files in more than one place. What the files are is up to you.
 				</p>
 			</div>
-			<ul class="work" role="list">
+			<ul class="work" id="work-list" role="list" data-work>
 				{
 					work.map((item, i) => (
-						<li class="work-card" data-reveal data-tag={item.tag} style={`--i:${i % 3}`}>
+						<li class:list={['work-card', { 'work-card-more': i >= 3 }]} data-reveal data-tag={item.tag} style={`--i:${i % 3}`}>
 							<div class:list={['route', `route-${item.flow}`]} aria-hidden="true">
 								<span class="route-place">
 									<Icon name={item.from.icon} size={17} />
@@ -184,6 +185,9 @@ const tourTint = ['frost', 'purple', 'green', 'yellow', 'frost'];
 					))
 				}
 			</ul>
+			<button type="button" class="work-more" aria-expanded="false" aria-controls="work-list" data-work-more>
+				Three more kinds of work <span aria-hidden="true">↓</span>
+			</button>
 		</div>
 	</section>
 

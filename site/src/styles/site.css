@@ -280,6 +280,48 @@ a:hover {
 	background: linear-gradient(160deg, rgba(255, 255, 255, 0.05), transparent 38%);
 }
 
+/* A shot that opens its full-size image: a "Full size" tag in the corner, always
+   there on a touch screen and shown on hover or focus where there's a pointer */
+a.shot-link {
+	display: block;
+	color: var(--ph-text);
+	text-decoration: none;
+}
+a.shot-link:focus-visible {
+	outline: 2px solid var(--ph-frost);
+	outline-offset: 3px;
+}
+.shot-zoom {
+	position: absolute;
+	z-index: 1;
+	right: 0.5rem;
+	bottom: 0.5rem;
+	display: inline-flex;
+	align-items: center;
+	gap: 0.375rem;
+	padding: 0.3rem 0.6rem;
+	border: 1px solid rgba(255, 255, 255, 0.16);
+	border-radius: 999px;
+	background: rgba(22, 22, 22, 0.88);
+	font: 500 0.75rem/1.2 var(--ph-font-mono);
+	color: var(--ph-text);
+	transition: opacity var(--ph-dur-fast) ease;
+}
+@media (hover: hover) and (pointer: fine) {
+	.shot-zoom {
+		opacity: 0;
+	}
+	a.shot-link:hover .shot-zoom,
+	a.shot-link:focus-visible .shot-zoom {
+		opacity: 1;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.shot-zoom {
+		transition: none;
+	}
+}
+
 /* ---------- Reveal ---------- */
 .reveal-ready [data-reveal] {
 	opacity: 0;

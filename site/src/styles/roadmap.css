@@ -95,6 +95,12 @@
 	text-overflow: ellipsis;
 	min-width: 0;
 }
+@media (max-width: 30rem) {
+	/* too narrow to say it whole; the tabs below show each release's state */
+	.rm-count {
+		display: none;
+	}
+}
 .rm-path span {
 	margin: 0 0.25rem;
 	color: var(--ph-muted);

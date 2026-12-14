@@ -4,6 +4,7 @@
 // same language label, the same copy button and the same highlighting.
 import { createHighlighter } from 'shiki';
 import { h, s } from 'hastscript';
+import { toString } from 'hast-util-to-string';
 import { shikiTheme } from './shiki-theme.mjs';
 
 const LANGS = {
@@ -36,6 +37,41 @@ export const checkIcon = () =>
 	]);
 
 /**
+ * Regroups one highlighted shell line into words: each run of non-spaces goes in
+ * a `.w` span that doesn't break inside (see codeblock.css), and the spaces stay
+ * plain text between them. So a long command wraps only at its spaces, never in
+ * the middle of a name such as github:Justin-Arnold/phyle, and it wraps the same
+ * way wherever it's shown. The colours of the tokens are kept.
+ * @param {import('hast').ElementContent[]} tokens
+ * @returns {import('hast').ElementContent[]}
+ */
+function wordsOf(tokens) {
+	/** @type {import('hast').ElementContent[]} */
+	const out = [];
+	/** @type {import('hast').ElementContent[]} */
+	let word = [];
+	const close = () => {
+		if (word.length) out.push(h('span', { className: ['w'] }, word));
+		word = [];
+	};
+	for (const token of tokens) {
+		const text = token.type === 'text' ? token.value : toString(token);
+		const props = token.type === 'element' ? token.properties : undefined;
+		for (const piece of text.split(/( +)/)) {
+			if (!piece) continue;
+			if (piece.startsWith(' ')) {
+				close();
+				out.push({ type: 'text', value: piece });
+			} else {
+				word.push(props ? h('span', { ...props }, piece) : { type: 'text', value: piece });
+			}
+		}
+	}
+	close();
+	return out;
+}
+
+/**
  * @param {{ code: string, lang?: string, title?: string, variant?: string }} options
  * @returns {Promise<import('hast').Element>}
  */
@@ -59,6 +95,9 @@ export async function codeBlock({ code, lang = 'sh', title, variant }) {
 		// Each command is its own block line, so a long one wraps under itself
 		// (after the prompt) instead of running off a phone's screen.
 		codeEl.children = codeEl.children.filter((n) => !(n.type === 'text' && n.value === '\n'));
+		for (const line of codeEl.children) {
+			if (line.type === 'element') line.children = wordsOf(line.children);
+		}
 	}
 
 	const label = title ?? (shell ? 'Terminal' : info.label);

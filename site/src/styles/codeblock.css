@@ -105,6 +105,36 @@ html.js .codeblock {
 	border: 0 !important;
 	color: inherit;
 }
+/* A block that scrolls sideways fades out at its right edge, so you can see
+   there's more, and the fade goes as you scroll to the end. It follows the
+   block's own scroll, so a block that fits never fades. */
+@property --cb-fade {
+	syntax: '<length>';
+	inherits: false;
+	initial-value: 0px;
+}
+@supports (animation-timeline: scroll()) {
+	.codeblock.is-code pre {
+		mask-image: linear-gradient(to left, transparent, #000 var(--cb-fade));
+		/* longhands, so the build can't fold the timeline into a shorthand */
+		animation-name: cb-fade;
+		animation-timing-function: linear;
+		animation-fill-mode: both;
+		animation-timeline: scroll(self inline);
+	}
+}
+@keyframes cb-fade {
+	from {
+		--cb-fade: 3rem;
+	}
+	85% {
+		--cb-fade: 3rem;
+	}
+	to {
+		--cb-fade: 0px;
+	}
+}
+
 /* A command wraps under itself after the prompt, instead of running off a phone's
    screen. The prompt isn't part of the text, so it's never copied or selected. */
 .codeblock.is-shell pre {
@@ -115,6 +145,16 @@ html.js .codeblock {
 	display: block;
 	padding-left: 2ch;
 	text-indent: -2ch;
+}
+/* A command breaks only between its words (src/lib/code-block.mjs wraps each
+   word in a .w), so github:Justin-Arnold/phyle never splits at its hyphen. A word
+   wider than the whole line still breaks anywhere rather than run off the screen. */
+.codeblock.is-shell pre .w {
+	display: inline-block;
+	max-width: 100%;
+	text-indent: 0;
+	vertical-align: top;
+	overflow-wrap: anywhere;
 }
 .codeblock.is-shell pre .line::before {
 	content: '$ ';
@@ -152,6 +192,16 @@ html.js .copy-btn {
 	content: '';
 	position: absolute;
 	inset: -4px;
+}
+@media (pointer: coarse) {
+	/* on a touch screen the button itself is 44 px */
+	.copy-btn {
+		width: 2.75rem;
+		height: 2.75rem;
+	}
+	.copy-btn::after {
+		inset: 0;
+	}
 }
 .copy-btn:hover,
 .codeblock:hover .copy-btn {

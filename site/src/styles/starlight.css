@@ -320,6 +320,29 @@ site-search button[data-open-modal] {
 	min-height: 2.75rem;
 }
 
+/* The phone menu button, drawn like the search button beside it */
+:root {
+	--sl-menu-button-size: 2.75rem;
+}
+button.sl-menu-button {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	border: 1px solid var(--ph-line);
+	border-radius: var(--ph-radius);
+	background: var(--ph-surface);
+	color: var(--ph-text);
+	box-shadow: none;
+}
+button.sl-menu-button:hover {
+	border-color: var(--ph-line-strong);
+}
+button.sl-menu-button[aria-expanded='true'] {
+	border-color: var(--ph-frost);
+	color: var(--ph-frost);
+}
+
 /* Starlight's content code styles yield to the shared frame */
 .sl-markdown-content .codeblock {
 	margin-block: 1.125rem 1.25rem;
@@ -381,5 +404,13 @@ site-search button[data-open-modal] {
 @media (max-width: 50rem) {
 	site-search button[data-open-modal] kbd {
 		display: none;
+	}
+	/* on a phone, the search button is a square that matches the menu button */
+	site-search button[data-open-modal] {
+		justify-content: center;
+		width: 2.75rem;
+		height: 2.75rem;
+		padding: 0 !important;
+		border: 1px solid var(--ph-line) !important;
 	}
 }

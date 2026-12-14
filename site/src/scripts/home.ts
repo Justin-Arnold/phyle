@@ -88,3 +88,20 @@ document.querySelectorAll<HTMLElement>('.work-card').forEach((card) => {
 		card.classList.add('is-in', 'replay');
 	});
 });
+
+// ---- Kinds of work: on a phone, three show and a button opens the other three.
+// Without this script, all six show.
+const work = document.querySelector<HTMLElement>('[data-work]');
+const workMore = document.querySelector<HTMLButtonElement>('[data-work-more]');
+if (work && workMore) {
+	workMore.addEventListener('click', () => {
+		work.classList.add('is-open');
+		workMore.setAttribute('aria-expanded', 'true');
+		// the button goes away, so focus moves to the first card it opened
+		const first = work.querySelector<HTMLElement>('.work-card-more');
+		if (first) {
+			first.tabIndex = -1;
+			first.focus({ preventScroll: false });
+		}
+	});
+}

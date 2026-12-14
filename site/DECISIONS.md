@@ -48,10 +48,32 @@ Phyle's facts and roadmap; anything not out yet is marked as planned.
 
 ## Pages
 
-- **Home is lean.** The install command sits in the hero. A phone shows four
-  shortcuts, then a link to the rest. Draft A's "not one kind of work" section
-  replaces the base draft's audience cards. The roadmap teaser names the next
-  release and links each stop to its own roadmap panel.
+- **Home is lean.** The install command sits in the hero. Draft A's "not one
+  kind of work" section replaces the base draft's audience cards. The roadmap
+  teaser names the next release and links each stop to its own roadmap panel.
+- **Home on a phone is its own page, not the desktop one squeezed down**: about
+  7,700 px tall at 390, down from about 13,100.
+  - The tour is a row of cards you swipe sideways, each with its kicker, title
+    and a short body; the bullet points wait for a bigger screen.
+  - Tour step 01 has no screenshot below 64rem, since the hero shows the same
+    window a screen above.
+  - Three kinds of work show, and a button opens the other three. Without
+    JavaScript, all six show.
+  - The storage kinds are a two-column list of names, as "The small things" is.
+  - The table of facts is left out: the line under the hero's lede says the
+    same in short.
+  - Four shortcuts, then a link to the rest. Less air between sections.
+- **Every screenshot opens full size.** Each one (but the copies hidden from
+  screen readers) links to its 3200 px WebP, so on a phone, where the window is
+  drawn too small to read, a tap shows it sharp. A "Full size" tag marks it:
+  always on a touch screen, on hover or focus with a mouse.
+- **Commands wrap only at spaces.** Each word of a shell line is its own
+  unbreakable box, so `github:Justin-Arnold/phyle` never splits at its hyphen
+  and a command wraps the same way everywhere. A word wider than the whole line
+  can still break, rather than run off the screen.
+- **Code that scrolls sideways fades at its right edge**, and the fade goes as
+  you reach the end. It follows the block's own scroll, so a block that fits
+  never fades, and browsers without scroll-driven animations show no fade.
 - **Install has two first-class ways in**, in this order: (1) NixOS or Home
   Manager, with the flake input; (2) any Linux with Nix, with
   `nix profile add`. `nix run` is in a dashed "Try it" box, never presented as
@@ -84,6 +106,20 @@ Phyle's facts and roadmap; anything not out yet is marked as planned.
 - **Sharp screenshots.** Built as AVIF with a WebP fallback, from the 3200 px
   sources, at widths up to 3200 px, so 2x screens get full detail. Every image
   has `sizes`. The screenshots aren't cropped or retouched.
+
+## Small calls
+
+- The site header is opaque once the page scrolls, so no headline shows through
+  behind the nav. At the top of the page it stays see-through over the hero.
+- On a touch screen the copy buttons are 44 px, not just their touch area.
+- On a phone, the docs' menu button is drawn like the search button beside it.
+- Below 30rem the roadmap's title bar drops its "released · planned" count,
+  which no longer fit; the tabs below show each release's state.
+- The footer no longer shows the app ID, which means nothing to a visitor.
+- The "Code" kind of work, where nothing travels, shows a small two-pane window
+  instead of a line, with its left pane's active bar in the card's colour.
+- The hero clips sideways, so its headline can't widen a phone's page in the
+  moment before the display font loads.
 
 ## Accessibility
 

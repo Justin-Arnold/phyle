@@ -3,6 +3,9 @@
 	position: relative;
 	padding-top: clamp(7rem, 13vw, 10.5rem);
 	isolation: isolate;
+	/* the headline is drawn wider in the fallback font, for the moment before
+	   the display font loads: it mustn't make a phone scroll sideways */
+	overflow-x: clip;
 }
 
 .hero-backdrop {
@@ -644,7 +647,8 @@
 }
 @media (prefers-reduced-motion: reduce) {
 	.tour-stage-shot,
-	.tour-stage-shot[data-active] {
+	.tour-stage-shot[data-active],
+	.tour-tick {
 		transition: none !important;
 	}
 	html.js .is-enhanced .tour-text :is(h3, .tour-body, .tour-points, .tour-kicker) {
@@ -801,11 +805,29 @@
 	border-right: 2px solid var(--ph-muted);
 	transform: rotate(45deg);
 }
+/* side by side, nothing travels: a small two-pane window, its left pane active */
+.route-beside .route-line {
+	height: 14px;
+}
 .route-beside .route-line::before {
 	inset: 0 auto 0 50%;
-	width: 2px;
+	width: 24px;
 	height: auto;
-	background: var(--ph-line-strong);
+	margin-left: -12px;
+	border: 1.5px solid var(--ph-muted);
+	border-radius: 3px;
+	background: linear-gradient(to right, transparent calc(50% - 0.75px), var(--ph-muted) 0 calc(50% + 0.75px), transparent 0);
+	background-size: auto;
+}
+.route-beside .route-line::after {
+	content: '';
+	position: absolute;
+	top: 3px;
+	left: calc(50% - 8.5px);
+	width: 6px;
+	height: 2px;
+	border-radius: 1px;
+	background: var(--tag);
 }
 /* the file on its way: a tag-coloured block. Still (at the far end) until the
    card scrolls in; then it travels once, and again when you point at the card. */
@@ -1273,15 +1295,19 @@
 }
 .cta-ways {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: 1rem;
 }
 @media (min-width: 56rem) {
 	.cta-ways {
-		grid-template-columns: 1fr 1fr;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
 }
+/* min-width: 0 on the card and its one track, so a long line in the flake.nix
+   block scrolls inside the card instead of pushing out past its border */
 .cta-way {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: 0.75rem;
 	align-content: start;
 	min-width: 0;
@@ -1319,4 +1345,145 @@
 .cta-try {
 	margin-top: 1.5rem;
 	color: var(--ph-muted);
+}
+
+/* ================= PHONES =================
+   A phone visit is a first look, so Home is shorter there than on a desktop,
+   not the desktop page squeezed down: the tour is a row you swipe, three kinds
+   of work show (the other three are a tap away), the storage kinds are a compact
+   list, and the table of facts is left out. Every detail is still in the docs. */
+.tour-swipe,
+.work-more {
+	display: none;
+}
+@media (max-width: 63.99rem) {
+	/* the hero already shows this window, a screen above */
+	.tour-step:first-child .tour-inline-shot {
+		display: none;
+	}
+}
+@media (max-width: 40rem) {
+	.tour-swipe {
+		display: block;
+		margin: -1rem 0 1rem;
+		font: 500 0.8125rem/1.4 var(--ph-font-mono);
+		color: var(--ph-muted);
+	}
+	.tour-swipe span {
+		color: var(--ph-frost);
+	}
+	.tour-steps {
+		align-items: start;
+		grid-auto-flow: column;
+		grid-auto-columns: 86%;
+		gap: 0.75rem;
+		margin-inline: -1.25rem;
+		padding: 0.25rem 1.25rem 1rem;
+		overflow-x: auto;
+		overscroll-behavior-x: contain;
+		scroll-snap-type: x mandatory;
+		scroll-padding-inline: 1.25rem;
+		scrollbar-width: thin;
+		scrollbar-color: var(--ph-line-strong) transparent;
+	}
+	.tour-step {
+		display: flex;
+		flex-direction: column;
+		padding: 1.25rem;
+		border: 1px solid var(--ph-line);
+		border-radius: var(--ph-radius-l);
+		background: var(--ph-surface);
+		box-shadow: inset 0 2px 0 var(--tint);
+		scroll-snap-align: start;
+	}
+	/* the steps sit side by side, so they don't wait to scroll into view */
+	.reveal-ready .tour-step[data-reveal] {
+		opacity: 1;
+		transform: none;
+	}
+	.tour-step .h-m {
+		font-size: 1.375rem;
+	}
+	.tour-body {
+		font-size: 0.9375rem;
+	}
+	.tour-points {
+		display: none;
+	}
+	.tour-inline-shot {
+		margin-top: auto;
+		padding-top: 1.25rem;
+	}
+
+	/* three kinds of work, and a button for the other three (all six without JavaScript) */
+	html.js .work:not(.is-open) .work-card-more {
+		display: none;
+	}
+	html.js .work-more {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: 2.75rem;
+		margin-top: 1rem;
+		padding: 0 1rem;
+		border: 1px solid var(--ph-line);
+		border-radius: 999px;
+		background: var(--ph-surface);
+		color: var(--ph-text);
+		font: 500 0.9375rem/1 var(--ph-font-body);
+		cursor: pointer;
+	}
+	html.js .work-more[aria-expanded='true'] {
+		display: none;
+	}
+	.work-card {
+		padding: 1.125rem;
+	}
+
+	/* the storage kinds by name, two to a row, as "The small things" does */
+	.kinds {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 0 1rem;
+	}
+	.kind {
+		padding: 0.75rem 0;
+		border: 0;
+		border-top: 1px solid var(--ph-line);
+		border-radius: 0;
+		background: none;
+	}
+	.kind-name {
+		margin: 0;
+		font-size: 1.0625rem;
+	}
+	.kind p {
+		display: none;
+	}
+	.remotes-grid {
+		gap: 2rem;
+	}
+	.trust {
+		margin-top: 1.75rem;
+	}
+
+	/* the hero's line under the lede already says what runs where and how it
+	   installs, so the table of facts waits for a bigger screen */
+	.facts {
+		display: none;
+	}
+	.stands-grid .section-head {
+		margin-bottom: 0;
+	}
+	.teaser {
+		margin-top: 2rem;
+	}
+
+	/* less air between sections than on a desktop */
+	.section {
+		padding-block: 3rem;
+	}
+	.section-head,
+	.split-head {
+		margin-bottom: 1.75rem;
+	}
 }
