@@ -1,0 +1,39 @@
+---
+import Page from '../layouts/Page.astro';
+import Command from '../components/Command.astro';
+---
+<Page title="Install Phyle" description="Run Phyle on Linux with Nix or build it from source." install>
+  <div class="intro">
+    <div>
+      <h1>Install Phyle</h1>
+      <p class="lead">Run Phyle on Linux with Nix or build it from source.</p>
+    </div>
+  </div>
+  <section class="row">
+    <h2>With Nix</h2>
+    <div>
+      <p>Run Phyle directly from the repository.</p>
+      <Command />
+    </div>
+  </section>
+  <section class="row">
+    <h2>From source</h2>
+    <div>
+      <p>Without Nix, install Git, Node 22 with npm, Rust 1.95 or newer with Cargo,
+        and the WebKitGTK 4.1 and GTK 3 development packages.</p>
+      <p>On Debian and Ubuntu, use this command for the build tools and system libraries.</p>
+      <pre><code>sudo apt install git pkg-config \
+  build-essential librsvg2-dev \
+  libwebkit2gtk-4.1-dev libgtk-3-dev</code></pre>
+      <p>Clone Phyle, install its dependencies and start the development build.</p>
+      <pre><code>git clone https://github.com/Justin-Arnold/phyle.git
+cd phyle
+npm ci
+npm run tauri dev</code></pre>
+    </div>
+  </section>
+  <section class="row">
+    <h2>Packages</h2>
+    <p>Packages for Debian and Ubuntu, Fedora and Arch, and an AppImage arrive at 1.0.</p>
+  </section>
+</Page>

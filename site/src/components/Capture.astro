@@ -1,0 +1,14 @@
+---
+import { Maximize2 } from 'lucide';
+import Icon from './Icon.astro';
+interface Props { name: string; alt: string; width: number; height: number }
+const { name, alt, width, height } = Astro.props;
+const src = import.meta.env.BASE_URL + name + '.png';
+---
+<a class="capture" href={src}>
+  <img src={src} alt={alt} width={width} height={height} loading={name === 'panes' ? 'eager' : 'lazy'} />
+  <span class="caption">
+    {Astro.slots.has('default') && <span><slot /></span>}
+    <span class="expand"><Icon icon={Maximize2} size={16} /> View full size</span>
+  </span>
+</a>

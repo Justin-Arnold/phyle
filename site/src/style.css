@@ -1,0 +1,125 @@
+/* Gneiss colours come from the UI. Use its 4px spacing steps and type
+   families, extending the scale for the page headings. */
+:root {
+  --small: .875rem;
+  --medium: 1.25rem;
+  --large: clamp(1.25rem, 2vw, 1.5rem);
+  --heading: clamp(1.75rem, 3vw, 2.25rem);
+  --title: clamp(3rem, 6vw, 5rem);
+  --gap: clamp(24px, 4vw, 64px);
+  --section: clamp(40px, 6vw, 80px);
+  background: var(--palette-bg);
+  color: var(--palette-fg);
+  font: 1rem/1.6 system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+body, h1, h2, h3, p, pre { margin: 0; }
+.wrap { width: min(100% - 2 * var(--gap), 1240px); margin-inline: auto; }
+h1, h2, h3 { font-weight: 700; line-height: 1.2; text-wrap: balance; }
+h1 { font-size: var(--title); letter-spacing: -.055em; line-height: 1.1; }
+h2 { font-size: var(--heading); letter-spacing: -.035em; }
+h3 { font-size: var(--medium); letter-spacing: -.02em; }
+p { max-width: 68ch; color: var(--palette-fg-muted); text-wrap: pretty; }
+a { color: var(--palette-accent); text-underline-offset: 4px; }
+a:hover { color: var(--palette-fg); }
+a:focus-visible { outline: 3px solid var(--palette-accent); outline-offset: 4px; border-radius: 4px; }
+svg { flex-shrink: 0; }
+
+.skip { position: absolute; top: -100px; padding: 8px 16px; background: var(--palette-bg); }
+.skip:focus { top: 12px; left: 16px; }
+header { border-bottom: 1px solid var(--palette-line); }
+nav, nav a, footer .wrap, h3, .caption, .expand, .command { display: flex; align-items: center; }
+nav, footer .wrap { gap: 32px; }
+nav { min-height: 80px; font-weight: 500; }
+nav a, footer a { text-decoration: none; color: inherit; padding-block: 8px; }
+nav a { gap: 4px; }
+nav a:hover, footer a:hover { color: var(--palette-accent); text-decoration: underline; }
+.brand { font-size: var(--medium); font-weight: 600; margin-right: auto; gap: 8px; }
+.install { padding: 8px 20px; background: var(--palette-fg); color: var(--palette-bg); border-radius: 6px; }
+.install:hover { background: var(--palette-surface); color: var(--palette-fg); box-shadow: inset 0 0 0 1px var(--palette-fg); text-decoration: none; }
+
+.intro { display: flex; justify-content: space-between; align-items: end; gap: 24px; padding: var(--gap) 0 40px; }
+.lead { font-size: var(--large); text-wrap: balance; max-width: 38ch; line-height: 1.4; color: var(--palette-fg); margin-top: 16px; }
+.run { flex-shrink: 0; }
+.run p { font-size: var(--small); margin-bottom: 8px; }
+.command, pre {
+  padding: 16px 20px;
+  border: 1px solid var(--palette-line);
+  border-radius: 6px;
+  background: var(--palette-surface);
+  line-height: 1.6;
+}
+.command { gap: 12px; }
+.command svg, h3 svg { color: var(--palette-accent); }
+code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+.command code { user-select: all; }
+pre { white-space: pre-wrap; }
+
+.capture { display: block; color: var(--palette-fg-muted); text-decoration: none; }
+.capture img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  outline: 1px solid var(--palette-line);
+  outline-offset: -1px;
+}
+.caption { justify-content: space-between; flex-wrap: wrap; gap: 4px; font-size: var(--small); padding-block: 8px; }
+.expand { gap: 8px; }
+.capture:hover img, .capture:focus-visible img { outline-color: var(--palette-accent); }
+.capture:hover .expand { color: var(--palette-accent); text-decoration: underline; }
+
+.pair, .features, .row, .support { display: grid; gap: var(--gap); }
+.pair { grid-template-columns: 2fr 3fr; padding-block: var(--section); }
+.pair > div { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 0; }
+.pair p, .details > p { margin-top: 16px; }
+.pair .capture { margin-top: 24px; }
+.details, .roadmap, .support { padding-block: var(--section); border-top: 1px solid var(--palette-line); }
+.features { grid-template-columns: repeat(3, 1fr); margin-top: 40px; }
+h3 { gap: 12px; }
+.features p { margin-top: 12px; }
+.support, .row { grid-template-columns: 1fr 2fr; }
+.support a { display: inline-block; margin-top: 16px; }
+.roadmap h2 { margin-bottom: 32px; }
+.row { padding-block: 32px; border-top: 1px solid var(--palette-line); }
+.row > div > * + * { margin-top: 16px; }
+main > .row h2 { font-size: var(--large); }
+main > .row:last-child { padding-bottom: var(--section); }
+footer { color: var(--palette-fg-muted); font-size: var(--small); border-top: 1px solid var(--palette-line); }
+footer .wrap { padding-block: 32px; flex-wrap: wrap; }
+.author { margin-left: auto; }
+
+/* Nothing moves unless the reader asks to jump to a section. */
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+}
+@media (max-width: 60rem) {
+  .intro { flex-direction: column; align-items: start; }
+  .features { grid-template-columns: repeat(2, 1fr); }
+  .pair { grid-template-columns: 1fr 1fr; }
+  .row, .support { grid-template-columns: 1fr 2.5fr; }
+}
+@media (max-width: 46rem) {
+  .wrap { width: calc(100% - 40px); }
+  nav, footer .wrap { gap: 16px; font-size: var(--small); }
+  nav { min-height: 64px; }
+  .brand span { position: absolute; clip-path: inset(50%); }
+  .install { padding: 8px 12px; }
+  .intro { padding: 32px 0 24px; }
+  .run { width: 100%; }
+  .command, pre { padding: 12px; font-size: var(--small); gap: 8px; }
+  .pair, .features, .row, .support { grid-template-columns: minmax(0, 1fr); }
+  .pair, .features { gap: 32px; }
+  .pair > div { display: block; grid-row: auto; }
+  .row, .support { gap: 12px; }
+  .row { padding-block: 24px; }
+  .author { margin: 0; width: 100%; }
+  footer .wrap { padding-block: 20px; row-gap: 0; }
+}
+@media (max-width: 23rem) {
+  nav { gap: 12px; }
+  nav svg, .command svg { display: none; }
+  .brand img { width: 32px; height: 32px; }
+  .command, pre { font-size: .8125rem; }
+}

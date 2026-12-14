@@ -1,0 +1,90 @@
+---
+import { Archive, FileSearch, Network, PanelsTopLeft, Tags, SquareTerminal } from 'lucide';
+import Page from '../layouts/Page.astro';
+import Command from '../components/Command.astro';
+import Icon from '../components/Icon.astro';
+import Capture from '../components/Capture.astro';
+
+const description = 'A Linux file manager that puts local and remote files side by side.';
+const features = [
+  [Network, 'Find a server', 'Find SMB and SSH servers on your local network. Save SFTP, SMB, FTP, WebDAV and S3-compatible connections in the sidebar.'],
+  [PanelsTopLeft, 'Work in two panes', 'Open tabs in either pane of the dark Gneiss interface. Switch between lists, grids and columns. Copy, move, rename and delete from the keyboard.'],
+  [Archive, 'Browse archives', 'Open zip, tar and 7z archives like folders. A shared Rust provider layer handles local folders, archives and remote storage.'],
+  [FileSearch, 'See what’s inside', 'Search by name or file contents. Preview images, video, audio, PDFs and text without leaving Phyle.'],
+  [Tags, 'Keep folders handy', 'Star a folder in the toolbar to keep it in the sidebar. Group your favourites and mark files with coloured tags.'],
+  [SquareTerminal, 'Use your own tools', 'Run your own commands on selected files or open your terminal in the current folder.'],
+] as const;
+const roadmap = [
+  ['Everyday', 'Add favourites from the right-click menu. Improve the menu’s New File and New Folder actions. Have Open With suggest the right apps. Fold and arrange the sidebar.'],
+  ['Your layout', 'Change shortcuts, choose columns per pane and group files. Keep a view for each folder. Choose text size, a light theme, more palettes and your own icons.'],
+  ['Files over time', 'Browse and empty the Trash. Sync in both directions and save syncs for later.'],
+  ['Tools', 'Convert images, audio and video. Trim clips and sign PDFs. Find what’s filling your disk, large files and duplicates.'],
+  ['For everyone', 'Packages for Debian and Ubuntu, Fedora and Arch, and an AppImage. Screen-reader support, clear errors and an easy way to report bugs.'],
+];
+---
+<Page title="Phyle — A file manager for Linux" description={description}>
+  <div class="intro">
+    <div>
+      <h1>Phyle</h1>
+      <p class="lead">{description}</p>
+    </div>
+    <div class="run">
+      <p>Run with Nix</p>
+      <Command />
+    </div>
+  </div>
+  <Capture name="panes" width={1240} height={632}
+    alt="The local Highlands project on the left with rough-cut.mp4 selected. The remote Field Archive on the right still needs that file.">
+    Highlands on disk and on Field Archive
+  </Capture>
+
+  <section class="pair" aria-label="Transfers and folder comparisons">
+    <div>
+      <h2>Queue a transfer</h2>
+      <p>Copy the rough cut to the archive and queue the audio and trailer behind it.
+        The transfer queue runs in Rust. Pause and resume a copy while you keep browsing.</p>
+      <Capture name="queue" width={480} height={283}
+        alt="The rough cut is copying to the remote archive. The audio mix and trailer are queued." />
+    </div>
+    <div>
+      <h2>Compare local folders</h2>
+      <p>Check the project against a local backup. The sync window shows what’s missing
+        or newer. Pick the files and sync in one direction at a time.</p>
+      <Capture name="compare" width={900} height={360}
+        alt="Compare Folders has four files selected to copy from Projects to Backups." />
+    </div>
+  </section>
+
+  <section class="details">
+    <h2>Working in Phyle</h2>
+    <p>Phyle has native SFTP and SMB clients. Open an SMB server to see its shares as folders.
+      Listings stream in batches, so you can start browsing as the first files appear.</p>
+    <div class="features">
+      {features.map(([icon, heading, copy]) => (
+        <div>
+          <h3><Icon icon={icon} /> {heading}</h3>
+          <p>{copy}</p>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <section class="support">
+    <h2>Linux only</h2>
+    <div>
+      <p>Phyle is early, personal software. It runs well on NixOS with Hyprland.
+        The rest of Linux is best effort.</p>
+      <a href={import.meta.env.BASE_URL + 'install/'}>Install Phyle</a>
+    </div>
+  </section>
+
+  <section class="roadmap" id="road">
+    <h2>The road to 1.0</h2>
+    {roadmap.map(([heading, copy]) => (
+      <div class="row">
+        <h3>{heading}</h3>
+        <p>{copy}</p>
+      </div>
+    ))}
+  </section>
+</Page>

@@ -1,0 +1,9 @@
+---
+import type { IconNode } from 'lucide';
+interface Props { icon: IconNode; size?: number }
+const { icon, size = 20 } = Astro.props;
+---
+<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+  stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  {icon.map(([Shape, attributes]) => <Shape {...attributes} />)}
+</svg>

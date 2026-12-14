@@ -3,9 +3,10 @@ import { chromium } from 'playwright';
 import { createServer } from 'vite';
 
 const server = await createServer({ server: { port: 0, host: '127.0.0.1' } });
-await server.listen();
-const browser = await chromium.launch();
+let browser;
 try {
+  await server.listen();
+  browser = await chromium.launch();
   const page = await browser.newPage({
     viewport: { width: 1240, height: 632 },
     deviceScaleFactor: 2, locale: 'en-US', timezoneId: 'UTC', colorScheme: 'dark',
@@ -37,6 +38,6 @@ try {
   await dialog.getByText('rough-cut.mp4').waitFor();
   await dialog.screenshot(capture('compare'));
 } finally {
-  await browser.close();
+  await browser?.close();
   await server.close();
 }

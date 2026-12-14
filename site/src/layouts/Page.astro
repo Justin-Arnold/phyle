@@ -1,0 +1,45 @@
+---
+import { ArrowUpRight } from 'lucide';
+import logo from '../../../src-tauri/icons/phyle.svg?url';
+import '../../../ui/src/theme/gneiss.css';
+import '../style.css';
+import Icon from '../components/Icon.astro';
+
+interface Props { title: string; description: string; install?: boolean }
+const { title, description, install = false } = Astro.props;
+const base = import.meta.env.BASE_URL;
+const repo = 'https://github.com/Justin-Arnold/phyle';
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
+    <link rel="icon" href={logo} type="image/svg+xml" />
+    <title>{title}</title>
+  </head>
+  <body>
+    <a href="#main" class="skip">Skip to content</a>
+    <header>
+      <nav class="wrap" aria-label="Main">
+        <a class="brand" href={base} aria-current={!install ? 'page' : undefined}>
+          <img src={logo} width="40" height="40" alt="" /><span>Phyle</span>
+        </a>
+        <a href={base + '#road'}>Road to 1.0</a>
+        <a href={repo}>GitHub <Icon icon={ArrowUpRight} size={16} /></a>
+        <a class="install" href={base + 'install/'} aria-current={install ? 'page' : undefined}>Install</a>
+      </nav>
+    </header>
+    <main class="wrap" id="main"><slot /></main>
+    <footer>
+      <div class="wrap">
+        <a href={repo + '/blob/main/LICENSE'}>MIT</a>
+        <a href={repo}>GitHub</a>
+        <a href="https://github.com/gneiss-theme/gneiss">Gneiss palette</a>
+        <a class="author" href="https://github.com/Justin-Arnold">made by Justin Arnold</a>
+      </div>
+    </footer>
+  </body>
+</html>
