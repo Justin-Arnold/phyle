@@ -1,17 +1,18 @@
 ---
+import { href } from '../../lib/url';
 import Search from 'virtual:starlight/components/Search';
 import Logo from '../Logo.astro';
 import NavLinks from '../NavLinks.astro';
 ---
 
 <div class="docs-header">
-	<a href="/" class="brand" aria-label="Phyle, home">
+	<a href={href('/')} class="brand" aria-label="Phyle Docs, home">
 		<Logo size={30} />
-		<span class="brand-word">Phyle</span>
+		<span class="brand-word">Phyle</span>{" "}
 		<span class="docs-tag">Docs</span>
 	</a>
 	<div class="docs-search print:hidden"><Search /></div>
-	<nav class="docs-nav" aria-label="Main">
+	<nav class="docs-nav" aria-label="Site">
 		<NavLinks current="docs" />
 	</nav>
 </div>

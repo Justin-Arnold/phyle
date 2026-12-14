@@ -1,0 +1,132 @@
+---
+title: Remotes
+description: The seven kinds of remote storage Phyle connects to, what each asks for, and how it keeps your passwords and checks SFTP host keys.
+---
+
+A remote is a saved connection to storage that isn't on this machine: a NAS, a server, a bucket. Once saved, it sits in the sidebar and opens in a pane like any folder.
+
+## Add a remote
+
+1. Click the **+** on the sidebar's Remote Storage section. "Connect to Server" opens.
+2. Pick the tab for the kind of storage, and fill it in.
+3. Give the connection a name for the sidebar.
+
+Phyle checks the connection, then keeps the server in the sidebar under the name you chose.
+
+## The seven kinds
+
+| Kind | For |
+|---|---|
+| SFTP | Servers you sign in to over SSH, with your own SSH settings if you like. |
+| SMB | Windows and NAS shares. |
+| FTP and FTPS | FTP servers, encrypted or not. |
+| WebDAV | Web folders, at a web address. |
+| S3 | S3 and S3-compatible storage, with your own endpoint. |
+| B2 | Backblaze B2. |
+| Swift | OpenStack Swift. |
+
+### SFTP
+
+- **Server.** A host alias from your SSH config works.
+- **Port.** 22.
+- **User name.** Leave it empty to use your SSH settings.
+- **How to sign in.** Your SSH settings, a password, a key file, or an SSH agent key.
+- **Starting folder.** Leave it empty for the whole server.
+
+With "your SSH settings", host aliases from `~/.ssh/config`, jump hosts and proxy commands all work.
+
+### SMB
+
+- **Server.**
+- **Share.** Leave it empty to see all the server's shares as folders.
+- **Folder.**
+- **User name.** Leave it empty for guest.
+- **Password.**
+- **Domain.**
+- **Port.** 445.
+
+### FTP and FTPS
+
+- **Server.**
+- **Encrypt the connection.** This is FTPS, and it's on by default.
+- **User name.** Leave it empty for anonymous.
+- **Password.**
+- **Folder.**
+- **Port.** 21.
+
+### WebDAV
+
+- **Web address.**
+- **User name.**
+- **Password.**
+
+### S3
+
+- **Bucket.**
+- **Region.**
+- **Endpoint**, for S3-compatible services.
+- **Access key ID and secret.** Leave both empty to use the machine's AWS settings.
+- **Folder.**
+
+### B2
+
+- **Bucket.**
+- **Bucket ID.**
+- **Application key ID and key.**
+- **Folder.**
+
+### Swift
+
+- **Storage URL.**
+- **Container.**
+- **Auth token.**
+- **Folder.**
+
+## The Server Address tab
+
+If you already have an address, the "Server Address" tab takes it as it is, such as `smb://nas/share`. Addresses can start with:
+
+`smb://` · `sftp://` · `ftp://` · `ftps://` · `davs://` · `https://` · `s3://` · `b2://`
+
+## Where passwords go
+
+Passwords and keys go to the desktop keyring (Secret Service), never into Phyle's database.
+
+Saving a remote's password needs a Secret Service keyring. A fallback for desktops without one is planned for 0.8.
+
+## SFTP host keys
+
+SFTP checks the server's key against `~/.ssh/known_hosts`.
+
+- **A new server** shows its key's fingerprint and asks before trusting it. The key is then added to `known_hosts`, where `ssh` trusts it too.
+- **A changed key** is refused.
+
+## Status in the sidebar
+
+Each saved connection shows its status in the sidebar: connected, idle, or a problem. Phyle checks it in the background.
+
+## Working in a remote folder
+
+Remote folders browse, copy, move, rename, delete and preview like local ones.
+
+- **Big folders show up fast.** Listings arrive in batches, so a big remote folder shows its first files right away. If a listing fails partway, what arrived stays on screen.
+- **Search works there too**, by name and by contents.
+- **Permissions** can be changed on SFTP, as on local files.
+
+### Copying between remotes
+
+You can copy straight from one remote to another: an S3 bucket in one pane, the NAS in the other.
+
+### Deleting is permanent
+
+:::caution
+Remote items have no Trash. Deleting one is permanent, and Phyle always asks first.
+:::
+
+## Network discovery
+
+The sidebar's Network section lists SMB and SSH servers found on the local network by mDNS. Click one to connect over SMB or SFTP.
+
+It's on unless you turn it off in Settings › Features.
+
+On NixOS, the firewall drops the mDNS replies unless you open UDP port 5353. [Install, in full](/docs/install/#optional-extras-on-nixos) has the line.

@@ -1,5 +1,7 @@
 ---
-// A key combination as keycaps: ['Ctrl', 'Shift', 'P'] -> Ctrl + Shift + P
+// A key combination as keycaps: ['Ctrl', 'Shift', 'P'] -> Ctrl + Shift + P.
+// Keys drawn as symbols (←, `, Num +) carry their name for screen readers.
+import { keyNames } from '../data/shortcuts';
 interface Props {
 	keys: string[];
 	class?: string;
@@ -12,7 +14,16 @@ const { keys, class: extra } = Astro.props;
 		keys.map((k, i) => (
 			<>
 				{i > 0 && <span class="keys-plus" aria-hidden="true">+</span>}
-				<kbd>{k}</kbd>
+				<kbd>
+					{keyNames[k] ? (
+						<>
+							<span aria-hidden="true">{k}</span>
+							<span class="sr-only">{keyNames[k]}</span>
+						</>
+					) : (
+						k
+					)}
+				</kbd>
 			</>
 		))
 	}

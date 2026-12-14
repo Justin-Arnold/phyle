@@ -10,33 +10,35 @@
 :root {
 	color-scheme: dark;
 
-	/* Neutral greys, from the app (#1c1c1c is its background) */
-	--ph-bg: #1c1c1c;
-	--ph-bg-deep: #151515;
-	--ph-surface: #232323;
-	--ph-surface-2: #2a2a2a;
-	--ph-surface-3: #323232;
-	--ph-line: #3a3a3a;
-	--ph-line-soft: #2c2c2c;
-	--ph-line-strong: #4a4a4a;
+	/* Gneiss, the app's own palette: Nord's colours on neutral grey darks.
+	   The named values are the app's (ui/src/theme/gneiss.css); the in-betweens
+	   are neutral greys for the site's layers. */
+	--ph-bg: #1c1c1c; /* Gneiss bg */
+	--ph-bg-deep: #161616;
+	--ph-surface: #242424;
+	--ph-surface-2: #2d2d2d; /* Gneiss surface */
+	--ph-surface-3: #383838; /* Gneiss elevated */
+	--ph-line: #424242; /* Gneiss line */
+	--ph-line-soft: #2f2f2f;
+	--ph-line-strong: #6e6e6e; /* Gneiss line-strong */
 
-	/* Text (all at least 4.5:1 on --ph-bg and --ph-surface-2) */
-	--ph-text: #eceff4;
-	--ph-text-2: #d0d4dc;
-	--ph-muted: #a7abb3;
+	/* Text (each at least 4.5:1 on every surface above) */
+	--ph-text: #eceff4; /* Nord snow storm, for headings */
+	--ph-text-2: #d8dee9; /* Gneiss fg */
+	--ph-muted: #a2a2a2; /* Gneiss fg-muted */
 
 	/* Nord frost: the app's accent */
 	--ph-frost: #88c0d0;
 	--ph-frost-2: #8fbcbb;
 	--ph-frost-3: #81a1c1;
-	--ph-frost-ink: #0f1a1d;
-	/* Nord aurora, for status only */
+	--ph-frost-ink: #1c1c1c; /* Gneiss on-accent */
+	/* Nord aurora: status, tags and the odd accent, used sparingly */
 	--ph-green: #a3be8c;
 	--ph-yellow: #ebcb8b;
 	--ph-purple: #b48ead;
 	--ph-orange: #d08770;
 	/* Red is for errors only */
-	--ph-red: #e07a83;
+	--ph-red: #bf616a;
 
 	--ph-font-display: 'Bricolage Grotesque Variable', 'IBM Plex Sans', system-ui, sans-serif;
 	--ph-font-body: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;

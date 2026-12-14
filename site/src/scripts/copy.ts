@@ -1,4 +1,5 @@
-// Click a code block (or its button) to copy its command. Shared by the site and the docs.
+// Click a code block, or its button, to copy exactly what it holds (the button's
+// data-copy, never the "$" prompt). Shared by the site and the docs.
 const live = (() => {
 	let el = document.getElementById('copy-status');
 	if (!el) {
@@ -7,66 +8,62 @@ const live = (() => {
 		el.setAttribute('role', 'status');
 		el.setAttribute('aria-live', 'polite');
 		el.className = 'sr-only';
-		el.style.cssText =
-			'position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0';
 		document.body.append(el);
 	}
 	return el;
 })();
-
-const CHECK =
-	'<svg class="copy-icon copy-check" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-
-document.querySelectorAll<HTMLButtonElement>('.copy-btn').forEach((btn) => {
-	if (!btn.querySelector('.copy-check')) btn.insertAdjacentHTML('afterbegin', CHECK);
-});
 
 async function writeClipboard(text: string) {
 	try {
 		await navigator.clipboard.writeText(text);
 		return true;
 	} catch {
-		const ta = document.createElement('textarea');
-		ta.value = text;
-		ta.setAttribute('readonly', '');
-		ta.style.cssText = 'position:fixed;opacity:0;top:0;left:0';
-		document.body.append(ta);
-		ta.select();
-		let ok = false;
-		try {
-			ok = document.execCommand('copy');
-		} catch {
-			ok = false;
-		}
-		ta.remove();
-		return ok;
+		return false;
 	}
+}
+
+/** Without clipboard access, select the text so Ctrl+C finishes the job. */
+function selectCode(block: HTMLElement) {
+	const pre = block.querySelector('pre');
+	const sel = window.getSelection();
+	if (!pre || !sel) return;
+	const range = document.createRange();
+	range.selectNodeContents(pre);
+	sel.removeAllRanges();
+	sel.addRange(range);
 }
 
 const timers = new WeakMap<Element, number>();
 
 async function copyFrom(block: HTMLElement) {
 	const btn = block.querySelector<HTMLButtonElement>('.copy-btn');
+	const toast = block.querySelector<HTMLElement>('.copy-toast');
 	if (!btn) return;
-	const text = btn.dataset.copy ?? '';
-	const ok = await writeClipboard(text);
-	const label = btn.querySelector('.copy-text');
-	const isCommand = block.classList.contains('is-shell');
+	const idle = btn.dataset.idleLabel ?? btn.getAttribute('aria-label') ?? 'Copy';
+	btn.dataset.idleLabel = idle;
+	const ok = await writeClipboard(btn.dataset.copy ?? '');
+	const command = block.classList.contains('is-shell');
+	block.classList.remove('is-copied', 'is-failed');
+	void block.offsetWidth; // restart the animation on a second click
 	if (ok) {
 		block.classList.add('is-copied');
-		if (label) label.textContent = 'Copied';
-		live.textContent = isCommand ? 'Command copied' : 'Code copied';
+		if (toast) toast.textContent = 'Copied';
+		btn.setAttribute('aria-label', 'Copied');
+		live.textContent = command ? 'Command copied' : 'Code copied';
 	} else {
-		if (label) label.textContent = 'Select to copy';
-		live.textContent = 'Copying failed. Select the text to copy it.';
+		selectCode(block);
+		block.classList.add('is-failed');
+		if (toast) toast.textContent = 'Press Ctrl+C';
+		live.textContent = 'Couldn’t copy. The text is selected: press Ctrl+C to copy it.';
 	}
 	clearTimeout(timers.get(block));
 	timers.set(
 		block,
 		window.setTimeout(() => {
-			block.classList.remove('is-copied');
-			if (label) label.textContent = 'Copy';
-		}, 1800),
+			block.classList.remove('is-copied', 'is-failed');
+			btn.setAttribute('aria-label', idle);
+			live.textContent = '';
+		}, 1900),
 	);
 }
 

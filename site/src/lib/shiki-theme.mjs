@@ -4,11 +4,11 @@ export const shikiTheme = {
 	type: 'dark',
 	colors: {
 		'editor.background': '#161616',
-		'editor.foreground': '#e5e9f0',
+		'editor.foreground': '#d8dee9',
 	},
 	settings: [
-		{ settings: { foreground: '#e5e9f0', background: '#161616' } },
-		{ scope: ['comment', 'punctuation.definition.comment'], settings: { foreground: '#9aa0a8', fontStyle: 'italic' } },
+		{ settings: { foreground: '#d8dee9', background: '#161616' } },
+		{ scope: ['comment', 'punctuation.definition.comment'], settings: { foreground: '#a2a2a2', fontStyle: 'italic' } },
 		{ scope: ['string', 'string.quoted', 'string.unquoted.path'], settings: { foreground: '#a3be8c' } },
 		{ scope: ['constant.numeric', 'constant.language'], settings: { foreground: '#b48ead' } },
 		{ scope: ['keyword', 'storage', 'keyword.operator.assignment'], settings: { foreground: '#81a1c1' } },

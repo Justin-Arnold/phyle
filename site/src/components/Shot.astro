@@ -1,13 +1,17 @@
 ---
+// A screenshot of the app, shown whole: never cropped or retouched, only resized
+// and converted. Made from the 3200 px originals at widths up to 3200, so a 2x
+// screen gets sharp text, and a phone gets a file sized for a phone.
 import { Picture } from 'astro:assets';
 import { shots, type ShotKey } from '../data/shots';
 interface Props {
 	name: ShotKey;
-	sizes?: string;
+	/** How wide the shot is drawn, as a sizes attribute. The browser picks the width from this. */
+	sizes: string;
 	eager?: boolean;
 	class?: string;
 }
-const { name, sizes = '(min-width: 80rem) 76rem, 100vw', eager = false, class: extra } = Astro.props;
+const { name, sizes, eager = false, class: extra } = Astro.props;
 const shot = shots[name];
 ---
 
@@ -15,13 +19,13 @@ const shot = shots[name];
 	<Picture
 		src={shot.src}
 		alt={shot.alt}
-		formats={['avif', 'webp']}
-		fallbackFormat="jpg"
-		widths={[640, 960, 1440, 1920, 2560]}
+		formats={['avif']}
+		fallbackFormat="webp"
+		widths={[640, 960, 1280, 1600, 2000, 2400, 3200]}
 		sizes={sizes}
 		loading={eager ? 'eager' : 'lazy'}
 		fetchpriority={eager ? 'high' : undefined}
 		decoding="async"
-		quality={82}
+		quality={80}
 	/>
 </div>
