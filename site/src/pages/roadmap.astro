@@ -1,4 +1,6 @@
 ---
+import plex600 from '@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2?url';
+import mono from '@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?url';
 import Base from '../layouts/Base.astro';
 import { releases, statusLabels, type Status } from '../data/roadmap';
 import { href } from '../lib/url';
@@ -51,6 +53,9 @@ const counts = {
 	current="roadmap"
 	description="Where Phyle is going, release by release, on the way to 1.0: what each release brings and whether it's out or planned."
 >
+	<Fragment slot="head">
+		{[plex600, mono].map((url) => <link rel="preload" href={url} as="font" type="font/woff2" crossorigin />)}
+	</Fragment>
 	<style set:html={noJsCss} is:inline></style>
 
 	<section class="page-hero road-hero">
