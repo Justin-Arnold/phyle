@@ -131,6 +131,12 @@ Phyle's facts and roadmap; anything not out yet is marked as planned.
   focus give, until pointer and focus have both left the list.
 - On the roadmap, a key that moves to another release also scrolls its tab into
   view, clear of the fixed header (End from 0.1 on a short window).
+- The release list only sticks while the page scrolls in a window at least 42rem
+  tall, where all of it fits under the header. In a shorter window it scrolls
+  with the page, so focus can always be scrolled into view.
+- Before and Next scroll once: to the top of the roadmap window if the newly
+  focused tab is on screen from there, and otherwise just far enough to show
+  that tab.
 
 ## Accessibility
 

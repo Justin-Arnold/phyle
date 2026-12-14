@@ -74,14 +74,35 @@ if (road && list) {
 		});
 	});
 
-	// "Before" and "Next" inside a release move the tabs, and bring the top of the
-	// window back into view if it has scrolled away.
+	// "Before" and "Next" sit at the foot of a release, and scroll once. If the
+	// newly focused tab is on screen with the top of the window in view, they go
+	// there, so the release reads from its start; in a window too short for that,
+	// they scroll just far enough to show the tab.
+	const listPane = list.parentElement!;
+	const cols = listPane.querySelector<HTMLElement>('.rm-cols');
 	road.querySelectorAll<HTMLAnchorElement>('[data-go]').forEach((a) => {
 		a.addEventListener('click', (e) => {
 			e.preventDefault();
-			select(slugs.indexOf(a.dataset.go!), { push: true, focus: true });
-			const top = road!.getBoundingClientRect().top + scrollY - 80;
-			if (scrollY > top) scrollTo({ top, behavior: reduce.matches ? 'auto' : 'smooth' });
+			const index = slugs.indexOf(a.dataset.go!);
+			if (index < 0) return;
+			select(index, { push: true });
+			const tab = tabs[index];
+			tab.focus({ preventScroll: true });
+			const behavior: ScrollBehavior = reduce.matches ? 'auto' : 'smooth';
+			const top = road!.getBoundingClientRect().top + scrollY - parseFloat(getComputedStyle(road!).scrollMarginTop);
+			// Where the tab's foot sits in the list when the list isn't stuck: right
+			// under the column heads (a sticky list is somewhere else right now).
+			const listTop = listPane.getBoundingClientRect().top + (cols?.offsetHeight ?? 0);
+			const tabFoot = listTop + tab.getBoundingClientRect().bottom - list!.getBoundingClientRect().top + scrollY;
+			const air = parseFloat(getComputedStyle(tab).scrollMarginBottom);
+			if (tabFoot - top <= innerHeight - air) {
+				const r = tab.getBoundingClientRect();
+				const header = parseFloat(getComputedStyle(tab).scrollMarginTop);
+				const hidden = r.top < header || r.bottom > innerHeight;
+				if (scrollY > top || hidden) scrollTo({ top, behavior });
+			} else {
+				tab.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior });
+			}
 		});
 	});
 

@@ -382,8 +382,6 @@
 		color: var(--ph-muted);
 	}
 	.rm-tabs {
-		position: sticky;
-		top: 4.5rem;
 		display: block;
 		padding: 0.375rem;
 	}
@@ -465,4 +463,15 @@
 .road-foot-inner {
 	padding: 1.5rem 0;
 	color: var(--ph-text-2);
+}
+
+/* The list stays in view as a long release scrolls, but only in a window tall
+   enough to hold all of it under the header: up to 36rem where the names wrap,
+   plus the 4.5rem header and some air. In a shorter window it scrolls with the
+   page, so a key never moves focus to a tab below the screen. */
+@media (min-width: 56rem) and (min-height: 42rem) {
+	.rm-tabs {
+		position: sticky;
+		top: 4.5rem;
+	}
 }
