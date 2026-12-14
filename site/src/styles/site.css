@@ -238,7 +238,7 @@ a:hover {
 .pill-released {
 	color: var(--ph-green);
 	border-color: rgba(163, 190, 140, 0.4);
-	background: rgba(163, 190, 140, 0.08);
+	background: #1f231c;
 }
 .pill-released::before {
 	background: currentColor;
@@ -253,11 +253,6 @@ a:hover {
 }
 .pill-later::before {
 	border-style: dashed;
-}
-.pill-coming {
-	color: var(--ph-yellow);
-	border-color: rgba(235, 203, 139, 0.35);
-	background: rgba(235, 203, 139, 0.06);
 }
 
 /* ---------- Screenshot frame ---------- */
@@ -357,13 +352,113 @@ a:hover {
 }
 
 /* Grid children never grow past their track (long code lines scroll instead) */
-.cta-grid > *,
-.install-grid > *,
 .remotes-grid > *,
 .stands-grid > *,
-.tour-grid > *,
-.needs-cols > *,
-.install-side > *,
-.steps > * {
+.tour-grid > * {
 	min-width: 0;
+}
+
+/* ---------- The dusk scene (components/Dusk.astro) ----------
+   Drawn at 480 px and scaled up in whole pixels, so one 15 KB file serves every
+   screen. Each half shows its own side of the scene: on a narrow screen the
+   valley closes up and the mountains stay big instead of shrinking to fit. */
+.dusk {
+	--dusk-h: clamp(34rem, 52vw, 58rem);
+	position: absolute;
+	inset: 0 0 auto;
+	z-index: -2;
+	height: var(--dusk-h);
+	overflow: hidden;
+	pointer-events: none;
+}
+.dusk::after {
+	/* the scene settles into the page below it */
+	content: '';
+	position: absolute;
+	inset: auto 0 0;
+	height: 30%;
+	background: linear-gradient(transparent, var(--ph-bg));
+}
+.dusk-half {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	width: 50%;
+	background-image: var(--dusk);
+	background-repeat: no-repeat;
+	background-size: auto 100%;
+	image-rendering: pixelated;
+	animation: dusk-in 1100ms var(--ph-ease-out) both;
+}
+.dusk-l {
+	left: 0;
+	background-position: left top;
+}
+.dusk-r {
+	right: 0;
+	background-position: right top;
+}
+@keyframes dusk-in {
+	from {
+		opacity: 0;
+		transform: translateY(14px);
+	}
+}
+.dusk-meteor {
+	position: absolute;
+	top: 6%;
+	left: 22%;
+	width: 4px;
+	height: 4px;
+	background: var(--ph-yellow);
+	box-shadow:
+		4px -2px rgba(235, 203, 139, 0.8),
+		8px -4px rgba(235, 203, 139, 0.6),
+		12px -6px rgba(235, 203, 139, 0.4),
+		16px -8px rgba(235, 203, 139, 0.2);
+	opacity: 0;
+	animation: meteor 1300ms 1400ms ease-out both;
+}
+@keyframes meteor {
+	0% {
+		opacity: 0;
+		transform: translate(0, 0);
+	}
+	25% {
+		opacity: 1;
+	}
+	100% {
+		opacity: 0;
+		transform: translate(-120px, 60px);
+	}
+}
+.dusk-short {
+	--dusk-h: clamp(26rem, 36vw, 40rem);
+}
+@media (max-width: 40rem) {
+	.dusk {
+		--dusk-h: 34rem;
+	}
+	.dusk-short {
+		--dusk-h: 24rem;
+	}
+	.dusk-meteor {
+		left: 8%;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.dusk-half {
+		animation: none;
+	}
+	.dusk-meteor {
+		display: none;
+	}
+}
+.pill-in-progress {
+	color: var(--ph-frost);
+	border-color: rgba(136, 192, 208, 0.4);
+	background: rgba(136, 192, 208, 0.08);
+}
+.pill-in-progress::before {
+	background: linear-gradient(90deg, currentColor 50%, transparent 50%);
 }

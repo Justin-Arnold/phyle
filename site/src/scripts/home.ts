@@ -29,49 +29,62 @@ if (tour && 'IntersectionObserver' in window) {
 	steps.forEach((s) => io.observe(s));
 }
 
-// ---- Server Address: cycle through the address kinds it takes ----
-const addr = document.querySelector<HTMLElement>('[data-addresses]');
-if (addr && !reduce.matches) {
-	const list: string[] = JSON.parse(addr.dataset.addresses || '[]');
-	let i = 0;
-	let visible = false;
-	let timer = 0;
-	const sleep = (ms: number) => new Promise((r) => (timer = window.setTimeout(r, ms)));
-	const io = new IntersectionObserver(([e]) => {
-		const was = visible;
-		visible = e.isIntersecting;
-		if (visible && !was) run();
+// ---- Places: the moving list has a button to pause it (it also pauses on hover
+// and focus). With reduced motion it never moves, so the button stays hidden.
+const marquee = document.querySelector<HTMLElement>('[data-marquee]');
+const toggle = marquee?.querySelector<HTMLButtonElement>('[data-marquee-toggle]');
+if (marquee && toggle) {
+	const sync = () => {
+		toggle.hidden = reduce.matches;
+	};
+	sync();
+	reduce.addEventListener('change', sync);
+	toggle.addEventListener('click', () => {
+		const paused = marquee.classList.toggle('is-paused');
+		toggle.setAttribute('aria-pressed', String(paused));
 	});
-	io.observe(addr);
-	let running = false;
-	async function run() {
-		if (running) return;
-		running = true;
-		while (visible && !reduce.matches) {
-			await sleep(1600);
-			const text = addr!.textContent || '';
-			for (let n = text.length; n >= 0; n--) {
-				addr!.textContent = text.slice(0, n);
-				await sleep(28);
-			}
-			i = (i + 1) % list.length;
-			const next = list[i];
-			for (let n = 1; n <= next.length; n++) {
-				addr!.textContent = next.slice(0, n);
-				await sleep(70);
-			}
-		}
-		clearTimeout(timer);
-		running = false;
-	}
 }
 
-// ---- Use-case cards: replay the move on hover ----
-document.querySelectorAll<HTMLElement>('.who-card').forEach((card) => {
+// ---- Server Address: types each kind of address once, then rests on the first.
+const addr = document.querySelector<HTMLElement>('[data-addresses]');
+if (addr && !reduce.matches && 'IntersectionObserver' in window) {
+	const list: string[] = JSON.parse(addr.dataset.addresses || '[]');
+	const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+	const erase = async () => {
+		const text = addr.textContent || '';
+		for (let n = text.length; n >= 0; n--) {
+			addr.textContent = text.slice(0, n);
+			await sleep(28);
+		}
+	};
+	const type = async (next: string) => {
+		for (let n = 1; n <= next.length; n++) {
+			addr.textContent = next.slice(0, n);
+			await sleep(70);
+		}
+	};
+	const io = new IntersectionObserver(async ([e]) => {
+		if (!e.isIntersecting) return;
+		io.disconnect();
+		// one pass through the list, back to where it started, then still
+		for (const next of [...list.slice(1), list[0]]) {
+			if (reduce.matches) break;
+			await sleep(1400);
+			await erase();
+			await type(next);
+		}
+		addr.textContent = list[0];
+		addr.closest('.address')?.classList.add('is-done');
+	});
+	io.observe(addr);
+}
+
+// ---- Who it's for: point at a card to send its file across again
+document.querySelectorAll<HTMLElement>('.work-card').forEach((card) => {
 	card.addEventListener('pointerenter', () => {
 		if (reduce.matches) return;
-		card.classList.remove('replay');
+		card.classList.remove('replay', 'is-in');
 		void card.offsetWidth;
-		card.classList.add('replay');
+		card.classList.add('is-in', 'replay');
 	});
 });

@@ -1,7 +1,5 @@
 import type { ShotKey } from './shots';
 
-export const INSTALL_CMD = 'nix profile add github:Justin-Arnold/phyle';
-export const TRY_CMD = 'nix run github:Justin-Arnold/phyle';
 
 export const places = [
 	'Laptop',
@@ -9,10 +7,10 @@ export const places = [
 	'Rented server · SFTP',
 	'S3 bucket',
 	'USB drive',
-	'Nextcloud · WebDAV',
+	'WebDAV',
 	'Backblaze B2',
 	'FTP and FTPS',
-	'MinIO or R2 · S3-compatible',
+	'S3-compatible storage',
 	'OpenStack Swift',
 ];
 
@@ -94,70 +92,75 @@ export const tour: TourStep[] = [
 	},
 ];
 
-export interface UseCase {
+export type PlaceIcon = 'laptop' | 'server' | 'bucket' | 'usb' | 'folder' | 'network';
+
+export interface Work {
 	kind: string;
-	title: string;
-	from: { where: string; path: string };
-	to: { where: string; path: string };
-	file: string;
-	keys: string[];
-	action: string;
+	/** one of the app's tag colours */
+	tag: 'orange' | 'yellow' | 'green' | 'frost' | 'purple' | 'gray';
+	from: { icon: PlaceIcon; name: string };
+	to: { icon: PlaceIcon; name: string };
+	/** which way files travel: one way, both ways, or side by side */
+	flow: 'to' | 'both' | 'beside';
+	who: string;
+	how: string;
 }
 
-export const useCases: UseCase[] = [
+// The people Phyle suits, from its facts. The "how" lines are features it has today.
+export const work: Work[] = [
 	{
 		kind: 'Photos',
-		title: 'Backing up family photos to the NAS',
-		from: { where: 'Laptop', path: 'Pictures/2026-06 Lisbon' },
-		to: { where: 'Home NAS · SFTP', path: 'Family Photos' },
-		file: 'IMG_4012.jpg',
-		keys: ['F5'],
-		action: 'Copy',
+		tag: 'orange',
+		from: { icon: 'laptop', name: 'Laptop' },
+		to: { icon: 'server', name: 'NAS' },
+		flow: 'to',
+		who: 'Backing up family photos to a NAS.',
+		how: 'Pick them out in the grid, by their thumbnails, and F5 sends them across.',
 	},
 	{
 		kind: 'Audio',
-		title: 'A podcaster moving big audio files to a server',
-		from: { where: 'Laptop', path: 'Podcast season 2' },
-		to: { where: 'Server', path: 'Podcast masters' },
-		file: 'ep14 interview raw.wav',
-		keys: ['F6'],
-		action: 'Move',
+		tag: 'yellow',
+		from: { icon: 'laptop', name: 'Laptop' },
+		to: { icon: 'server', name: 'Server' },
+		flow: 'both',
+		who: 'A podcaster moving big audio files between a laptop and a server.',
+		how: 'Big copies run in the queue while you keep working.',
 	},
 	{
-		kind: 'Thesis',
-		title: 'A student keeping a thesis in step with a USB drive',
-		from: { where: 'Laptop', path: 'Projects/Thesis' },
-		to: { where: 'USB drive', path: 'T7/Thesis' },
-		file: 'chapters/03-results.tex',
-		keys: ['F9'],
-		action: 'Compare',
+		kind: 'A thesis',
+		tag: 'green',
+		from: { icon: 'laptop', name: 'Laptop' },
+		to: { icon: 'usb', name: 'USB drive' },
+		flow: 'both',
+		who: 'A student keeping a thesis in step with a USB drive.',
+		how: 'F9 shows which files are newer on which side, and syncs the ones you tick.',
 	},
 	{
 		kind: 'Code',
-		title: 'A developer browsing a project next to a server’s config',
-		from: { where: 'Laptop', path: 'Projects/garden-planner' },
-		to: { where: 'Rented server · SFTP', path: 'Server configs' },
-		file: 'garden-planner/',
-		keys: ['Tab'],
-		action: 'Switch',
+		tag: 'frost',
+		from: { icon: 'folder', name: 'Project' },
+		to: { icon: 'server', name: 'Server' },
+		flow: 'beside',
+		who: 'A developer browsing a project next to a server’s config.',
+		how: 'SFTP signs in with your own SSH settings, host aliases and jump hosts included.',
 	},
 	{
 		kind: 'Renders',
-		title: 'A studio pulling renders down from an S3 bucket',
-		from: { where: 'S3 bucket', path: 'studio-renders/2026-12' },
-		to: { where: 'Home NAS', path: 'Archive' },
-		file: 'renders 2026-12/',
-		keys: ['F5'],
-		action: 'Copy',
+		tag: 'purple',
+		from: { icon: 'bucket', name: 'S3 bucket' },
+		to: { icon: 'server', name: 'NAS' },
+		flow: 'to',
+		who: 'A studio pulling renders down from an S3 bucket.',
+		how: 'Copy straight from one remote to another: the bucket in one pane, the NAS in the other.',
 	},
 	{
-		kind: 'Home server',
-		title: 'Anyone with a home server who wants a real file manager for it',
-		from: { where: 'Laptop', path: 'Videos' },
-		to: { where: 'Home server · SMB', path: 'Media/Home videos' },
-		file: 'School recital 2026.mkv',
-		keys: ['F5'],
-		action: 'Copy',
+		kind: 'A home server',
+		tag: 'gray',
+		from: { icon: 'laptop', name: 'Desktop' },
+		to: { icon: 'network', name: 'Home server' },
+		flow: 'both',
+		who: 'Anyone who runs a home server and wants a real file manager for it.',
+		how: 'Servers on the local network show up in the sidebar, ready to connect over SMB or SFTP.',
 	},
 ];
 
@@ -165,20 +168,21 @@ export const kinds = [
 	{ name: 'SFTP', detail: 'Password, key file, SSH agent, or your own SSH settings: host aliases, jump hosts and proxy commands work.' },
 	{ name: 'SMB', detail: 'Windows and NAS shares. Add a server on its own to browse all its shares as folders.' },
 	{ name: 'FTP and FTPS', detail: 'Encryption on by default; leave the user name empty for anonymous.' },
-	{ name: 'WebDAV', detail: 'Nextcloud and other web folders.' },
-	{ name: 'S3', detail: 'Amazon S3, or S3-compatible storage with your own endpoint, such as MinIO or R2.' },
+	{ name: 'WebDAV', detail: 'Web folders: a web address, a user name and a password.' },
+	{ name: 'S3', detail: 'S3, or S3-compatible storage with your own endpoint.' },
 	{ name: 'Backblaze B2', detail: 'A bucket, its ID and an application key.' },
 	{ name: 'OpenStack Swift', detail: 'A storage URL, a container and an auth token.' },
 ];
 
 export const addresses = ['smb://nas/share', 'sftp://', 's3://', 'davs://', 'b2://', 'ftps://', 'https://', 'ftp://'];
 
+// `phone`: one of the few shown on a phone, which links to the rest.
 export const keys = [
-	{ keys: ['Tab'], label: 'Switch pane' },
-	{ keys: ['F5'], label: 'Copy to the other pane' },
-	{ keys: ['F6'], label: 'Move to the other pane' },
+	{ keys: ['Tab'], label: 'Switch pane', phone: true },
+	{ keys: ['F5'], label: 'Copy to the other pane', phone: true },
+	{ keys: ['F6'], label: 'Move to the other pane', phone: true },
 	{ keys: ['F3'], label: 'Preview panel' },
-	{ keys: ['Space'], label: 'Quick Look' },
+	{ keys: ['Space'], label: 'Quick Look', phone: true },
 	{ keys: ['F9'], label: 'Compare and sync' },
 	{ keys: ['Ctrl', 'P'], label: 'Search names' },
 	{ keys: ['Ctrl', 'Shift', 'F'], label: 'Search contents' },

@@ -1,52 +1,52 @@
-// Turns the release list into a release switcher. Without this script every release
-// is listed on the page and the rail is a set of in-page links.
+// Turns the release list into tabs: arrow keys, Home and End, one release at a
+// time, and the address kept in step (/roadmap/#v0-4). Without this script the
+// releases are plain links and CSS shows the one in the address (see roadmap.astro).
 const road = document.querySelector<HTMLElement>('[data-road]');
-const rail = road?.querySelector<HTMLElement>('[data-rail] ol');
-if (road && rail) {
+const list = road?.querySelector<HTMLElement>('[data-tabs]');
+if (road && list) {
 	const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-	const tabs = [...rail.querySelectorAll<HTMLAnchorElement>('[data-tab]')];
+	const tabs = [...list.querySelectorAll<HTMLAnchorElement>('[data-tab]')];
 	const panels = [...road.querySelectorAll<HTMLElement>('[data-panel]')];
 	const slugs = tabs.map((t) => t.dataset.tab!);
+	const narrow = matchMedia('(max-width: 56rem)');
 
 	road.classList.add('is-tabs');
-	rail.setAttribute('role', 'tablist');
-	rail.setAttribute('aria-label', 'Releases');
-	rail.querySelectorAll('li').forEach((li) => li.setAttribute('role', 'presentation'));
-	tabs.forEach((t) => {
+	list.setAttribute('role', 'tablist');
+	list.setAttribute('aria-label', 'Releases');
+	list.setAttribute('aria-orientation', narrow.matches ? 'horizontal' : 'vertical');
+	list.querySelectorAll('li').forEach((li) => li.setAttribute('role', 'presentation'));
+	tabs.forEach((t, i) => {
 		t.setAttribute('role', 'tab');
-		t.removeAttribute('aria-current');
+		t.setAttribute('aria-controls', slugs[i]);
 	});
 	panels.forEach((p) => {
 		p.setAttribute('role', 'tabpanel');
 		p.setAttribute('aria-labelledby', `tab-${p.dataset.panel}`);
 		p.tabIndex = 0;
-		p.classList.add('is-in');
 	});
 
 	let current = -1;
 	function select(index: number, opts: { focus?: boolean; push?: boolean } = {}) {
 		if (index < 0 || index >= slugs.length) return;
-		const dir = index > current ? 'fwd' : 'back';
-		road!.dataset.dir = dir;
+		road!.dataset.dir = index > current ? 'fwd' : 'back';
+		const first = current === -1;
 		current = index;
 		tabs.forEach((t, i) => {
 			const on = i === index;
 			t.setAttribute('aria-selected', String(on));
 			t.tabIndex = on ? 0 : -1;
-			t.parentElement?.classList.toggle('is-selected', on);
 		});
 		panels.forEach((p, i) => {
 			const on = i === index;
 			p.hidden = !on;
-			if (on && !reduce.matches) {
-				p.classList.remove('enter');
+			p.classList.remove('enter');
+			if (on && !first && !reduce.matches) {
 				void p.offsetWidth;
 				p.classList.add('enter');
 			}
 		});
-		rail!.style.setProperty('--sel', String(index));
 		const tab = tabs[index];
-		tab.scrollIntoView({ block: 'nearest', inline: 'center', behavior: reduce.matches ? 'auto' : 'smooth' });
+		if (narrow.matches) tab.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
 		if (opts.focus) tab.focus({ preventScroll: true });
 		if (opts.push) history.replaceState(null, '', `#${slugs[index]}`);
 	}
@@ -69,13 +69,14 @@ if (road && rail) {
 		});
 	});
 
+	// "Before" and "Next" inside a release move the tabs, and bring the top of the
+	// window back into view if it has scrolled away.
 	road.querySelectorAll<HTMLAnchorElement>('[data-go]').forEach((a) => {
 		a.addEventListener('click', (e) => {
 			e.preventDefault();
-			const i = slugs.indexOf(a.dataset.go!);
-			select(i, { push: true, focus: true });
-			const railTop = road!.getBoundingClientRect().top + scrollY - 72;
-			if (scrollY > railTop) scrollTo({ top: railTop, behavior: reduce.matches ? 'auto' : 'smooth' });
+			select(slugs.indexOf(a.dataset.go!), { push: true, focus: true });
+			const top = road!.getBoundingClientRect().top + scrollY - 80;
+			if (scrollY > top) scrollTo({ top, behavior: reduce.matches ? 'auto' : 'smooth' });
 		});
 	});
 
@@ -83,6 +84,9 @@ if (road && rail) {
 		const i = slugs.indexOf(location.hash.slice(1));
 		return i >= 0 ? i : 0;
 	};
+	const linked = slugs.includes(location.hash.slice(1));
 	select(fromHash());
+	// Reached by a link to one release: show the window, not the page's top.
+	if (linked) road.scrollIntoView({ block: 'start' });
 	addEventListener('hashchange', () => select(fromHash()));
 }
