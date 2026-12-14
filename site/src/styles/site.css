@@ -63,7 +63,7 @@ a {
 	transition: color var(--ph-dur-fast) ease;
 }
 a:hover {
-	color: #a9d3df;
+	color: var(--ph-text);
 }
 :focus-visible {
 	outline: 2px solid var(--ph-frost);
@@ -199,8 +199,8 @@ a:hover {
 	box-shadow: 0 8px 24px -10px rgba(136, 192, 208, 0.55);
 }
 .btn-primary:hover {
-	background: #9bcbd9;
-	border-color: #9bcbd9;
+	background: var(--ph-text);
+	border-color: var(--ph-text);
 	color: var(--ph-frost-ink);
 	box-shadow: 0 14px 30px -12px rgba(136, 192, 208, 0.7);
 }

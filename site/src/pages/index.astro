@@ -168,7 +168,9 @@ const tourTint = ['frost', 'purple', 'green', 'yellow', 'frost'];
 									{item.from.name}
 								</span>
 								<span class="route-line">
-									<span class="route-dot" style={`--d:${(i % 3) * 0.35}s`} />
+									<span class="route-run" style={`--d:${(i % 3) * 0.35}s`}>
+										<span class="route-dot" />
+									</span>
 								</span>
 								<span class="route-place">
 									<Icon name={item.to.icon} size={17} />
@@ -257,7 +259,7 @@ const tourTint = ['frost', 'purple', 'green', 'yellow', 'frost'];
 								{k.keys.map((key, j) => (
 									<>
 										{j > 0 && <span class="key-plus" aria-hidden="true">+</span>}
-										<kbd class:list={['cap', { 'cap-wide': key.length > 3 }]}>{key}</kbd>
+										<kbd class:list={['cap', { 'cap-wide': key.length > 3 }]}><span class="cap-label">{key}</span></kbd>
 									</>
 								))}
 							</span>

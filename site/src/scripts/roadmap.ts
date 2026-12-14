@@ -46,8 +46,13 @@ if (road && list) {
 			}
 		});
 		const tab = tabs[index];
-		if (narrow.matches) tab.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
-		if (opts.focus) tab.focus({ preventScroll: true });
+		if (opts.focus) {
+			// The keys can land on a tab that's off screen (End from 0.1 on a short
+			// window): bring it into view, clear of the fixed header (see .rm-tab's
+			// scroll-margin in roadmap.css).
+			tab.focus({ preventScroll: true });
+			tab.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+		}
 		if (opts.push) history.replaceState(null, '', `#${slugs[index]}`);
 	}
 

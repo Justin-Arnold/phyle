@@ -41,8 +41,16 @@ if (marquee && toggle) {
 	reduce.addEventListener('change', sync);
 	toggle.addEventListener('click', () => {
 		const paused = marquee.classList.toggle('is-paused');
+		// Play means play, even while the pointer or focus is still on the list
+		marquee.classList.toggle('is-playing', !paused);
 		toggle.setAttribute('aria-pressed', String(paused));
 	});
+	// Once pointer and focus have both left, hover and focus pause it again.
+	const settle = () => {
+		if (!marquee.matches(':hover') && !marquee.matches(':focus-within')) marquee.classList.remove('is-playing');
+	};
+	marquee.addEventListener('pointerleave', () => requestAnimationFrame(settle));
+	marquee.addEventListener('focusout', () => requestAnimationFrame(settle));
 }
 
 // ---- Server Address: types each kind of address once, then rests on the first.

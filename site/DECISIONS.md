@@ -120,6 +120,17 @@ Phyle's facts and roadmap; anything not out yet is marked as planned.
   instead of a line, with its left pane's active bar in the card's colour.
 - The hero clips sideways, so its headline can't widen a phone's page in the
   moment before the display font loads.
+- Motion moves only `transform` and `opacity`. The file in "not one kind of
+  work" rides a run as wide as its path, so `translateX(100%)` is the far end.
+  Keys are two layers, a face over a fixed dark side, and a press moves the
+  face down onto it; no border changes width.
+- Nothing shifts as the fonts arrive. The three faces the first screen uses are
+  preloaded, and the headline's two words keep the width they have in the
+  display font (`.ht-left`, `.ht-right`), so the key and "There." never move.
+- Play on the places marquee means play: it overrides the pause that hover and
+  focus give, until pointer and focus have both left the list.
+- On the roadmap, a key that moves to another release also scrolls its tab into
+  view, clear of the fixed header (End from 0.1 on a short window).
 
 ## Accessibility
 

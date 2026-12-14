@@ -2,6 +2,7 @@
 import '../styles/site.css';
 import SiteHeader from '../components/SiteHeader.astro';
 import SiteFooter from '../components/SiteFooter.astro';
+import FontPreload from '../components/FontPreload.astro';
 import type { NavKey } from '../data/nav';
 import { href } from '../lib/url';
 
@@ -24,6 +25,7 @@ const ogImage = new URL(href('/og.png'), Astro.site);
 		<title>{fullTitle}</title>
 		<meta name="description" content={description} />
 		<link rel="canonical" href={canonical} />
+		<FontPreload />
 		<link rel="icon" href={href('/favicon.svg')} type="image/svg+xml" />
 		<meta name="color-scheme" content="dark" />
 		<meta name="theme-color" content="#1c1c1c" />

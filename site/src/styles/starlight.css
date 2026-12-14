@@ -324,8 +324,9 @@ site-search button[data-open-modal] {
 :root {
 	--sl-menu-button-size: 2.75rem;
 }
+/* No display here: Starlight's sl-flex md:sl-hidden classes show it below 50rem
+   and hide it above, where it would sit over the header's last link. */
 button.sl-menu-button {
-	display: flex;
 	align-items: center;
 	justify-content: center;
 	padding: 0;

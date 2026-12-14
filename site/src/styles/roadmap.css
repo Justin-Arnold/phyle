@@ -140,6 +140,8 @@
 	border-radius: 8px;
 	color: var(--ph-text-2);
 	text-decoration: none;
+	/* the 4rem fixed header, and a little air, when a key scrolls a tab into view */
+	scroll-margin: 5rem 1rem 1rem;
 	transition:
 		background-color var(--ph-dur-fast) ease,
 		color var(--ph-dur-fast) ease;
