@@ -161,9 +161,17 @@
 	/* every version number readable (AA), planned ones included */
 	color: inherit;
 }
-.rm-name,
-.rm-state {
-	display: none;
+/* Keep the full release name and status available in the compact grid. */
+@media (width < 56rem) {
+	.rm-name,
+	.rm-state {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
 }
 
 /* ---------- Right pane: the chosen release ---------- */
@@ -363,9 +371,6 @@
 	.rm-tabs {
 		display: block;
 		padding: 0.375rem;
-	}
-	.rm-item {
-		position: relative;
 	}
 	.rm-tab {
 		flex-direction: row;

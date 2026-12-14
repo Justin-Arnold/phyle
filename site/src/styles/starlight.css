@@ -320,12 +320,28 @@ site-search button[data-open-modal] {
 	min-height: 2.75rem;
 }
 
+/* Starlight nests two keys in a shortcut group. Only the keys have faces. */
+site-search button[data-open-modal] > kbd {
+	display: inline-flex;
+	gap: 0.375rem;
+	padding: 0;
+	border: 0;
+	background: none;
+}
+site-search kbd > kbd {
+	font-size: 0.8125rem;
+}
+
 /* The phone menu button, drawn like the search button beside it */
 :root {
 	--sl-menu-button-size: 2.75rem;
 }
-/* No display here: Starlight's sl-flex md:sl-hidden classes show it below 50rem
-   and hide it above, where it would sit over the header's last link. */
+/* The compact header shares the fixed menu button's size and inset. */
+@media (width < 50rem) {
+	.page > .header {
+		padding-inline-end: calc(var(--sl-nav-pad-x) + var(--sl-menu-button-size) + var(--sl-nav-gap));
+	}
+}
 button.sl-menu-button {
 	align-items: center;
 	justify-content: center;
@@ -339,7 +355,7 @@ button.sl-menu-button {
 button.sl-menu-button:hover {
 	border-color: var(--ph-line-strong);
 }
-button.sl-menu-button[aria-expanded='true'] {
+button.sl-menu-button:has(~ :popover-open) {
 	border-color: var(--ph-frost);
 	color: var(--ph-frost);
 }
@@ -356,7 +372,7 @@ button.sl-menu-button[aria-expanded='true'] {
 @media (prefers-reduced-motion: no-preference) {
 	.sl-markdown-content > *,
 	h1#_top {
-		animation: doc-in 520ms var(--ph-ease-out) both;
+		animation: doc-in var(--ph-dur) var(--ph-ease-out) both;
 	}
 	.sl-markdown-content > :nth-child(2) {
 		animation-delay: 40ms;
@@ -375,10 +391,13 @@ button.sl-menu-button[aria-expanded='true'] {
 	}
 }
 @media (prefers-reduced-motion: reduce) {
+	.doc-cards a,
+	.doc-cards a::before,
 	.pagination-links a,
 	nav.sidebar a {
 		transition: none;
 	}
+	.doc-cards a:hover,
 	.pagination-links a:hover {
 		transform: none;
 	}
@@ -402,8 +421,8 @@ button.sl-menu-button[aria-expanded='true'] {
 .starlight-aside--danger {
 	--sl-color-asides-border: var(--ph-red);
 }
-@media (max-width: 50rem) {
-	site-search button[data-open-modal] kbd {
+@media (width < 50rem) {
+	site-search button[data-open-modal] > kbd {
 		display: none;
 	}
 	/* on a phone, the search button is a square that matches the menu button */

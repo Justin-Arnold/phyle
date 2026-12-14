@@ -13,7 +13,9 @@ if (road && list) {
 	road.classList.add('is-tabs');
 	list.setAttribute('role', 'tablist');
 	list.setAttribute('aria-label', 'Releases');
-	list.setAttribute('aria-orientation', narrow.matches ? 'horizontal' : 'vertical');
+	const orient = () => list.setAttribute('aria-orientation', narrow.matches ? 'horizontal' : 'vertical');
+	orient();
+	narrow.addEventListener('change', orient);
 	list.querySelectorAll('li').forEach((li) => li.setAttribute('role', 'presentation'));
 	tabs.forEach((t, i) => {
 		t.setAttribute('role', 'tab');

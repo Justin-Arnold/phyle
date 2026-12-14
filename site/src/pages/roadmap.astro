@@ -99,10 +99,10 @@ const counts = {
 							{
 								releases.map((r) => (
 									<li class:list={['rm-item', `is-${r.status}`]}>
-										<a class="rm-tab" href={`#${r.slug}`} id={`tab-${r.slug}`} data-tab={r.slug} aria-label={`${r.version} ${r.name}, ${r.statusLabel}`}>
+										<a class="rm-tab" href={`#${r.slug}`} id={`tab-${r.slug}`} data-tab={r.slug}>
 											<span class:list={['mark', `mark-${r.status}`]} aria-hidden="true" />
-											<span class="rm-ver mono">{r.version}</span>
-											<span class="rm-name">{r.name}</span>
+											<span class="rm-ver mono">{r.version}</span>{' '}
+											<span class="rm-name">{r.name}</span>{' '}
 											<span class="rm-state">{r.statusLabel}</span>
 										</a>
 									</li>
