@@ -1,12 +1,10 @@
 // Entrances and small responses. Everything is visible without this script,
 // and with reduced motion turned on, the CSS shows the final state at once.
-const root = document.documentElement;
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
 
 // Reveal on scroll
 const revealables = document.querySelectorAll<HTMLElement>('[data-reveal]');
 if ('IntersectionObserver' in window && !reduce.matches) {
-	root.classList.add('reveal-ready');
 	const io = new IntersectionObserver(
 		(entries) => {
 			for (const entry of entries) {
@@ -16,18 +14,9 @@ if ('IntersectionObserver' in window && !reduce.matches) {
 				}
 			}
 		},
-		{ rootMargin: '0px 0px -8% 0px', threshold: 0.12 },
+		{ rootMargin: '0px 0px 60px 0px' },
 	);
 	revealables.forEach((el) => io.observe(el));
-	// Anything already on screen at load enters straight away.
-	requestAnimationFrame(() => {
-		revealables.forEach((el) => {
-			const r = el.getBoundingClientRect();
-			if (r.top < innerHeight && r.bottom > 0) el.classList.add('is-in');
-		});
-	});
-} else {
-	revealables.forEach((el) => el.classList.add('is-in'));
 }
 
 // Header: a hairline and shadow once the page scrolls

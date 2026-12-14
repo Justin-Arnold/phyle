@@ -88,11 +88,6 @@
 		align-items: start;
 	}
 }
-.hero-ctas {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
-	gap: 0.75rem;
-}
 .hero-meta {
 	text-wrap: balance;
 	font: 500 0.8125rem/1.5 var(--ph-font-mono);
@@ -124,6 +119,13 @@
 	}
 }
 @media (max-width: 48rem) {
+	.hero-do .codeblock-bar {
+		gap: 0.5rem;
+		padding-left: 0.75rem;
+	}
+	.hero-do .codeblock-title {
+		font-size: 0.75rem;
+	}
 	.hero .dusk {
 		top: 2rem;
 		--dusk-h: 27rem;
@@ -537,9 +539,8 @@
 		scroll-snap-align: start;
 	}
 	/* the steps sit side by side, so they don't wait to scroll into view */
-	.reveal-ready .tour-step[data-reveal] {
-		opacity: 1;
-		transform: none;
+	.tour-steps .tour-step[data-reveal].is-in {
+		animation: none;
 	}
 	.tour-step .h-m {
 		font-size: 1.375rem;

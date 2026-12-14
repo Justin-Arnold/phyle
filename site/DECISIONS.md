@@ -1,9 +1,7 @@
 # Decisions
 
-The calls made while building this site from three drafts: draft C as the base,
-with draft A's docs, roadmap look and "not one kind of work" section, and draft
-F's dusk scene, colour and Install page. Every claim on the site comes from
-Phyle's facts and roadmap; anything not out yet is marked as planned.
+Phyle’s two panes organise the site. The active pane has a thin frost line,
+so the reader can see which release, link or code block is in use.
 
 ## Structure
 
@@ -19,53 +17,47 @@ Phyle's facts and roadmap; anything not out yet is marked as planned.
   fails the build if a block contains an en or em dash, a curly quote, a
   non-breaking space or a minus sign, so a command can't be mistyped.
 - **One list of commands.** `src/data/install.ts` holds every command and
-  snippet. Home, Install and the docs import them from there and can't drift
-  apart.
+  snippet. Home, Install and the docs import them from there.
 - **Shortcuts come from the app.** `src/data/shortcuts.ts` was checked key by key
   against the app's command definitions. Sorting is Ctrl+F3 to Ctrl+F7, not
   the bare function keys the base draft showed.
-- **Docs.** The docs draft's pages, structure and level of detail, in the base
-  draft's type and colour. Its separate contributing section became one page,
-  "Building from source", so it isn't mistaken for an install path.
+- **Docs navigation.** The header reserves the menu button’s width and gap
+  below 50rem. At 50rem the menu disappears as the full navigation appears.
+  The search hint has two separate keys. Its accessible name uses the same
+  platform-specific labels with spaces between them.
 
-## Look
+## Look and motion
 
-- **Colour is the app's own theme, Gneiss**: neutral greys from `#1c1c1c`, Nord's
-  frost for the active pane and links, and green, yellow and purple for meaning
-  (released, planned, the purple glow at dusk). Red is only for errors. No blue
-  backgrounds.
-- **The dusk scene is part of the hero, not a second hero.** Draft F's pixel-art
-  scene (`art/dusk.png`) is recoloured into Gneiss by `scripts/dusk.mjs`, then
-  drawn behind the "Here. F5 There." title. It's split into two halves pinned
-  to the edges, so on a phone the valley closes up and the mountains stay big.
-  It's one 15 KB file, scaled in whole pixels. A single meteor crosses once.
-  Install reuses the scene, shorter.
-- **Type stays Bricolage Grotesque, IBM Plex Sans and JetBrains Mono**, all
-  served from this site.
-- **The active-pane bar** (a frost bar on top, as in the app) marks the current
-  nav link, the docs sidebar entry, the selected roadmap release, and code
-  blocks and cards on hover or focus.
+- **Home.** “Work on your files wherever they live.” stays still as the dusk
+  scene settles behind it. The command and window follow in that order.
+  The scene uses the app’s Gneiss colours and the original pixel art. Its
+  two halves stay pinned to the edges so the valley narrows on a phone.
+  The meteor crosses once. Install and Roadmap open on plain neutral grey.
+- **Two panes.** The introduction pairs local folders and remote storage
+  with a command for trying Phyle. The buttons divide the command’s width
+  equally and stack when the labels need room. The tour carries the examples.
+  A first-person note about everyday use and plans for 0.2 closes the page
+  beside the support details. The phone keeps the note and drops the table.
+- **Type.** Bricolage Grotesque, IBM Plex Sans and JetBrains Mono are local.
+  Roadmap alone preloads Latin Plex Sans 600 and variable JetBrains Mono
+  in addition to the three shared faces. Both are visible in the first
+  screen. The docs sidebar uses the shared 500 weight for the active link.
+- **Entrances.** Install introduces the title before the first step. Roadmap
+  introduces the title before its panes. Docs keep the navigation still as
+  the article appears. Entrances use 280 ms ease-out with transforms and
+  opacity. Buttons respond in 160 ms. The address field types one pass.
+  Reduced motion shows the settled state immediately.
+- **Tour.** The active screenshot follows the step at the middle of the
+  screen. A 16:10 frame fits below the fixed header with space for all five
+  progress marks. Its 1600 px limit keeps two source pixels per CSS pixel on
+  2× displays. Lazy pictures use their rendered width to choose a source.
+  Narrow and very short screens use inline pictures. Phones swipe between
+  steps and omit the first picture because the hero already shows it.
 
 ## Pages
 
-- **Home is lean.** The install command sits in the hero. Draft A's "not one
-  kind of work" section replaces the base draft's audience cards. The roadmap
-  teaser names the next release and links each stop to its own roadmap panel.
-- **Home on a phone is its own page, not the desktop one squeezed down**: about
-  7,700 px tall at 390, down from about 13,100.
-  - The tour is a row of cards you swipe sideways, each with its kicker, title
-    and a short body; the bullet points wait for a bigger screen.
-  - Tour step 01 has no screenshot below 64rem, since the hero shows the same
-    window a screen above.
-  - Three kinds of work show, and a button opens the other three. Without
-    JavaScript, all six show.
-  - The storage kinds are a two-column list of names, as "The small things" is.
-  - The table of facts is left out: the line under the hero's lede says the
-    same in short.
-  - Four shortcuts, then a link to the rest. Less air between sections.
-- **Every screenshot opens full size.** Each one (but the copies hidden from
-  screen readers) links to its 3200 px WebP, so on a phone, where the window is
-  drawn too small to read, a tap shows it sharp. A "Full size" tag marks it:
+- **Every screenshot opens full size.** Each inline picture links to its 3200 px WebP.
+  A tap opens a sharp copy on a phone. A "Full size" tag marks it:
   always on a touch screen, on hover or focus with a mouse.
 - **Commands wrap only at spaces.** Each word of a shell line is its own
   unbreakable box, so `github:Justin-Arnold/phyle` never splits at its hyphen
@@ -80,29 +72,16 @@ Phyle's facts and roadmap; anything not out yet is marked as planned.
   the install. The 1.0 packages are listed as coming, with no commands.
   Everything else (flakes off, updating, removing, what the system needs) is in
   the docs' "Install, in full".
-- **The roadmap keeps per-release tabs** in an app-like window: releases on the
-  left, the selected one on the right. On a phone the releases become a
-  five-across grid of stops above the panel. Marks, not bullets: a filled tick
-  for out, a half-filled box for in progress, an empty box for planned, a
-  dashed box for "not scheduled".
+- **Roadmap.** Versions and list text stay neutral. A grey selection with a
+  frost line marks the active release. A separate inset outline shows keyboard
+  focus. The detail pane pairs the status with a green tick for released,
+  a half-filled box for in progress, an empty frost box for planned or a
+  dashed box for unscheduled. Only statuses in the data appear in the legend.
+  The release list turns into a five-column grid on phones.
 - **Deep links work without JavaScript.** Each release is a real anchor
   (`/roadmap/#v0-4`). Without JavaScript, CSS shows the panel named by the
   address (`:target`), or 0.1 when there is none. With JavaScript, the same
   markup becomes ARIA tabs with arrow keys, Home and End.
-
-## Fixes over the base draft
-
-- **No sideways scroll at 390 px.** Shell commands wrap with a hanging indent
-  instead of overflowing, and the header fits. Checked on every page at 390,
-  768 and 1440 px.
-- **Contrast.** Steps of the tour that aren't current are dimmed by colour
-  (`#a2a2a2`, 6.7:1), not opacity. Planned versions on the roadmap use full-
-  strength text. Every page passes axe's contrast check.
-- **Motion stops.** The places marquee has a pause button and pauses on hover
-  or focus. The address field types each address once, then rests. The
-  transfer animation in "not one kind of work" runs once when it comes into
-  view and again when you point at a card. Under reduced motion none of it
-  runs; the marquee becomes a static list.
 - **Sharp screenshots.** Built as AVIF with a WebP fallback, from the 3200 px
   sources, at widths up to 3200 px, so 2x screens get full detail. Every image
   has `sizes`. The screenshots aren't cropped or retouched.
@@ -116,19 +95,6 @@ Phyle's facts and roadmap; anything not out yet is marked as planned.
 - Below 30rem the roadmap's title bar drops its "released · planned" count,
   which no longer fit; the tabs below show each release's state.
 - The footer no longer shows the app ID, which means nothing to a visitor.
-- The "Code" kind of work, where nothing travels, shows a small two-pane window
-  instead of a line, with its left pane's active bar in the card's colour.
-- The hero clips sideways, so its headline can't widen a phone's page in the
-  moment before the display font loads.
-- Motion moves only `transform` and `opacity`. The file in "not one kind of
-  work" rides a run as wide as its path, so `translateX(100%)` is the far end.
-  Keys are two layers, a face over a fixed dark side, and a press moves the
-  face down onto it; no border changes width.
-- Nothing shifts as the fonts arrive. The three faces the first screen uses are
-  preloaded, and the headline's two words keep the width they have in the
-  display font (`.ht-left`, `.ht-right`), so the key and "There." never move.
-- Play on the places marquee means play: it overrides the pause that hover and
-  focus give, until pointer and focus have both left the list.
 - On the roadmap, a key that moves to another release also scrolls its tab into
   view, clear of the fixed header (End from 0.1 on a short window).
 - The release list only sticks while the page scrolls in a window at least 42rem
@@ -143,6 +109,3 @@ Phyle's facts and roadmap; anything not out yet is marked as planned.
 - Real headings and landmarks, alt text on every screenshot, visible focus
   rings, AA contrast, readable without JavaScript (copy buttons are hidden then,
   since they can't work), and nothing loaded from another host.
-- axe reports nothing serious on these pages. One finding remains, in Starlight's
-  own search button: it shows the "Ctrl K" hint next to the word "Search",
-  while its accessible name is just "Search".

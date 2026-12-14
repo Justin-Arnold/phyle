@@ -126,7 +126,8 @@ nav.sidebar a[aria-current='page']:not(.nav-link) {
 	position: relative;
 	background: var(--ph-surface-2) !important;
 	color: var(--ph-text) !important;
-	font-weight: 600;
+	/* Keep the active link on one line while the article fonts load. */
+	font-weight: 500;
 }
 nav.sidebar a[aria-current='page']:not(.nav-link)::before {
 	content: '';

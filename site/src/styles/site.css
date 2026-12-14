@@ -213,6 +213,12 @@ a:hover {
 	transform: translateX(3px);
 }
 
+.hero-ctas {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+	gap: 0.75rem;
+}
+
 /* ---------- Status pills ---------- */
 .pill {
 	display: inline-flex;
@@ -234,14 +240,6 @@ a:hover {
 	height: 0.5rem;
 	border-radius: 50%;
 	border: 1.5px solid currentColor;
-}
-.pill-released {
-	color: var(--ph-green);
-	border-color: rgba(163, 190, 140, 0.4);
-	background: #1f231c;
-}
-.pill-released::before {
-	background: currentColor;
 }
 .pill-planned {
 	color: var(--ph-yellow);
@@ -316,34 +314,21 @@ a.shot-link:focus-visible {
 	}
 }
 
-/* ---------- Reveal ---------- */
-.reveal-ready [data-reveal] {
-	opacity: 0;
-	transform: translateY(12px);
-	transition:
-		opacity var(--ph-dur) var(--ph-ease-out),
-		transform var(--ph-dur) var(--ph-ease-out);
-	transition-delay: calc(var(--i, 0) * 70ms);
+/* Animate on entry without hiding offscreen content from find or print. */
+@media (prefers-reduced-motion: no-preference) {
+	[data-enter],
+	[data-reveal].is-in:not(:focus-within) {
+		animation: enter var(--ph-dur) var(--ph-ease-out) backwards;
+		animation-delay: calc(var(--i, 0) * 70ms);
+	}
 }
-.reveal-ready [data-reveal='left'] {
-	transform: translateX(-32px);
-}
-.reveal-ready [data-reveal='right'] {
-	transform: translateX(32px);
-}
-.reveal-ready [data-reveal='scale'] {
-	transform: scale(0.96) translateY(20px);
-}
-.reveal-ready [data-reveal].is-in {
-	opacity: 1;
-	transform: none;
+@keyframes enter {
+	from {
+		opacity: 0;
+		transform: translateY(12px);
+	}
 }
 @media (prefers-reduced-motion: reduce) {
-	.reveal-ready [data-reveal] {
-		opacity: 1;
-		transform: none;
-		transition: none;
-	}
 	.btn,
 	.btn svg {
 		transition: none;
