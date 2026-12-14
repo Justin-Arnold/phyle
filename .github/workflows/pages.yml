@@ -4,10 +4,12 @@ on:
   pull_request:
     paths:
       - 'site/**'
+      - '.github/workflows/pages.yml'
   push:
     branches: [main]
     paths:
       - 'site/**'
+      - '.github/workflows/pages.yml'
   workflow_dispatch:
 
 permissions:
