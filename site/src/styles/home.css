@@ -231,7 +231,10 @@
 		display: flex;
 		align-items: center;
 	}
-	html.js .is-enhanced .tour-step:first-child,
+	/* The first step starts level with the top of the window, right under the heading. */
+	html.js .is-enhanced .tour-step:first-child {
+		align-items: flex-start;
+	}
 	html.js .is-enhanced .tour-step:last-child {
 		min-height: 100svh;
 	}
@@ -254,14 +257,21 @@
 		display: block;
 		/* Extend at most one column gap past the wrap, leaving 1.5rem at the viewport edge. */
 		margin-right: clamp(-1 * var(--tour-gap), (76rem - 100vw) / 2 + 1.5rem, 0px);
+		container-type: inline-size;
 	}
 	.tour-stage-sticky {
-		position: sticky;
 		/* Leave 4rem for the header, 1rem either side and 1.5rem for progress.
 		   At 16:10 the remaining height sets a second limit on image width. */
-		top: 5rem;
-		height: calc(100svh - 6rem);
-		width: min(100%, 1600px, (100svh - 7.5rem) * 1.6);
+		--frame-w: min(100cqw, 1600px, (100svh - 7.5rem) * 1.6);
+		--stage-h: calc(var(--frame-w) / 1.6 + 1.25rem + 3px);
+		position: sticky;
+		/* Pinned, the window sits in the middle of the space under the header.
+		   It's only as tall as the picture, so it starts right under the heading
+		   instead of half a screen down. The bottom margin keeps it pinned as long
+		   as it was before. */
+		top: calc(50svh + 2rem - var(--stage-h) / 2);
+		margin-bottom: calc(50svh - 3rem - var(--stage-h) / 2);
+		width: var(--frame-w);
 		margin-inline: auto;
 		display: flex;
 		flex-direction: column;
