@@ -1,0 +1,51 @@
+---
+import '../styles/site.css';
+import SiteHeader from '../components/SiteHeader.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import type { NavKey } from '../data/nav';
+
+interface Props {
+	title: string;
+	description: string;
+	current?: NavKey;
+}
+const { title, description, current } = Astro.props;
+const fullTitle = title === 'Phyle' ? 'Phyle: a dual-pane file manager for Linux' : `${title} · Phyle`;
+const canonical = new URL(Astro.url.pathname, Astro.site);
+const ogImage = new URL('/og.png', Astro.site);
+---
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>{fullTitle}</title>
+		<meta name="description" content={description} />
+		<link rel="canonical" href={canonical} />
+		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+		<meta name="theme-color" content="#1c1c1c" />
+		<meta property="og:type" content="website" />
+		<meta property="og:title" content={fullTitle} />
+		<meta property="og:description" content={description} />
+		<meta property="og:url" content={canonical} />
+		<meta property="og:image" content={ogImage} />
+		<meta name="twitter:card" content="summary_large_image" />
+		<script is:inline>
+			document.documentElement.classList.add('js');
+		</script>
+		<slot name="head" />
+	</head>
+	<body>
+		<a class="skip-link" href="#main">Skip to content</a>
+		<SiteHeader current={current} />
+		<main id="main" tabindex="-1">
+			<slot />
+		</main>
+		<SiteFooter />
+		<script>
+			import '../scripts/copy.ts';
+			import '../scripts/motion.ts';
+		</script>
+	</body>
+</html>

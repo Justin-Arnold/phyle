@@ -1,0 +1,140 @@
+---
+import Base from '../layouts/Base.astro';
+import { releases } from '../data/roadmap';
+import '../styles/roadmap.css';
+
+const releasedCount = releases.filter((r) => r.status === 'released').length;
+---
+
+<Base
+	title="Roadmap"
+	current="roadmap"
+	description="Where Phyle is going, release by release, on the way to 1.0: what each release brings and whether it's out or planned."
+>
+	<section class="page-hero road-hero">
+		<div class="wrap">
+			<p class="eyebrow" data-reveal>Roadmap</p>
+			<h1 class="h-xl" data-reveal style="--i:1">The road to 1.0.</h1>
+			<p class="lede" data-reveal style="--i:2">
+				1.0 means ready for other people, not only for the person who builds it: installs without Nix, screen-reader
+				support, clear errors and real docs.
+			</p>
+			<ul class="legend" role="list" data-reveal style="--i:3">
+				<li><span class="pill pill-released">Released</span> out now</li>
+				<li><span class="pill pill-planned">Planned</span> the order is set, the dates aren’t</li>
+				<li><span class="pill pill-later">Not scheduled</span> after 1.0</li>
+			</ul>
+		</div>
+	</section>
+
+	<section class="road" aria-label="Releases" data-road>
+		<div class="road-rail-wrap">
+			<div class="wrap">
+				<nav class="road-rail" aria-label="Releases" data-rail>
+					<ol class="rail" role="list" style={`--released:${releasedCount}; --count:${releases.length}`}>
+						{
+							releases.map((r, i) => (
+								<li class:list={['rail-item', `is-${r.status}`]} style={`--n:${i}`}>
+									<a
+										class="rail-link"
+										href={`#${r.slug}`}
+										id={`tab-${r.slug}`}
+										data-tab={r.slug}
+										aria-controls={r.slug}
+										aria-current={i === 0 ? 'true' : undefined}
+									>
+										<span class="rail-dot" aria-hidden="true" />
+										<span class="rail-v mono">{r.version}</span>
+										<span class="rail-name">{r.name}</span>
+										<span class="sr-only">, {r.statusLabel}</span>
+										{i === 0 && <span class="rail-here" aria-hidden="true">You are here</span>}
+									</a>
+								</li>
+							))
+						}
+					</ol>
+				</nav>
+			</div>
+		</div>
+
+		<div class="wrap road-panels" data-panels>
+			{
+				releases.map((r, i) => {
+					const prev = releases[i - 1];
+					const next = releases[i + 1];
+					return (
+						<article class:list={['release', `is-${r.status}`]} id={r.slug} data-panel={r.slug} aria-labelledby={`h-${r.slug}`} data-reveal>
+							<header class="release-head">
+								<p class="release-v" aria-hidden="true">
+									{r.version}
+								</p>
+								<div class="release-title">
+									<span class:list={['pill', `pill-${r.status}`]}>{r.statusLabel}</span>
+									<h2 id={`h-${r.slug}`} class="h-l">
+										<span class="sr-only">{r.version === 'Later' ? '' : `${r.version}: `}</span>
+										{r.name}
+									</h2>
+									<p class="release-summary">{r.summary}</p>
+									{r.themes.length > 0 && (
+										<ul class="release-themes" role="list" aria-label="Themes">
+											{r.themes.map((t) => (
+												<li>{t}</li>
+											))}
+										</ul>
+									)}
+								</div>
+							</header>
+							<div class="release-body">
+								<h3 class="release-sub">
+									{r.status === 'released' ? 'What’s in it' : r.status === 'later' ? 'Ideas for later' : 'What it brings'}
+								</h3>
+								<ul class="release-items" role="list">
+									{r.items.map((item, j) => (
+										<li style={`--j:${j}`}>
+											<span class="item-mark" aria-hidden="true" />
+											<span>{item}</span>
+										</li>
+									))}
+								</ul>
+								{r.status === 'released' && (
+									<p class="release-more">
+										<a href="/docs/getting-started/">Read the docs for all of it <span aria-hidden="true">→</span></a>
+									</p>
+								)}
+							</div>
+							<footer class="release-nav">
+								{prev ? (
+									<a href={`#${prev.slug}`} data-go={prev.slug} class="release-step">
+										<span aria-hidden="true">←</span> {prev.version === 'Later' ? 'Later' : prev.version}{' '}
+										<span class="release-step-name">{prev.name}</span>
+									</a>
+								) : (
+									<span />
+								)}
+								{next && (
+									<a href={`#${next.slug}`} data-go={next.slug} class="release-step release-step-next">
+										{next.version === 'Later' ? 'Later' : next.version} <span class="release-step-name">{next.name}</span>{' '}
+										<span aria-hidden="true">→</span>
+									</a>
+								)}
+							</footer>
+						</article>
+					);
+				})
+			}
+		</div>
+	</section>
+
+	<section class="section road-foot">
+		<div class="wrap road-foot-inner" data-reveal>
+			<p>
+				Want it as it is today? <a href="/install/">Install 0.1</a> with Nix, then read{' '}
+				<a href="/docs/getting-started/">Getting started</a>.
+			</p>
+		</div>
+	</section>
+</Base>
+
+<script>
+	import '../scripts/roadmap.ts';
+</script>

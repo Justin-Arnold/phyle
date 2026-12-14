@@ -1,0 +1,27 @@
+---
+import { Picture } from 'astro:assets';
+import { shots, type ShotKey } from '../data/shots';
+interface Props {
+	name: ShotKey;
+	sizes?: string;
+	eager?: boolean;
+	class?: string;
+}
+const { name, sizes = '(min-width: 80rem) 76rem, 100vw', eager = false, class: extra } = Astro.props;
+const shot = shots[name];
+---
+
+<div class:list={['shot', extra]}>
+	<Picture
+		src={shot.src}
+		alt={shot.alt}
+		formats={['avif', 'webp']}
+		fallbackFormat="jpg"
+		widths={[640, 960, 1440, 1920, 2560]}
+		sizes={sizes}
+		loading={eager ? 'eager' : 'lazy'}
+		fetchpriority={eager ? 'high' : undefined}
+		decoding="async"
+		quality={82}
+	/>
+</div>

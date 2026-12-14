@@ -1,0 +1,176 @@
+---
+import Base from '../layouts/Base.astro';
+import CodeBlock from '../components/CodeBlock.astro';
+import { INSTALL_CMD, TRY_CMD } from '../data/home';
+import '../styles/install.css';
+
+const steps = [
+	{
+		n: '01',
+		title: 'Install it',
+		body: 'This is the real install. Phyle stays in your Nix profile, with its menu entry and icon. The first time, Nix builds it from source, which takes several minutes. Later runs are instant.',
+		cmd: INSTALL_CMD,
+		note: 'On Nix from before the <code>add</code> rename, the same command is <code>nix profile install</code>. Newer Nix still accepts <code>install</code>, with a warning.',
+	},
+	{
+		n: '02',
+		title: 'Open it',
+		body: 'Open Phyle from your app menu, or run it from a terminal. Both panes open at your home folder.',
+		cmd: 'phyle',
+	},
+	{
+		n: '03',
+		title: 'Update it',
+		body: 'When there’s something new, upgrade it in your profile.',
+		cmd: 'nix profile upgrade phyle',
+	},
+	{
+		n: '04',
+		title: 'Remove it',
+		body: 'If it isn’t for you, it leaves as cleanly as it came.',
+		cmd: 'nix profile remove phyle',
+	},
+];
+
+const packages = [
+	{ distro: 'Debian and Ubuntu', pkg: '.deb', glyph: 'deb' },
+	{ distro: 'Fedora', pkg: '.rpm', glyph: 'rpm' },
+	{ distro: 'Arch', pkg: 'phyle-bin on the AUR', glyph: 'aur' },
+	{ distro: 'Any distribution', pkg: 'AppImage', glyph: 'img' },
+];
+---
+
+<Base
+	title="Install"
+	current="install"
+	description="Install Phyle with Nix on NixOS or any Linux with Nix and flakes. Update it, remove it, or try it once without installing."
+>
+	<section class="page-hero install-hero">
+		<div class="wrap">
+			<p class="eyebrow" data-reveal>Install</p>
+			<h1 class="h-xl" data-reveal style="--i:1">One line. Then it’s yours.</h1>
+			<p class="lede" data-reveal style="--i:2">
+				Phyle installs with Nix today, on NixOS or any Linux with Nix and flakes. Packages for other distributions
+				come with 1.0.
+			</p>
+		</div>
+	</section>
+
+	<section class="section install-main" aria-labelledby="steps-title">
+		<div class="wrap install-grid">
+			<div class="install-steps">
+				<h2 id="steps-title" class="sr-only">Install, open, update and remove</h2>
+				<ol class="steps" role="list">
+					{
+						steps.map((s, i) => (
+							<li class="step" data-reveal style={`--i:${i}`}>
+								<span class="step-n mono" aria-hidden="true">
+									{s.n}
+								</span>
+								<div class="step-body">
+									<h3 class="h-m">{s.title}</h3>
+									<p>{s.body}</p>
+									<CodeBlock code={s.cmd} />
+									{s.note && <p class="step-note" set:html={s.note} />}
+								</div>
+							</li>
+						))
+					}
+				</ol>
+			</div>
+
+			<aside class="install-side" aria-labelledby="try-title">
+				<div class="try-card" data-reveal="right">
+					<span class="pill pill-later try-pill">Installs nothing</span>
+					<h2 id="try-title" class="h-m">Just want a look?</h2>
+					<p>
+						This runs Phyle once, straight from its source, and installs nothing. It’s a way to try it, not a way to
+						install it.
+					</p>
+					<CodeBlock code={TRY_CMD} />
+				</div>
+
+				<div class="side-card" data-reveal="right" style="--i:1">
+					<h2 class="h-s">Flakes not turned on?</h2>
+					<p>
+						Add <code>--extra-experimental-features 'nix-command flakes'</code> after <code>nix</code>, or turn them
+						on for good in <code>~/.config/nix/nix.conf</code>:
+					</p>
+					<CodeBlock code="experimental-features = nix-command flakes" lang="ini" />
+				</div>
+
+				<div class="side-card" data-reveal="right" style="--i:2">
+					<h2 class="h-s">On NixOS or Home Manager?</h2>
+					<p>Add the package to your flake. There’s no module: it’s one input and one line.</p>
+					<ul class="side-links" role="list">
+						<li><a href="/docs/install/#on-nixos-with-flakes">NixOS, with flakes&nbsp;<span aria-hidden="true">→</span></a></li>
+						<li><a href="/docs/install/#with-home-manager">Home Manager&nbsp;<span aria-hidden="true">→</span></a></li>
+						<li><a href="/docs/install/">Install, in full&nbsp;<span aria-hidden="true">→</span></a></li>
+					</ul>
+				</div>
+			</aside>
+		</div>
+	</section>
+
+	<section class="section needs" aria-labelledby="needs-title">
+		<div class="wrap needs-grid">
+			<div class="section-head" data-reveal>
+				<p class="eyebrow">What you get</p>
+				<h2 id="needs-title" class="h-l">In the box, and on the system.</h2>
+			</div>
+			<div class="needs-cols">
+				<div data-reveal>
+					<h3 class="h-s">You get</h3>
+					<ul class="ticks" role="list">
+						<li>The <code>phyle</code> command</li>
+						<li>A menu entry, <code>Phyle.desktop</code>, and the icon</li>
+						<li>AppStream metadata</li>
+						<li>The D-Bus service for “Show in folder”</li>
+						<li>Its own GStreamer plugins, for video and audio previews</li>
+					</ul>
+				</div>
+				<div data-reveal style="--i:1">
+					<h3 class="h-s">The system should have</h3>
+					<ul class="ticks" role="list">
+						<li><strong>A Secret Service keyring</strong> (GNOME Keyring, KeePassXC or similar), to save passwords for remotes</li>
+						<li><strong><code>udisksctl</code></strong> (UDisks2), to mount and eject drives</li>
+						<li><strong><code>sudo</code></strong>, for the “try with sudo” fallback</li>
+					</ul>
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<section class="section coming" aria-labelledby="coming-title">
+		<div class="wrap">
+			<div class="section-head" data-reveal>
+				<p class="eyebrow">Coming with 1.0</p>
+				<h2 id="coming-title" class="h-l">Packages for the rest of Linux.</h2>
+				<p class="lede">
+					Packages and GitHub Releases start at 1.0. Until then, Phyle is Nix only, so there are no commands here yet.
+				</p>
+			</div>
+			<ul class="pkgs" role="list">
+				{
+					packages.map((p, i) => (
+						<li class="pkg" data-reveal style={`--i:${i}`}>
+							<span class="pkg-glyph mono" aria-hidden="true">
+								{p.glyph}
+							</span>
+							<h3 class="h-s">{p.distro}</h3>
+							<p class="mono pkg-name">{p.pkg}</p>
+							<span class="pill pill-coming">From 1.0</span>
+						</li>
+					))
+				}
+			</ul>
+			<p class="not-flathub" data-reveal>
+				<strong>Not Flathub.</strong> Its sandbox gets in the way of sudo, terminals and custom tools.
+			</p>
+			<p class="contrib-note" data-reveal>
+				Want to work on Phyle itself? A development build isn’t an install: see{' '}
+				<a href="/docs/building-from-source/">Building from source</a>.
+			</p>
+		</div>
+	</section>
+</Base>

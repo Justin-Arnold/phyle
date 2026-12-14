@@ -1,0 +1,47 @@
+---
+import Logo from './Logo.astro';
+import { SOURCE_URL } from '../data/nav';
+---
+
+<footer class="site-footer">
+	<div class="wrap footer-grid">
+		<div class="footer-brand">
+			<a href="/" class="brand" aria-label="Phyle, home">
+				<Logo size={36} />
+				<span class="brand-word">Phyle</span>
+			</a>
+			<p>
+				A dual-pane file manager for Linux. Made by Justin Arnold, who builds it to use himself, every day.
+			</p>
+		</div>
+		<nav class="footer-nav" aria-label="Footer">
+			<div>
+				<h2 class="footer-h">Phyle</h2>
+				<ul role="list">
+					<li><a href="/">Home</a></li>
+					<li><a href="/install/">Install</a></li>
+					<li><a href="/roadmap/">Roadmap</a></li>
+				</ul>
+			</div>
+			<div>
+				<h2 class="footer-h">Docs</h2>
+				<ul role="list">
+					<li><a href="/docs/getting-started/">Getting started</a></li>
+					<li><a href="/docs/remotes/">Remotes</a></li>
+					<li><a href="/docs/keyboard-shortcuts/">Keyboard shortcuts</a></li>
+				</ul>
+			</div>
+			<div>
+				<h2 class="footer-h">Source</h2>
+				<ul role="list">
+					<li><a href={SOURCE_URL}>GitHub</a></li>
+					<li><a href="/docs/building-from-source/">Building from source</a></li>
+				</ul>
+			</div>
+		</nav>
+	</div>
+	<div class="wrap footer-base">
+		<span>Version 0.1.0 · MIT License</span>
+		<span class="mono">xyz.lab118.phyle</span>
+	</div>
+</footer>

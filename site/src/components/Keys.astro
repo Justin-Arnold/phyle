@@ -1,0 +1,19 @@
+---
+// A key combination as keycaps: ['Ctrl', 'Shift', 'P'] -> Ctrl + Shift + P
+interface Props {
+	keys: string[];
+	class?: string;
+}
+const { keys, class: extra } = Astro.props;
+---
+
+<kbd class:list={['keys', extra]}>
+	{
+		keys.map((k, i) => (
+			<>
+				{i > 0 && <span class="keys-plus" aria-hidden="true">+</span>}
+				<kbd>{k}</kbd>
+			</>
+		))
+	}
+</kbd>
