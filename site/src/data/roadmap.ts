@@ -6,7 +6,7 @@
 // - released: a filled, ticked box (green);
 // - in-progress: a half-filled box (frost). Nothing is in progress today;
 //   set a release to it when work on it starts;
-// - planned: an empty box (yellow);
+// - planned: an empty box (frost);
 // - later: a dashed box (grey), for ideas after 1.0.
 export type Status = 'released' | 'in-progress' | 'planned' | 'later';
 

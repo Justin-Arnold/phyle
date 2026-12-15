@@ -21,7 +21,7 @@
 	-webkit-mask-image: radial-gradient(ellipse 70% 60% at 50% 20%, #000 20%, transparent 75%);
 }
 .hero-eyebrow {
-	flex-wrap: wrap;
+	display: flex;
 	color: var(--ph-text-2);
 	text-shadow:
 		0 0 6px var(--ph-bg),
@@ -29,13 +29,15 @@
 	text-transform: none;
 	letter-spacing: 0.02em;
 	font-size: 0.875rem;
-	animation: hero-rise 800ms var(--ph-ease-out) both;
+	justify-content: center;
+	text-align: center;
 }
 
 .hero-title {
 	margin-top: clamp(1.25rem, 3vw, 2rem);
-	font-size: clamp(3rem, 13vw, 11.5rem);
-	line-height: 0.9;
+	font-size: clamp(2rem, 5vw, 4.125rem);
+	line-height: 1.02;
+	text-align: center;
 	letter-spacing: -0.045em;
 	font-weight: 800;
 	/* a dark halo keeps the words clear of the snow on the peaks */
@@ -43,202 +45,17 @@
 		0 0 0.12em rgba(28, 28, 28, 0.9),
 		0 0.04em 0.3em rgba(28, 28, 28, 0.7);
 }
-.ht {
-	display: flex;
-	align-items: center;
-	gap: clamp(0.5rem, 2.2vw, 2rem);
-}
-.ht-pane {
-	position: relative;
-	display: inline-block;
-	flex: none;
-	padding-bottom: 0.08em;
-}
-/* Each word's box is the width it has in the display font, measured, so nothing
-   beside it moves when that font arrives after the fallback (a layout shift). */
-.ht-left {
-	width: 2.39em;
-}
-.ht-right {
-	width: 2.84em;
-}
-.ht-pane::after {
-	/* the active-pane bar under the word */
-	content: '';
-	position: absolute;
-	left: 0.04em;
-	right: 0.04em;
-	bottom: -0.04em;
-	height: max(3px, 0.04em);
-	border-radius: 3px;
-	background: var(--ph-frost);
-}
-.ht-left::after {
-	animation: pane-off 2600ms var(--ph-ease-out) both;
-}
-.ht-right::after {
-	transform: scaleX(1);
-	animation: pane-on 2600ms var(--ph-ease-out) both;
-}
-.ht-word {
-	display: inline-block;
-}
-.ht-left .ht-word {
-	animation: word-in-left 900ms var(--ph-ease-out) 100ms both;
-}
-.ht-right .ht-word {
-	color: var(--ph-text);
-	animation:
-		word-in-right 900ms var(--ph-ease-out) 220ms both,
-		there-fill 2600ms ease both;
-}
-.ht-key {
-	--depth: clamp(4px, 0.7vw, 8px);
-	position: relative;
-	isolation: isolate;
-	display: inline-flex;
-	flex: none;
-	animation: hero-rise 700ms var(--ph-ease-out) 450ms both;
-}
-/* the key's dark side, fixed: the key moves down onto it when pressed */
-.ht-key::before {
-	content: '';
-	position: absolute;
-	inset: var(--depth) 0 0;
-	z-index: -1;
-	border-radius: clamp(10px, 1.6vw, 20px);
-	background: #151515;
-	box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.8);
-}
-.ht-kbd {
-	display: grid;
-	vertical-align: middle;
-	place-items: center;
-	width: clamp(3rem, 9vw, 7.5rem);
-	height: calc(clamp(3rem, 9vw, 7.5rem) - var(--depth));
-	margin-bottom: var(--depth);
-	padding: 0;
-	border: 1px solid var(--ph-line-strong);
-	border-radius: clamp(10px, 1.6vw, 20px);
-	background: linear-gradient(180deg, #353535, #272727);
-	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-	color: var(--ph-frost);
-	font: 600 clamp(1.1rem, 3vw, 2.4rem) / 1 var(--ph-font-mono);
-	letter-spacing: -0.02em;
-	animation: key-press 2600ms var(--ph-ease-out) both;
-}
-.ht-chip {
-	position: absolute;
-	top: -0.55em;
-	left: 50%;
-	z-index: 2;
-	padding: 0.4em 0.7em;
-	border: 1px solid rgba(136, 192, 208, 0.5);
-	border-radius: 8px;
-	background: #262f31;
-	color: var(--ph-text);
-	font: 500 clamp(0.625rem, 1.1vw, 0.875rem) / 1 var(--ph-font-mono);
-	letter-spacing: 0;
-	white-space: nowrap;
-	box-shadow: 0 10px 24px -8px rgba(0, 0, 0, 0.7);
-	opacity: 0;
-	transform: translateX(-50%);
-	animation: chip-fly 2600ms var(--ph-ease-out) both;
-}
-
 @keyframes hero-rise {
 	from {
 		opacity: 0;
 		transform: translateY(18px);
 	}
 }
-@keyframes word-in-left {
-	from {
-		opacity: 0;
-		transform: translateX(-0.4em);
-		filter: blur(8px);
-	}
-}
-@keyframes word-in-right {
-	from {
-		opacity: 0;
-		transform: translateX(0.4em);
-		filter: blur(8px);
-	}
-}
-@keyframes key-press {
-	0%,
-	34% {
-		transform: none;
-	}
-	40% {
-		transform: translateY(calc(var(--depth) - 1px));
-		color: var(--ph-text);
-	}
-	52%,
-	100% {
-		transform: none;
-	}
-}
-@keyframes chip-fly {
-	0%,
-	36% {
-		opacity: 0;
-		transform: translate(-260%, 0.6em) scale(0.9);
-	}
-	44% {
-		opacity: 1;
-		transform: translate(-150%, -0.1em);
-	}
-	62% {
-		opacity: 1;
-		transform: translate(60%, -0.35em);
-	}
-	72%,
-	100% {
-		opacity: 0;
-		transform: translate(170%, 0.6em) scale(0.9);
-	}
-}
-@keyframes pane-off {
-	0%,
-	60% {
-		transform: scaleX(1);
-	}
-	72%,
-	100% {
-		transform: scaleX(0);
-		transform-origin: right;
-	}
-}
-@keyframes pane-on {
-	0%,
-	64% {
-		transform: scaleX(0);
-		transform-origin: left;
-	}
-	80%,
-	100% {
-		transform: scaleX(1);
-		transform-origin: left;
-	}
-}
-@keyframes there-fill {
-	0%,
-	62% {
-		color: #383838;
-	}
-	78%,
-	100% {
-		color: var(--ph-text);
-	}
-}
-
 .hero-copy {
 	display: grid;
 	gap: 2rem;
 	margin-top: clamp(2rem, 5vw, 3.5rem);
-	animation: hero-rise 900ms var(--ph-ease-out) 600ms both;
+	animation: hero-rise var(--ph-dur) var(--ph-ease-out) 140ms both;
 }
 .hero-say {
 	display: grid;
@@ -250,9 +67,15 @@
 	text-shadow: 0 1px 12px rgba(28, 28, 28, 0.95);
 }
 .hero-do {
+	min-width: 0;
+	grid-template-columns: minmax(0, 1fr);
 	display: grid;
 	gap: 1rem;
 	align-content: start;
+}
+.hero-do .codeblock-title {
+	white-space: normal;
+	text-wrap: balance;
 }
 .hero-do .codeblock {
 	margin: 0;
@@ -265,26 +88,21 @@
 		align-items: start;
 	}
 }
-.hero-ctas {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 0.75rem;
-}
 .hero-meta {
+	text-wrap: balance;
 	font: 500 0.8125rem/1.5 var(--ph-font-mono);
-	color: var(--ph-muted);
+	color: var(--ph-text-2);
 	letter-spacing: 0.02em;
 }
 
 .hero-shot-wrap {
 	width: min(100% - 1.25rem, 82rem);
 	margin-top: clamp(2.5rem, 6vw, 4.5rem);
-	perspective: 2200px;
 }
 .hero-shot {
 	position: relative;
 	transform-origin: 50% 0%;
-	animation: shot-in 1400ms var(--ph-ease-out) 500ms both;
+	animation: shot-in var(--ph-dur) var(--ph-ease-out) 280ms both;
 }
 .hero-shot::before {
 	content: '';
@@ -297,205 +115,30 @@
 @keyframes shot-in {
 	from {
 		opacity: 0;
-		transform: rotateX(22deg) translateY(60px) scale(0.92);
+		transform: translateY(18px) scale(0.985);
 	}
 }
-@supports (animation-timeline: view()) {
-	@media (prefers-reduced-motion: no-preference) {
-		.hero-shot .shot {
-			animation: shot-settle linear both;
-			animation-timeline: view();
-			animation-range: entry 40% cover 45%;
-		}
-		@keyframes shot-settle {
-			from {
-				transform: scale(0.97);
-			}
-			to {
-				transform: none;
-			}
-		}
+@media (max-width: 48rem) {
+	.hero-do .codeblock-bar {
+		gap: 0.5rem;
+		padding-left: 0.75rem;
 	}
-}
-
-/* On a phone the title stacks: Here up top, There below and to the right, the
-   key between them. It stays big, and the peaks frame it. */
-@media (max-width: 40rem) {
+	.hero-do .codeblock-title {
+		font-size: 0.75rem;
+	}
 	.hero .dusk {
-		top: 4.5rem;
+		top: 2rem;
+		--dusk-h: 27rem;
 	}
 	.hero-title {
-		font-size: clamp(3.5rem, 23vw, 7rem);
-	}
-	.ht {
-		display: grid;
-		grid-template-columns: auto auto 1fr;
-		grid-template-areas:
-			'here key .'
-			'there there there';
-		align-items: center;
-		row-gap: 0.06em;
-		column-gap: 0.18em;
-	}
-	.ht-left {
-		grid-area: here;
-	}
-	.ht-key {
-		grid-area: key;
-	}
-	.ht-right {
-		grid-area: there;
-		justify-self: end;
-	}
-	.ht-kbd {
-		width: clamp(3.25rem, 17vw, 5rem);
-		height: calc(clamp(3.25rem, 17vw, 5rem) - var(--depth));
-		font-size: clamp(1.25rem, 6vw, 1.75rem);
-	}
-	.ht-chip {
-		display: none;
+		font-size: clamp(1.875rem, 10vw, 4rem);
 	}
 }
-
 @media (prefers-reduced-motion: reduce) {
-	.hero-eyebrow,
 	.hero-copy,
-	.hero-shot,
-	.ht-key,
-	.ht-kbd,
-	.ht-left .ht-word,
-	.ht-right .ht-word,
-	.ht-left::after,
-	.ht-right::after {
+	.hero-shot {
 		animation: none;
 	}
-	.ht-chip {
-		display: none;
-	}
-	.ht-left::after {
-		transform: scaleX(0);
-	}
-}
-
-/* ================= PLACES ================= */
-/* Without JavaScript, or with reduced motion, the places are a still, wrapped list.
-   With JavaScript they drift by, with a button to pause them. */
-.places {
-	position: relative;
-	margin-top: clamp(4rem, 9vw, 7rem);
-	border-block: 1px solid var(--ph-line-soft);
-	background: var(--ph-bg-deep);
-}
-.places-viewport {
-	overflow: hidden;
-}
-.places-track {
-	display: flex;
-	justify-content: center;
-}
-.places-list {
-	display: flex;
-	flex-wrap: wrap;
-	justify-content: center;
-	margin: 0;
-	padding: 0.5rem 1rem;
-	list-style: none;
-}
-.places-list li {
-	display: flex;
-	align-items: center;
-	gap: 0.75rem;
-	padding: 0.625rem 0.75rem;
-	font: 500 0.9375rem/1 var(--ph-font-mono);
-	letter-spacing: 0.02em;
-	color: var(--ph-text-2);
-	white-space: nowrap;
-}
-.places-list li::after {
-	content: '';
-	width: 14px;
-	height: 10px;
-	border: 1.5px solid var(--ph-frost);
-	border-radius: 2px;
-	background: linear-gradient(90deg, var(--ph-frost) 45%, transparent 45%);
-	opacity: 0.8;
-}
-.places-dupe {
-	display: none;
-}
-@media (prefers-reduced-motion: no-preference) {
-	html.js .places-viewport {
-		mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
-		-webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
-	}
-	html.js .places-track {
-		justify-content: flex-start;
-		width: max-content;
-		animation: marquee 55s linear infinite;
-	}
-	html.js .places-list {
-		flex: none;
-		flex-wrap: nowrap;
-		padding: 0;
-	}
-	html.js .places-list li {
-		gap: 2.5rem;
-		padding: 1.25rem 0 1.25rem 2.5rem;
-	}
-	html.js .places-dupe {
-		display: flex;
-	}
-	/* hover and focus pause it for a moment; Play overrides both, Pause holds it */
-	html.js .places:not(.is-playing):hover .places-track,
-	html.js .places:not(.is-playing):focus-within .places-track,
-	html.js .places.is-paused .places-track {
-		animation-play-state: paused;
-	}
-	html.js .places-toggle {
-		display: inline-flex;
-	}
-}
-@keyframes marquee {
-	to {
-		transform: translateX(-50%);
-	}
-}
-.places-toggle {
-	position: absolute;
-	top: 50%;
-	right: 0.75rem;
-	display: none;
-	align-items: center;
-	justify-content: center;
-	width: 2.75rem;
-	height: 2.75rem;
-	margin-top: -1.375rem;
-	padding: 0;
-	border: 1px solid var(--ph-line);
-	border-radius: 50%;
-	background: var(--ph-surface);
-	color: var(--ph-text-2);
-	cursor: pointer;
-	transition:
-		border-color var(--ph-dur-fast) ease,
-		color var(--ph-dur-fast) ease;
-}
-.places-toggle[hidden] {
-	display: none !important;
-}
-.places-toggle:hover {
-	border-color: var(--ph-line-strong);
-	color: var(--ph-text);
-}
-.places-toggle-play,
-.places.is-paused .places-toggle-pause {
-	display: none;
-}
-.places.is-paused .places-toggle-play {
-	display: inline-flex;
-}
-.places-toggle-pause {
-	display: inline-flex;
 }
 
 /* ================= TOUR ================= */
@@ -573,11 +216,12 @@
 	display: none;
 }
 
-@media (min-width: 64rem) {
+@media (min-width: 64rem) and (min-height: 24rem) {
 	html.js .tour-grid.is-enhanced {
+		--tour-gap: clamp(2.5rem, 5vw, 5rem);
 		display: grid;
 		grid-template-columns: minmax(18rem, 0.7fr) 1.45fr;
-		gap: clamp(2.5rem, 5vw, 5rem);
+		gap: var(--tour-gap);
 	}
 	html.js .is-enhanced .tour-steps {
 		gap: 0;
@@ -587,10 +231,12 @@
 		display: flex;
 		align-items: center;
 	}
+	/* The first step starts level with the top of the window, right under the heading. */
 	html.js .is-enhanced .tour-step:first-child {
-		min-height: 60vh;
 		align-items: flex-start;
-		padding-top: 12vh;
+	}
+	html.js .is-enhanced .tour-step:last-child {
+		min-height: 100svh;
 	}
 	html.js .is-enhanced .tour-inline-shot {
 		display: none;
@@ -605,17 +251,31 @@
 		background: none;
 	}
 	html.js .is-enhanced .tour-text :is(h3, .tour-body, .tour-points, .tour-kicker) {
-		transition: color 500ms ease;
+		transition: color var(--ph-dur-fast) ease;
 	}
 	html.js .is-enhanced .tour-stage {
 		display: block;
-	}
-	.tour-stage {
-		margin-right: min(0px, calc((76rem - 100vw) / 2 + 1.5rem));
+		/* Extend at most one column gap past the wrap, leaving 1.5rem at the viewport edge. */
+		margin-right: clamp(-1 * var(--tour-gap), (76rem - 100vw) / 2 + 1.5rem, 0px);
+		container-type: inline-size;
 	}
 	.tour-stage-sticky {
+		/* Leave 4rem for the header, 1rem either side and 1.5rem for progress.
+		   At 16:10 the remaining height sets a second limit on image width. */
+		--frame-w: min(100cqw, 1600px, (100svh - 7.5rem) * 1.6);
+		--stage-h: calc(var(--frame-w) / 1.6 + 1.25rem + 3px);
 		position: sticky;
-		top: max(5.5rem, calc(50vh - 18rem));
+		/* Pinned, the window sits in the middle of the space under the header.
+		   It's only as tall as the picture, so it starts right under the heading
+		   instead of half a screen down. The bottom margin keeps it pinned as long
+		   as it was before. */
+		top: calc(50svh + 2rem - var(--stage-h) / 2);
+		margin-bottom: calc(50svh - 3rem - var(--stage-h) / 2);
+		width: var(--frame-w);
+		margin-inline: auto;
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
 	}
 	.tour-stage-frame {
 		position: relative;
@@ -624,17 +284,11 @@
 	.tour-stage-shot {
 		position: absolute;
 		inset: 0;
-		z-index: 1;
-		clip-path: inset(0 0 0 100% round 12px);
-		transition: clip-path 0s linear 750ms;
-	}
-	[data-dir='up'] .tour-stage-shot {
-		clip-path: inset(0 100% 0 0 round 12px);
+		opacity: 0;
+		transition: opacity var(--ph-dur) var(--ph-ease-out);
 	}
 	.tour-stage-shot[data-active] {
-		z-index: 2;
-		clip-path: inset(0 0 0 0 round 12px);
-		transition: clip-path 750ms var(--ph-ease-out);
+		opacity: 1;
 	}
 	.tour-stage-shot .shot {
 		box-shadow: none;
@@ -656,7 +310,7 @@
 		flex: 1;
 		border-radius: 3px;
 		background: var(--ph-line);
-		transition: background-color 400ms ease;
+		transition: background-color var(--ph-dur-fast) ease;
 	}
 	.tour-tick[data-active] {
 		background: var(--tint);
@@ -669,251 +323,6 @@
 		transition: none !important;
 	}
 	html.js .is-enhanced .tour-text :is(h3, .tour-body, .tour-points, .tour-kicker) {
-		transition: none;
-	}
-}
-
-/* ================= WHO ================= */
-.who {
-	background: linear-gradient(180deg, transparent, var(--ph-bg-deep) 18%, var(--ph-bg-deep) 82%, transparent);
-}
-.split-head {
-	display: grid;
-	gap: 1.25rem;
-	margin-bottom: clamp(2.25rem, 5vw, 3.5rem);
-}
-.split-head > div {
-	display: grid;
-	gap: 1rem;
-}
-@media (min-width: 60rem) {
-	.split-head {
-		grid-template-columns: 1fr minmax(0, 26rem);
-		align-items: end;
-		gap: 4rem;
-	}
-}
-/* Hairline-divided cards, like panes in the app's window */
-.work {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr);
-	gap: 1px;
-	margin: 0;
-	padding: 0;
-	list-style: none;
-	border: 1px solid var(--ph-line);
-	border-radius: var(--ph-radius-l);
-	background: var(--ph-line);
-	overflow: hidden;
-}
-@media (min-width: 40rem) {
-	.work {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-	}
-}
-@media (min-width: 65rem) {
-	.work {
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-	}
-}
-.work-card {
-	display: flex;
-	flex-direction: column;
-	gap: 0.625rem;
-	padding: clamp(1.25rem, 2.6vw, 1.875rem);
-	background: var(--ph-bg);
-	transition: background-color var(--ph-dur) var(--ph-ease-out);
-}
-.work-card:hover {
-	background: var(--ph-surface);
-}
-/* the app's tag colours */
-[data-tag='orange'] {
-	--tag: var(--ph-orange);
-}
-[data-tag='yellow'] {
-	--tag: var(--ph-yellow);
-}
-[data-tag='green'] {
-	--tag: var(--ph-green);
-}
-[data-tag='frost'] {
-	--tag: var(--ph-frost);
-}
-[data-tag='purple'] {
-	--tag: var(--ph-purple);
-}
-[data-tag='gray'] {
-	--tag: var(--ph-line-strong);
-}
-.work-kind {
-	display: flex;
-	align-items: center;
-	gap: 0.5rem;
-	margin-top: 0.625rem;
-	font: 500 0.8125rem/1.3 var(--ph-font-mono);
-	color: var(--ph-muted);
-}
-.work-tag {
-	width: 9px;
-	height: 9px;
-	border-radius: 50%;
-	background: var(--tag);
-}
-.work-card h3 {
-	font-size: 1.25rem;
-	font-weight: 650;
-	letter-spacing: -0.02em;
-	line-height: 1.2;
-}
-.work-how {
-	font-size: 0.9375rem;
-	line-height: 1.55;
-	color: var(--ph-muted);
-}
-
-/* The route above each: two places, and what travels between them */
-.route {
-	display: flex;
-	align-items: center;
-	gap: 0.625rem;
-	padding: 0.625rem 0.75rem;
-	border: 1px solid var(--ph-line);
-	border-radius: 9px;
-	background: var(--ph-bg-deep);
-	font-size: 0.8438rem;
-	font-weight: 500;
-	color: var(--ph-text-2);
-}
-.route-place {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.4375rem;
-	flex: none;
-	white-space: nowrap;
-}
-.route-place svg {
-	color: var(--ph-muted);
-}
-.route-line {
-	position: relative;
-	flex: 1 1 auto;
-	min-width: 1.5rem;
-	height: 12px;
-}
-.route-line::before {
-	content: '';
-	position: absolute;
-	inset: 5px 0 auto 0;
-	height: 2px;
-	background-image: linear-gradient(to right, var(--ph-line-strong) 50%, transparent 0);
-	background-size: 6px 2px;
-}
-/* an arrowhead where there is a direction */
-.route-to .route-line::after,
-.route-both .route-line::after {
-	content: '';
-	position: absolute;
-	right: 0;
-	top: 2px;
-	width: 7px;
-	height: 7px;
-	border-top: 2px solid var(--ph-muted);
-	border-right: 2px solid var(--ph-muted);
-	transform: rotate(45deg);
-}
-/* side by side, nothing travels: a small two-pane window, its left pane active */
-.route-beside .route-line {
-	height: 14px;
-}
-.route-beside .route-line::before {
-	inset: 0 auto 0 50%;
-	width: 24px;
-	height: auto;
-	margin-left: -12px;
-	border: 1.5px solid var(--ph-muted);
-	border-radius: 3px;
-	background: linear-gradient(to right, transparent calc(50% - 0.75px), var(--ph-muted) 0 calc(50% + 0.75px), transparent 0);
-	background-size: auto;
-}
-.route-beside .route-line::after {
-	content: '';
-	position: absolute;
-	top: 3px;
-	left: calc(50% - 8.5px);
-	width: 6px;
-	height: 2px;
-	border-radius: 1px;
-	background: var(--tag);
-}
-/* the file on its way: a tag-coloured block. Still (at the far end) until the
-   card scrolls in; then it travels once, and again when you point at the card.
-   It rides a run as wide as its path, so it moves by transform alone:
-   translateX(100%) of the run is the far end. */
-.route-run {
-	position: absolute;
-	top: 2px;
-	left: 0;
-	width: calc(100% - 22px);
-	height: 8px;
-	transform: translateX(100%);
-}
-.route-dot {
-	position: absolute;
-	top: 0;
-	left: 0;
-	width: 12px;
-	height: 8px;
-	border-radius: 2px;
-	background: var(--tag);
-}
-.route-beside .route-run {
-	display: none;
-}
-@media (prefers-reduced-motion: no-preference) {
-	.reveal-ready .work-card.is-in .route-to .route-run,
-	.work-card.replay .route-to .route-run {
-		animation: travel 2.6s var(--d, 0s) cubic-bezier(0.6, 0, 0.3, 1) both;
-	}
-	.reveal-ready .work-card.is-in .route-both .route-run,
-	.work-card.replay .route-both .route-run {
-		animation: travel-both 4.2s var(--d, 0s) cubic-bezier(0.6, 0, 0.3, 1) both;
-	}
-}
-@keyframes travel {
-	0% {
-		transform: translateX(0);
-		opacity: 0;
-	}
-	12% {
-		opacity: 1;
-	}
-	75%,
-	100% {
-		transform: translateX(100%);
-		opacity: 1;
-	}
-}
-@keyframes travel-both {
-	0% {
-		transform: translateX(0);
-		opacity: 0;
-	}
-	8% {
-		opacity: 1;
-	}
-	40%,
-	50% {
-		transform: translateX(100%);
-	}
-	90%,
-	100% {
-		transform: translateX(0);
-		opacity: 1;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	.work-card {
 		transition: none;
 	}
 }
@@ -961,22 +370,6 @@
 	height: 1.2em;
 	margin-left: 2px;
 	background: var(--ph-frost);
-}
-/* the caret blinks only while the field is typing, then holds still */
-@media (prefers-reduced-motion: no-preference) {
-	html.js .address:not(.is-done) .address-caret {
-		animation: caret 1s steps(1) infinite;
-	}
-}
-@keyframes caret {
-	50% {
-		opacity: 0;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	.address-caret {
-		animation: none;
-	}
 }
 .trust {
 	display: grid;
@@ -1032,111 +425,6 @@
 	margin-bottom: 0.4rem;
 	font-size: 1.25rem;
 	letter-spacing: -0.01em;
-}
-
-/* ================= KEYS ================= */
-.keyboard {
-	display: grid;
-	gap: 0.75rem;
-	grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
-}
-.key-card {
-	display: grid;
-	gap: 0.875rem;
-	align-content: start;
-	padding: 1.25rem;
-	border-radius: var(--ph-radius);
-	background: var(--ph-surface);
-	border: 1px solid var(--ph-line-soft);
-}
-.key-caps {
-	display: flex;
-	align-items: center;
-	flex-wrap: nowrap;
-	gap: 0.3rem;
-}
-/* A keycap in two layers, its face (::before) over its dark side (::after).
-   Pressing moves the face and the label down; nothing changes size. */
-.cap {
-	position: relative;
-	isolation: isolate;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	min-width: 2.75rem;
-	height: 2.75rem;
-	padding: 0 0.6rem 4px;
-	border: 0;
-	background: none;
-	color: var(--ph-text);
-	font-size: 0.9375rem;
-}
-.cap::before,
-.cap::after {
-	content: '';
-	position: absolute;
-	border-radius: 9px;
-}
-.cap::before {
-	inset: 0 0 4px;
-	z-index: -1;
-	border: 1px solid var(--ph-line-strong);
-	background: linear-gradient(180deg, #363636, #2a2a2a);
-	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
-}
-.cap::after {
-	inset: 4px 0 0;
-	z-index: -2;
-	background: #141414;
-}
-.cap::before,
-.cap-label {
-	transition:
-		transform 120ms ease,
-		color 120ms ease;
-}
-.cap-label {
-	display: inline-block;
-}
-.key-card:hover .cap::before,
-.key-card:hover .cap-label {
-	transform: translateY(3px);
-}
-.key-card:hover .cap-label {
-	color: var(--ph-frost);
-}
-.key-plus {
-	color: var(--ph-muted);
-	font: 500 0.875rem/1 var(--ph-font-mono);
-}
-.key-label {
-	color: var(--ph-text-2);
-	font-size: 0.9375rem;
-}
-.keys-more {
-	margin-top: 2rem;
-}
-.keys-more a {
-	font-weight: 500;
-}
-@media (prefers-reduced-motion: reduce) {
-	.cap::before,
-	.cap-label {
-		transition: none;
-	}
-}
-
-@media (max-width: 40rem) {
-	/* a phone visit is a first look: a few keys, then the link to all of them */
-	.key-card-more {
-		display: none;
-	}
-	.keyboard {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-	}
-	.key-card {
-		padding: 1rem;
-	}
 }
 
 /* ================= EXTRAS ================= */
@@ -1211,203 +499,13 @@
 	}
 }
 
-/* The roadmap teaser: what's next, and a line of stops that each open their release */
-.teaser {
-	display: grid;
-	gap: 1.75rem;
-	margin-top: 3.5rem;
-	padding: clamp(1.5rem, 4vw, 2.25rem);
-	border: 1px solid var(--ph-line);
-	border-radius: var(--ph-radius-l);
-	background: var(--ph-surface);
-	box-shadow: inset 0 2px 0 var(--ph-yellow);
-}
-.teaser-head {
-	display: grid;
-	gap: 0.625rem;
-	max-width: 44rem;
-}
-.teaser-head .eyebrow {
-	color: var(--ph-yellow);
-}
-.teaser-title {
-	font: 700 clamp(1.5rem, 3vw, 2rem) / 1.15 var(--ph-font-display);
-	color: var(--ph-text);
-	letter-spacing: -0.02em;
-}
-.teaser-summary {
-	color: var(--ph-text-2);
-}
-.teaser-note {
-	font-size: 0.875rem;
-	color: var(--ph-muted);
-}
-.road-mini {
-	position: relative;
-	display: grid;
-	grid-template-columns: repeat(9, minmax(0, 1fr));
-	margin: 0;
-	padding: 0;
-	list-style: none;
-}
-.road-mini-item {
-	position: relative;
-}
-.road-mini-item + .road-mini-item::before {
-	/* the road between stops */
-	content: '';
-	position: absolute;
-	top: calc(0.5rem + 0.5625rem - 1px);
-	right: 50%;
-	width: 100%;
-	height: 2px;
-	background: repeating-linear-gradient(90deg, var(--ph-line-strong) 0 6px, transparent 6px 12px);
-}
-.road-mini-item a {
-	position: relative;
-	display: grid;
-	justify-items: center;
-	gap: 0.375rem;
-	padding: 0.5rem 0.125rem;
-	border-radius: 8px;
-	color: var(--ph-text-2);
-	text-decoration: none;
-	text-align: center;
-}
-.road-mini-item a:hover {
-	background: var(--ph-surface-2);
-	color: var(--ph-text);
-}
-.road-mini-dot {
-	position: relative;
-	z-index: 1;
-	width: 1.125rem;
-	height: 1.125rem;
-	border-radius: 5px;
-	border: 2px solid var(--ph-yellow);
-	background: var(--ph-surface);
-	transition: transform 300ms var(--ph-ease-spring);
-}
-/* released: a filled, ticked box, as on the roadmap */
-.is-released .road-mini-dot {
-	border-color: var(--ph-green);
-	background: var(--ph-green)
-		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231c1c1c' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E")
-		center / 80% no-repeat;
-}
-.is-next .road-mini-dot {
-	box-shadow: 0 0 0 4px rgba(235, 203, 139, 0.18);
-}
-.road-mini-item a:hover .road-mini-dot {
-	transform: scale(1.15);
-}
-.road-mini-v {
-	font-size: 0.8125rem;
-	font-weight: 600;
-}
-.is-released .road-mini-v {
-	color: var(--ph-green);
-}
-.road-mini-name {
-	font-size: 0.75rem;
-	line-height: 1.25;
-	color: var(--ph-muted);
-}
-@media (max-width: 48rem) {
-	/* on a phone: just the stops and their numbers */
-	.road-mini-name {
-		display: none;
-	}
-	.road-mini-v {
-		font-size: 0.75rem;
-	}
-	.road-mini-item a {
-		min-height: 2.75rem;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	.road-mini-dot {
-		transition: none;
-	}
-	.road-mini-item a:hover .road-mini-dot {
-		transform: none;
-	}
-}
-
 .more-link {
 	margin-top: 1.5rem;
 	font-weight: 500;
 }
-.teaser .more-link {
-	margin-top: 0;
-}
 
-/* ================= INSTALL ================= */
-.cta {
-	border-top: 1px solid var(--ph-line-soft);
-	background: radial-gradient(ellipse 60% 80% at 85% 50%, rgba(255, 255, 255, 0.035), transparent 70%);
-}
-.cta-ways {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr);
-	gap: 1rem;
-}
-@media (min-width: 56rem) {
-	.cta-ways {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-	}
-}
-/* min-width: 0 on the card and its one track, so a long line in the flake.nix
-   block scrolls inside the card instead of pushing out past its border */
-.cta-way {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr);
-	gap: 0.75rem;
-	align-content: start;
-	min-width: 0;
-	padding: clamp(1.25rem, 3vw, 1.75rem);
-	border: 1px solid var(--ph-line);
-	border-radius: var(--ph-radius-l);
-	background: var(--ph-surface);
-}
-.cta-way:first-child {
-	box-shadow: inset 0 2px 0 var(--ph-frost);
-}
-.cta-way h3 {
-	display: flex;
-	align-items: center;
-	gap: 0.625rem;
-}
-.cta-n {
-	display: inline-grid;
-	place-items: center;
-	width: 1.75rem;
-	height: 1.75rem;
-	border: 1px solid var(--ph-line-strong);
-	border-radius: 6px;
-	font-size: 0.875rem;
-	color: var(--ph-frost);
-}
-.cta-way .codeblock,
-.cta-way .more-link {
-	margin: 0.25rem 0 0;
-}
-.cta-note {
-	color: var(--ph-muted);
-	font-size: 0.9375rem;
-}
-.cta-try {
-	margin-top: 1.5rem;
-	color: var(--ph-muted);
-}
-
-/* ================= PHONES =================
-   A phone visit is a first look, so Home is shorter there than on a desktop,
-   not the desktop page squeezed down: the tour is a row you swipe, three kinds
-   of work show (the other three are a tap away), the storage kinds are a compact
-   list, and the table of facts is left out. Every detail is still in the docs. */
-.tour-swipe,
-.work-more {
+/* On phones the tour swipes horizontally and storage becomes a compact list. */
+.tour-swipe {
 	display: none;
 }
 @media (max-width: 63.99rem) {
@@ -1451,9 +549,8 @@
 		scroll-snap-align: start;
 	}
 	/* the steps sit side by side, so they don't wait to scroll into view */
-	.reveal-ready .tour-step[data-reveal] {
-		opacity: 1;
-		transform: none;
+	.tour-steps .tour-step[data-reveal].is-in {
+		animation: none;
 	}
 	.tour-step .h-m {
 		font-size: 1.375rem;
@@ -1467,31 +564,6 @@
 	.tour-inline-shot {
 		margin-top: auto;
 		padding-top: 1.25rem;
-	}
-
-	/* three kinds of work, and a button for the other three (all six without JavaScript) */
-	html.js .work:not(.is-open) .work-card-more {
-		display: none;
-	}
-	html.js .work-more {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.5rem;
-		min-height: 2.75rem;
-		margin-top: 1rem;
-		padding: 0 1rem;
-		border: 1px solid var(--ph-line);
-		border-radius: 999px;
-		background: var(--ph-surface);
-		color: var(--ph-text);
-		font: 500 0.9375rem/1 var(--ph-font-body);
-		cursor: pointer;
-	}
-	html.js .work-more[aria-expanded='true'] {
-		display: none;
-	}
-	.work-card {
-		padding: 1.125rem;
 	}
 
 	/* the storage kinds by name, two to a row, as "The small things" does */
@@ -1528,16 +600,11 @@
 	.stands-grid .section-head {
 		margin-bottom: 0;
 	}
-	.teaser {
-		margin-top: 2rem;
-	}
-
 	/* less air between sections than on a desktop */
 	.section {
 		padding-block: 3rem;
 	}
-	.section-head,
-	.split-head {
+	.section-head {
 		margin-bottom: 1.75rem;
 	}
 }

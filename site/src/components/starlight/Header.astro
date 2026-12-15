@@ -17,6 +17,18 @@ import NavLinks from '../NavLinks.astro';
 	</nav>
 </div>
 
+<script>
+	// Use Starlight’s platform-specific key labels and keep word boundaries
+	// between the visible label and keycaps for speech input.
+	const search = document.querySelector('.docs-search button[data-open-modal]');
+	const keys = search?.querySelector('kbd');
+	if (search && keys) {
+		keys.before(' ');
+		keys.firstElementChild?.after(' ');
+		search.setAttribute('aria-label', search.textContent.trim());
+	}
+</script>
+
 <style>
 	.docs-header {
 		display: flex;
@@ -38,10 +50,14 @@ import NavLinks from '../NavLinks.astro';
 		margin-left: auto;
 		display: flex;
 	}
+	/* Switch both controls at Starlight's sidebar breakpoint. */
 	.docs-nav {
 		display: none;
 	}
 	@media (min-width: 50rem) {
+		:global(button.sl-menu-button) {
+			display: none;
+		}
 		.docs-search {
 			margin-left: 0;
 			flex: 1;

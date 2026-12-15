@@ -13,7 +13,8 @@ html {
 	scroll-padding-top: 5rem;
 }
 @media (prefers-reduced-motion: no-preference) {
-	html {
+	/* A pending smooth scroll can leave focus offscreen on a quick Shift+Tab. */
+	html:not(:has(:focus-visible)) {
 		scroll-behavior: smooth;
 	}
 }
@@ -178,7 +179,7 @@ a:hover {
 	text-decoration: none;
 	cursor: pointer;
 	transition:
-		transform var(--ph-dur) var(--ph-ease-spring),
+		transform var(--ph-dur-fast) var(--ph-ease-out),
 		background-color var(--ph-dur-fast) ease,
 		border-color var(--ph-dur-fast) ease,
 		box-shadow var(--ph-dur) ease;
@@ -213,6 +214,12 @@ a:hover {
 	transform: translateX(3px);
 }
 
+.hero-ctas {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+	gap: 0.75rem;
+}
+
 /* ---------- Status pills ---------- */
 .pill {
 	display: inline-flex;
@@ -235,24 +242,10 @@ a:hover {
 	border-radius: 50%;
 	border: 1.5px solid currentColor;
 }
-.pill-released {
-	color: var(--ph-green);
-	border-color: rgba(163, 190, 140, 0.4);
-	background: #1f231c;
-}
-.pill-released::before {
-	background: currentColor;
-}
 .pill-planned {
-	color: var(--ph-yellow);
-	border-color: rgba(235, 203, 139, 0.35);
-	background: rgba(235, 203, 139, 0.06);
-}
-.pill-later {
-	color: var(--ph-muted);
-}
-.pill-later::before {
-	border-style: dashed;
+	color: var(--ph-frost);
+	border-color: rgba(136, 192, 208, 0.35);
+	background: rgba(136, 192, 208, 0.06);
 }
 
 /* ---------- Screenshot frame ---------- */
@@ -322,39 +315,28 @@ a.shot-link:focus-visible {
 	}
 }
 
-/* ---------- Reveal ---------- */
-.reveal-ready [data-reveal] {
-	opacity: 0;
-	transform: translateY(28px);
-	transition:
-		opacity 700ms var(--ph-ease-out),
-		transform 900ms var(--ph-ease-out);
-	transition-delay: calc(var(--i, 0) * 70ms);
+/* Animate on entry without hiding offscreen content from find or print. */
+@media (prefers-reduced-motion: no-preference) {
+	[data-enter],
+	[data-reveal].is-in:not(.is-done, :focus-within) {
+		animation: enter var(--ph-dur) var(--ph-ease-out) backwards;
+		animation-delay: calc(var(--i, 0) * 70ms);
+	}
 }
-.reveal-ready [data-reveal='left'] {
-	transform: translateX(-32px);
-}
-.reveal-ready [data-reveal='right'] {
-	transform: translateX(32px);
-}
-.reveal-ready [data-reveal='scale'] {
-	transform: scale(0.96) translateY(20px);
-}
-.reveal-ready [data-reveal].is-in {
-	opacity: 1;
-	transform: none;
+@keyframes enter {
+	from {
+		opacity: 0;
+		transform: translateY(12px);
+	}
 }
 @media (prefers-reduced-motion: reduce) {
-	.reveal-ready [data-reveal] {
-		opacity: 1;
-		transform: none;
-		transition: none;
-	}
 	.btn,
 	.btn svg {
 		transition: none;
 	}
-	.btn:hover {
+	.btn:hover,
+	.btn:active,
+	.btn:hover svg.arrow {
 		transform: none;
 	}
 }
@@ -430,7 +412,7 @@ a.shot-link:focus-visible {
 	background-repeat: no-repeat;
 	background-size: auto 100%;
 	image-rendering: pixelated;
-	animation: dusk-in 1100ms var(--ph-ease-out) both;
+	animation: dusk-in var(--ph-dur) var(--ph-ease-out) both;
 }
 .dusk-l {
 	left: 0;
@@ -474,16 +456,7 @@ a.shot-link:focus-visible {
 		transform: translate(-120px, 60px);
 	}
 }
-.dusk-short {
-	--dusk-h: clamp(26rem, 36vw, 40rem);
-}
 @media (max-width: 40rem) {
-	.dusk {
-		--dusk-h: 34rem;
-	}
-	.dusk-short {
-		--dusk-h: 24rem;
-	}
 	.dusk-meteor {
 		left: 8%;
 	}
@@ -495,12 +468,4 @@ a.shot-link:focus-visible {
 	.dusk-meteor {
 		display: none;
 	}
-}
-.pill-in-progress {
-	color: var(--ph-frost);
-	border-color: rgba(136, 192, 208, 0.4);
-	background: rgba(136, 192, 208, 0.08);
-}
-.pill-in-progress::before {
-	background: linear-gradient(90deg, currentColor 50%, transparent 50%);
 }

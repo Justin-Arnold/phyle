@@ -1,4 +1,6 @@
 ---
+import plex600 from '@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2?url';
+import mono from '@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?url';
 import Base from '../layouts/Base.astro';
 import { releases, statusLabels, type Status } from '../data/roadmap';
 import { href } from '../lib/url';
@@ -51,17 +53,20 @@ const counts = {
 	current="roadmap"
 	description="Where Phyle is going, release by release, on the way to 1.0: what each release brings and whether it's out or planned."
 >
+	<Fragment slot="head">
+		{[plex600, mono].map((url) => <link rel="preload" href={url} as="font" type="font/woff2" crossorigin />)}
+	</Fragment>
 	<style set:html={noJsCss} is:inline></style>
 
 	<section class="page-hero road-hero">
 		<div class="wrap">
-			<p class="eyebrow" data-reveal>Roadmap</p>
-			<h1 class="h-xl" data-reveal style="--i:1">The road to 1.0.</h1>
-			<p class="lede" data-reveal style="--i:2">
+			<p class="eyebrow" data-enter>Roadmap</p>
+			<h1 class="h-xl" data-enter style="--i:1">The road to 1.0.</h1>
+			<p class="lede" data-enter style="--i:2">
 				Where Phyle is going, release by release. 1.0 means ready for other people, not only for the person who
 				builds it: installs without Nix, screen-reader support, clear errors and real docs.
 			</p>
-			<ul class="legend" role="list" aria-label="What the marks mean" data-reveal style="--i:3">
+			<ul class="legend" role="list" aria-label="What the marks mean" data-enter style="--i:3">
 				{
 					legend
 						.filter((l) => present.has(l.status))
@@ -79,7 +84,7 @@ const counts = {
 
 	<section class="road" aria-label="Releases" data-road>
 		<div class="wrap">
-			<div class="rm">
+			<div class="rm" data-enter style="--i:4">
 				<div class="rm-bar" aria-hidden="true">
 					<span class="rm-path">Phyle <span>›</span> Roadmap</span>
 					<span class="rm-count">{counts.released} released · {counts.planned} planned</span>
@@ -92,14 +97,13 @@ const counts = {
 						</div>
 						<ol class="rm-tabs" role="list" data-tabs>
 							{
-								releases.map((r, i) => (
+								releases.map((r) => (
 									<li class:list={['rm-item', `is-${r.status}`]}>
 										<a class="rm-tab" href={`#${r.slug}`} id={`tab-${r.slug}`} data-tab={r.slug}>
 											<span class:list={['mark', `mark-${r.status}`]} aria-hidden="true" />
-											<span class="rm-ver mono">{r.version}</span>
-											<span class="rm-name">{r.name}</span>
+											<span class="rm-ver mono">{r.version}</span>{' '}
+											<span class="rm-name">{r.name}</span>{' '}
 											<span class="rm-state">{r.statusLabel}</span>
-											{i === 0 && <span class="rm-here">You are here</span>}
 										</a>
 									</li>
 								))
@@ -114,16 +118,11 @@ const counts = {
 								const next = releases[i + 1];
 								return (
 									<section class:list={['rm-panel', `is-${r.status}`]} id={r.slug} data-panel={r.slug} aria-labelledby={`h-${r.slug}`}>
-										<p class="rm-crumbs mono" aria-hidden="true">
-											Roadmap <span>›</span> {r.version}
+										<p class="rm-status">
+											<span class:list={['mark', `mark-${r.status}`]} aria-hidden="true" />
+											<span class="mono">{r.version}</span> {r.statusLabel}
 										</p>
-										<div class="rm-titlerow">
-											<h2 id={`h-${r.slug}`}>
-												<span class="rm-bigver">{r.version}</span>
-												<span class="rm-bigname">{r.name}</span>
-											</h2>
-											<span class:list={['pill', `pill-${r.status}`]}>{r.statusLabel}</span>
-										</div>
+										<h2 id={`h-${r.slug}`}><span class="sr-only">{r.version} </span>{r.name}</h2>
 										<p class="rm-summary">{r.summary}</p>
 										<h3 class="rm-brings">
 											{r.status === 'released'

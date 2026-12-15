@@ -1,19 +1,5 @@
 import type { ShotKey } from './shots';
 
-
-export const places = [
-	'Laptop',
-	'Home NAS · SMB',
-	'Rented server · SFTP',
-	'S3 bucket',
-	'USB drive',
-	'WebDAV',
-	'Backblaze B2',
-	'FTP and FTPS',
-	'S3-compatible storage',
-	'OpenStack Swift',
-];
-
 export interface TourStep {
 	id: string;
 	keys: string[][];
@@ -92,78 +78,6 @@ export const tour: TourStep[] = [
 	},
 ];
 
-export type PlaceIcon = 'laptop' | 'server' | 'bucket' | 'usb' | 'folder' | 'network';
-
-export interface Work {
-	kind: string;
-	/** one of the app's tag colours */
-	tag: 'orange' | 'yellow' | 'green' | 'frost' | 'purple' | 'gray';
-	from: { icon: PlaceIcon; name: string };
-	to: { icon: PlaceIcon; name: string };
-	/** which way files travel: one way, both ways, or side by side */
-	flow: 'to' | 'both' | 'beside';
-	who: string;
-	how: string;
-}
-
-// The people Phyle suits, from its facts. The "how" lines are features it has today.
-export const work: Work[] = [
-	{
-		kind: 'Photos',
-		tag: 'orange',
-		from: { icon: 'laptop', name: 'Laptop' },
-		to: { icon: 'server', name: 'NAS' },
-		flow: 'to',
-		who: 'Backing up family photos to a NAS.',
-		how: 'Pick them out in the grid, by their thumbnails, and F5 sends them across.',
-	},
-	{
-		kind: 'Audio',
-		tag: 'yellow',
-		from: { icon: 'laptop', name: 'Laptop' },
-		to: { icon: 'server', name: 'Server' },
-		flow: 'both',
-		who: 'A podcaster moving big audio files between a laptop and a server.',
-		how: 'Big copies run in the queue while you keep working.',
-	},
-	{
-		kind: 'A thesis',
-		tag: 'green',
-		from: { icon: 'laptop', name: 'Laptop' },
-		to: { icon: 'usb', name: 'USB drive' },
-		flow: 'both',
-		who: 'A student keeping a thesis in step with a USB drive.',
-		how: 'F9 shows which files are newer on which side, and syncs the ones you tick.',
-	},
-	{
-		kind: 'Code',
-		tag: 'frost',
-		from: { icon: 'folder', name: 'Project' },
-		to: { icon: 'server', name: 'Server' },
-		flow: 'beside',
-		who: 'A developer browsing a project next to a server’s config.',
-		how: 'SFTP signs in with your own SSH settings, host aliases and jump hosts included.',
-	},
-	{
-		kind: 'Renders',
-		tag: 'purple',
-		from: { icon: 'bucket', name: 'S3 bucket' },
-		to: { icon: 'server', name: 'NAS' },
-		flow: 'to',
-		who: 'A studio pulling renders down from an S3 bucket.',
-		how: 'Copy straight from one remote to another: the bucket in one pane, the NAS in the other.',
-	},
-	{
-		kind: 'A home server',
-		tag: 'gray',
-		from: { icon: 'laptop', name: 'Desktop' },
-		to: { icon: 'network', name: 'Home server' },
-		flow: 'both',
-		who: 'Anyone who runs a home server and wants a real file manager for it.',
-		how: 'Servers on the local network show up in the sidebar, ready to connect over SMB or SFTP.',
-	},
-];
-
 export const kinds = [
 	{ name: 'SFTP', detail: 'Password, key file, SSH agent, or your own SSH settings: host aliases, jump hosts and proxy commands work.' },
 	{ name: 'SMB', detail: 'Windows and NAS shares. Add a server on its own to browse all its shares as folders.' },
@@ -175,22 +89,6 @@ export const kinds = [
 ];
 
 export const addresses = ['smb://nas/share', 'sftp://', 's3://', 'davs://', 'b2://', 'ftps://', 'https://', 'ftp://'];
-
-// `phone`: one of the few shown on a phone, which links to the rest.
-export const keys = [
-	{ keys: ['Tab'], label: 'Switch pane', phone: true },
-	{ keys: ['F5'], label: 'Copy to the other pane', phone: true },
-	{ keys: ['F6'], label: 'Move to the other pane', phone: true },
-	{ keys: ['F3'], label: 'Preview panel' },
-	{ keys: ['Space'], label: 'Quick Look', phone: true },
-	{ keys: ['F9'], label: 'Compare and sync' },
-	{ keys: ['Ctrl', 'P'], label: 'Search names' },
-	{ keys: ['Ctrl', 'Shift', 'F'], label: 'Search contents' },
-	{ keys: ['Ctrl', 'Shift', 'P'], label: 'Command palette' },
-	{ keys: ['Ctrl', 'L'], label: 'Type a path' },
-	{ keys: ['Ctrl', 'U'], label: 'Swap the panes' },
-	{ keys: ['Ctrl', 'Z'], label: 'Undo' },
-];
 
 export const extras = [
 	{ title: 'Archives', body: 'Open zip, tar, tar.gz, tar.zst and 7z like folders. Extract here, or create them, with an optional password for zip and 7z.' },
