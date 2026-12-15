@@ -27,6 +27,16 @@ describe('readSettings', () => {
     expect(settings.defaultView).toBe('grid');
   });
 
+  it('preserves the macOS look on upgrade and validates saved button styles independently of layout', () => {
+    const layout = { windowButtons: 'close', windowControls: 'right' };
+    expect(readSettings(layout)).toMatchObject({ ...layout, windowButtonStyle: 'macos' });
+    expect(readSettings({ windowButtonStyle: 'unknown' }).windowButtonStyle).toBe('macos');
+    for (const windowButtonStyle of ['macos', 'gnome', 'windows']) {
+      const saved = { ...layout, windowButtonStyle };
+      expect(readSettings(saved)).toMatchObject(saved);
+    }
+  });
+
   it('keeps workspaces off and Network on until changed', () => {
     expect(defaultSettings.features).toEqual({ workspaces: false, network: true });
     expect(readSettings({}).features).toEqual({ workspaces: false, network: true });

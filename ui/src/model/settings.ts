@@ -33,6 +33,7 @@ export interface Settings {
   readonly restoreSession: boolean;
   readonly confirmDelete: boolean;
   readonly deleteMode: 'trash' | 'permanent';
+  readonly windowButtonStyle: 'macos' | 'gnome' | 'windows';
   /** The window buttons: the desktop's layout, close alone, all three, or none. */
   readonly windowButtons: 'desktop' | 'close' | 'all' | 'none';
   /** The side the chosen window buttons sit on, unless they follow the desktop. */
@@ -67,6 +68,7 @@ export const defaultSettings: Settings = {
   restoreSession: true,
   confirmDelete: true,
   deleteMode: 'trash',
+  windowButtonStyle: 'macos',
   windowButtons: 'desktop',
   windowControls: 'left',
   parallelTransfers: 'auto',
@@ -153,6 +155,7 @@ export function readSettings(saved: unknown): Settings {
     restoreSession: flag(fields.restoreSession, defaultSettings.restoreSession),
     confirmDelete: flag(fields.confirmDelete, defaultSettings.confirmDelete),
     deleteMode: oneOf(fields.deleteMode, ['trash', 'permanent'], defaultSettings.deleteMode),
+    windowButtonStyle: oneOf(fields.windowButtonStyle, ['macos', 'gnome', 'windows'], defaultSettings.windowButtonStyle),
     windowButtons: oneOf(fields.windowButtons, ['desktop', 'close', 'all', 'none'], defaultSettings.windowButtons),
     windowControls: oneOf(fields.windowControls, ['left', 'right'], defaultSettings.windowControls),
     parallelTransfers: oneOf(fields.parallelTransfers, ['auto', 'off'], defaultSettings.parallelTransfers),

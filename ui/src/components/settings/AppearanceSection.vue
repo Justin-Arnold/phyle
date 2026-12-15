@@ -1,8 +1,10 @@
 <script setup vapor lang="ts">
 import { computed } from 'vue';
+import { RadioGroupItem, RadioGroupRoot } from 'reka-ui/vapor';
 import type { Settings } from '@/model/settings';
 import { useSettings } from '@/stores/settings';
 import { PALETTES, paletteOf } from '@/theme/appearance';
+import WindowButtonFace from '../WindowButtonFace.vue';
 import AccentPicker from './AccentPicker.vue';
 import ChoiceGroup from './ChoiceGroup.vue';
 import ChoiceSelect from './ChoiceSelect.vue';
@@ -17,6 +19,12 @@ const THEMES = [
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' },
 ];
+const BUTTON_STYLES = [
+  { value: 'macos', label: 'macOS' },
+  { value: 'gnome', label: 'GNOME' },
+  { value: 'windows', label: 'Windows' },
+] as const;
+const PREVIEW_BUTTONS = ['minimize', 'maximize', 'close'] as const;
 const BUTTONS = [
   { value: 'desktop', label: 'Follow the desktop' },
   { value: 'close', label: 'Close only' },
@@ -76,6 +84,40 @@ const themeHint = computed(() =>
       stacked
     >
       <AccentPicker />
+    </SettingRow>
+    <SettingRow
+      id="settings-window-button-style"
+      label="Window button style"
+      stacked
+    >
+      <RadioGroupRoot
+        id="settings-window-button-style"
+        :model-value="current.windowButtonStyle"
+        aria-labelledby="settings-window-button-style-label"
+        orientation="horizontal"
+        class="grid grid-cols-3 gap-3"
+        @update:model-value="(value: unknown) => settings.update({ windowButtonStyle: value as Settings['windowButtonStyle'] })"
+      >
+        <RadioGroupItem
+          v-for="option in BUTTON_STYLES"
+          :key="option.value"
+          :value="option.value"
+          class="flex flex-col items-center rounded-md border border-line bg-bg pb-2 text-sm text-fg-muted outline-none hover:border-line-strong hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg aria-checked:border-accent aria-checked:bg-elevated aria-checked:text-fg"
+        >
+          <span
+            class="flex h-11 items-center"
+            :class="{ 'gap-2.5': option.value === 'gnome' }"
+          >
+            <WindowButtonFace
+              v-for="button in PREVIEW_BUTTONS"
+              :key="button"
+              :button="button"
+              :variant="option.value"
+            />
+          </span>
+          {{ option.label }}
+        </RadioGroupItem>
+      </RadioGroupRoot>
     </SettingRow>
     <SettingRow
       id="settings-window-buttons"

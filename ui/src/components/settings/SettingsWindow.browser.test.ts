@@ -17,9 +17,15 @@ const dialog = () => page.getByRole('dialog', { name: 'Settings' });
 
 beforeEach(() => {
   calls = [];
-  // Only the app's name and version are asked for; saving the settings succeeds quietly.
-  mockIPC((cmd) => {
+  let saved: unknown = null;
+  mockIPC((cmd, payload) => {
     calls.push(cmd);
+    if (cmd === 'prefs_save' && payload && 'value' in payload) {
+      saved = payload.value;
+    }
+    if (cmd === 'prefs_load') {
+      return saved;
+    }
     if (cmd === 'plugin:app|name') {
       return 'Phyle';
     }
@@ -57,6 +63,38 @@ describe('the settings window', () => {
     await userEvent.keyboard('{Escape}');
     await expect.poll(() => useSettingsWindow().shown).toBe(false);
     await expect.element(dialog()).not.toBeInTheDocument();
+  });
+
+  it('keeps all three previews static and saves the style selected by click or keyboard', async () => {
+    useSettings().update({ windowButtons: 'none', windowControls: 'right' });
+    useSettingsWindow().open();
+    const styles = page.getByRole('radiogroup', { name: 'Window button style' });
+    const mac = styles.getByRole('radio', { name: 'macOS' });
+    const gnome = styles.getByRole('radio', { name: 'GNOME' });
+    const windows = styles.getByRole('radio', { name: 'Windows' });
+    await expect.element(mac).toHaveAttribute('aria-checked', 'true');
+    for (const option of [mac, gnome, windows]) {
+      expect(option.element().querySelectorAll('svg')).toHaveLength(3);
+      expect(option.element().querySelector('button')).toBeNull();
+    }
+    await userEvent.hover(mac);
+    expect(getComputedStyle(mac.element().querySelector('svg')!).opacity).toBe('0');
+
+    // Click the sample Close symbol itself. It selects a style without calling the window.
+    await userEvent.click(page.elementLocator(windows.element().querySelectorAll('svg')[2]!));
+    await expect.element(windows).toHaveAttribute('aria-checked', 'true');
+    expect(current().windowButtonStyle).toBe('windows');
+    expect(calls.some((cmd) => cmd.startsWith('plugin:window|'))).toBe(false);
+    windows.element().focus();
+    await userEvent.keyboard('{ArrowLeft}');
+    await expect.element(gnome).toHaveAttribute('aria-checked', 'true');
+    expect(current()).toMatchObject({ windowButtonStyle: 'gnome', windowButtons: 'none', windowControls: 'right' });
+
+    const reopened = useSettings(createPinia());
+    await expect.poll(async () => {
+      await reopened.load();
+      return reopened.settings.windowButtonStyle;
+    }).toBe('gnome');
   });
 
   it('changes settings in each section, and saves them', async () => {

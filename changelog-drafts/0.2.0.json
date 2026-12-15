@@ -1,0 +1,10 @@
+{
+  "title": "Window button styles",
+  "features": [
+    {
+      "title": "Window button styles",
+      "description": "Open Settings → Appearance → Window button style to preview and choose macOS, GNOME or Windows. Changing the style keeps the same buttons on the same side.",
+      "docs": "/docs/transfers-and-tools/#window-button-style"
+    }
+  ]
+}

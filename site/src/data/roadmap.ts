@@ -99,7 +99,7 @@ export const releases: Release[] = [
 				text: 'Sidebar sections that fold, and a right-click menu on them: New group, Connect to server, Add current folder.',
 			},
 			{ text: 'Rename favourites and groups.' },
-			{ text: 'A style for the window buttons: round, GNOME or Windows.' },
+			{ text: 'Preview and choose macOS, GNOME or Windows style for the window buttons.' },
 			{ text: 'Column widths for each pane on its own.' },
 			{ text: 'The mouse’s back and forward buttons.' },
 			{
