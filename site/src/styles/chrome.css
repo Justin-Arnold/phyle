@@ -44,6 +44,7 @@
 
 .brand {
 	display: inline-flex;
+	flex-shrink: 0;
 	align-items: center;
 	gap: 0.625rem;
 	min-height: 2.75rem;
@@ -86,7 +87,7 @@
 	align-items: center;
 	gap: 0.4rem;
 	min-height: 2.75rem;
-	padding: 0 0.625rem;
+	padding: 0 0.875rem;
 	border-radius: 8px;
 	color: var(--ph-text-2);
 	font: 500 0.9375rem/1 var(--ph-font-body);
@@ -94,11 +95,6 @@
 	transition:
 		color var(--ph-dur-fast) ease,
 		background-color var(--ph-dur-fast) ease;
-}
-@media (min-width: 30rem) {
-	.nav-link {
-		padding: 0 0.875rem;
-	}
 }
 .nav-link:hover {
 	color: var(--ph-text);
@@ -128,16 +124,61 @@
 	width: 20px;
 	height: 20px;
 }
-.nav-source-text {
+.nav-source::after,
+.nav-changelog::after {
 	display: none;
 }
-@media (min-width: 48rem) {
-	.nav-source-text {
-		display: inline;
-	}
+.nav-changelog {
+	padding: 0;
+	margin-left: 0.625rem;
+	border-radius: 999px;
+	color: var(--ph-text);
 }
-.nav-source::after {
-	display: none;
+.nav-changelog:hover {
+	background: transparent;
+}
+.release-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.625rem;
+	padding: 0.5625rem 0.875rem;
+	border: 1px solid color-mix(in srgb, var(--ph-purple) 55%, transparent);
+	border-radius: inherit;
+	background: color-mix(in srgb, var(--ph-purple) 12%, var(--ph-bg));
+	font-size: 0.875rem;
+}
+.release-version {
+	padding-right: 0.625rem;
+	border-right: 1px solid color-mix(in srgb, var(--ph-purple) 45%, transparent);
+	color: color-mix(in srgb, var(--ph-purple) 80%, var(--ph-text));
+	font: 600 0.8125rem/1 var(--ph-font-mono);
+}
+.nav-changelog:is(:hover, [aria-current='page']) .release-pill {
+	border-color: var(--ph-purple);
+	background: color-mix(in srgb, var(--ph-purple) 22%, var(--ph-bg));
+}
+/* Leave room for the docs search field alongside the navigation. */
+@media (max-width: 56rem) {
+	.docs-nav .release-version { display: none; }
+	.docs-nav .nav-link:not(.nav-changelog) { padding-inline: 0.625rem; }
+}
+@media (max-width: 40rem) {
+	.site-header-inner { gap: 0.5rem; }
+	.nav-link:not(.nav-changelog) { padding-inline: 0.5rem; }
+	.nav-changelog { margin-left: 0.25rem; }
+	.release-version { display: none; }
+	.release-pill { padding-inline: 0.625rem; }
+}
+@media (max-width: 30rem) {
+	.site-header .brand-word { display: none; }
+	.site-header-inner { width: calc(100% - 1.25rem); }
+	.site-header .nav-link { font-size: 0.875rem; }
+}
+@media (max-width: 24rem) {
+	.site-header .brand { padding: 0; width: 1.5rem; }
+	.site-header .nav-link:not(.nav-changelog) { padding-inline: 0.25rem; }
+	.release-pill { padding-inline: 0.5rem; }
+	.site-header .nav-link, .release-pill { font-size: 0.8125rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

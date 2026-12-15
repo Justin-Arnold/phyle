@@ -1,4 +1,5 @@
 ---
+import { latest } from '../data/changelog';
 import Base from '../layouts/Base.astro';
 import CodeBlock from '../components/CodeBlock.astro';
 import { cmd, snippet, comingPackages } from '../data/install';
@@ -16,7 +17,7 @@ import '../styles/install.css';
 			<p class="eyebrow" data-enter>Install</p>
 			<h1 class="h-xl" data-enter style="--i:1">Install Phyle</h1>
 			<p class="lede" data-enter style="--i:2">
-				Version 0.1.1 runs on Linux and installs with Nix today. The first time, Nix builds it from source, which
+				Version {latest.version} runs on Linux and installs with Nix today. The first time, Nix builds it from source, which
 				takes several minutes. Later runs are instant.
 			</p>
 		</div>
@@ -73,8 +74,8 @@ import '../styles/install.css';
 		<section class="coming" id="coming" aria-labelledby="coming-title" data-reveal>
 			<h2 id="coming-title" class="h-m">Packages planned for 1.0</h2>
 			<p>
-				Until then Phyle is Nix only. These start with <a href={href('/roadmap/#v1-0')}>the 1.0 release</a>, along with
-				GitHub Releases. None of them can be installed yet.
+				Phyle installs with Nix today. You can read the <a href={href('/changelog/')}>release notes</a> now.
+				These packages are planned for <a href={href('/roadmap/#v1-0')}>1.0</a>.
 			</p>
 			<ul class="coming-list" role="list">
 				{

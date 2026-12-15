@@ -1,12 +1,13 @@
 ---
 import { href } from '../../lib/url';
+import { latest, releaseLink } from '../../data/changelog';
 import Default from '@astrojs/starlight/components/Footer.astro';
 import { SOURCE_URL } from '../../data/nav';
 ---
 
 <Default />
 <div class="docs-foot">
-	<span>Phyle 0.1.1 · MIT License</span>
+	<span><a href={releaseLink(latest.version)}>Phyle {latest.version}</a> · MIT License</span>
 	<span class="docs-foot-links">
 		<a href={href('/install/')}>Install</a>
 		<a href={href('/roadmap/')}>Roadmap</a>
@@ -28,6 +29,7 @@ import { SOURCE_URL } from '../../data/nav';
 	}
 	.docs-foot-links {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 1.25rem;
 	}
 	.docs-foot a {

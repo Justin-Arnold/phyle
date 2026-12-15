@@ -4,11 +4,13 @@ on:
   pull_request:
     paths:
       - 'site/**'
+      - 'changelog/**'
       - '.github/workflows/pages.yml'
   push:
     branches: [main]
     paths:
       - 'site/**'
+      - 'changelog/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -30,6 +32,8 @@ jobs:
       - name: Build the static site
         working-directory: site
         run: npm ci && npm run build
+      - name: Check changelog links against the built pages
+        run: node --experimental-strip-types scripts/changelog.mjs docs
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:

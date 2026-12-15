@@ -4,8 +4,14 @@ import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka
 import { isFinished } from '@/model/jobs';
 import { useJobs } from '@/stores/jobs';
 import { useNotices } from '@/stores/notices';
+import { Sparkles, X } from 'lucide';
+import { useChangelog } from '@/stores/changelog';
+import { useSettingsWindow } from '@/stores/settingsWindow';
+import LucideIcon from './LucideIcon.vue';
 import JobRow from './JobRow.vue';
 
+const log = useChangelog();
+const settings = useSettingsWindow();
 const jobs = useJobs();
 const notices = useNotices();
 
@@ -89,6 +95,30 @@ const button =
       :class="notices.current?.tone === 'error' ? 'text-danger' : 'text-fg-muted'"
       role="status"
     >{{ notices.current?.text ?? '' }}</span>
+    <div
+      v-if="log.label && !notices.current"
+      class="flex shrink-0 items-center rounded-full bg-tag-purple text-on-accent"
+    >
+      <button
+        class="flex h-6 items-center gap-1.5 rounded-l-full pr-2 pl-2.5 text-base font-medium hover:bg-on-accent/10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+        @click="settings.open('about')"
+      >
+        <LucideIcon
+          :icon="Sparkles"
+          filled
+        />
+        {{ log.label }}
+      </button>
+      <button
+        class="flex h-6 w-7 items-center justify-center rounded-r-full hover:bg-on-accent/15 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+        aria-label="Dismiss update notice"
+        @click="log.dismiss"
+      >
+        <span class="flex w-full justify-center border-l border-on-accent/30">
+          <LucideIcon :icon="X" />
+        </span>
+      </button>
+    </div>
     <span
       class="sr-only"
       role="status"

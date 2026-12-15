@@ -6,4 +6,4 @@ export const nav = [
 	{ href: '/docs/', label: 'Docs', key: 'docs' },
 ] as const;
 
-export type NavKey = (typeof nav)[number]['key'] | 'home';
+export type NavKey = (typeof nav)[number]['key'] | 'home' | 'changelog';

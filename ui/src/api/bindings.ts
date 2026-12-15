@@ -1550,7 +1550,9 @@ export type PrefKey =
 /**  The UI's settings. */
 "ui:settings" | 
 /**  The UI's session: its tabs, layout and workspaces. */
-"ui:session";
+"ui:session" | 
+/**  The installed version and any unread release notes. */
+"ui:changelog";
 
 /**  The start of a text file. */
 export type PreviewText = {

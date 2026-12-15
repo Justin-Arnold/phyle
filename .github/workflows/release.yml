@@ -1,0 +1,34 @@
+name: Publish Phyle release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency: release-${{ github.ref }}
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Check the tag and render its notes
+        run: node --experimental-strip-types scripts/changelog.mjs release "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+      - name: Publish once against the existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release already exists. Leaving it untouched."
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "Phyle ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/notes.md"

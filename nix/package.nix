@@ -40,6 +40,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
       ../package-lock.json
       ../vite.config.js
       ../scripts
+      ../changelog
+      ../site/site.config.mjs
       ../src-tauri
       # The interface: the build makes its page, and a Rust test compares its
       # checked-in bindings with the backend.

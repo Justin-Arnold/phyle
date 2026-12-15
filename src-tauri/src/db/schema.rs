@@ -168,15 +168,16 @@ pub(super) fn predates_schema(conn: &Connection) -> Sql<bool> {
     let applied: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .ctx("Unable to read the app store version")?;
-    let has_meta: bool = conn
-        .query_row(
-            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta')",
-            [],
-            |row| row.get(0),
-        )
-        .ctx("Unable to read the app store tables")?;
+    Ok(applied > 0 && !has_meta(conn)?)
+}
 
-    Ok(applied > 0 && !has_meta)
+fn has_meta(conn: &Connection) -> Sql<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta')",
+        [],
+        |row| row.get(0),
+    )
+    .ctx("Unable to read the app store tables")
 }
 
 /// Runs every upgrade the file has not had yet, each in its own
@@ -199,8 +200,18 @@ pub(super) fn upgrade(conn: &Connection) -> Sql<()> {
 
     for (index, sql) in UPGRADES.iter().enumerate().skip(applied) {
         with_tx(conn, UPGRADING, |tx| {
+            // Seed only when creating the store. An existing 0.1.x store
+            // has no changelog preference, which the UI recognises on upgrade.
+            let fresh = index == 0 && !has_meta(tx)?;
             if !already_made(tx, index)? {
                 tx.execute_batch(sql).ctx(UPGRADING)?;
+            }
+            if fresh {
+                super::query::put_json(
+                    tx,
+                    &super::PrefKey::UiChangelog.slot(),
+                    &serde_json::json!({ "highest": env!("CARGO_PKG_VERSION"), "since": null }),
+                )?;
             }
             tx.pragma_update(None, "user_version", (index + 1) as i64)
                 .ctx(UPGRADING)

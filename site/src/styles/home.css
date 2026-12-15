@@ -57,12 +57,7 @@
 	margin-top: clamp(2rem, 5vw, 3.5rem);
 	animation: hero-rise var(--ph-dur) var(--ph-ease-out) 140ms both;
 }
-.hero-say {
-	display: grid;
-	gap: 1.25rem;
-	align-content: start;
-}
-.hero-say .lede {
+.hero-copy .lede {
 	color: var(--ph-text-2);
 	text-shadow: 0 1px 12px rgba(28, 28, 28, 0.95);
 }
@@ -85,14 +80,8 @@
 	.hero-copy {
 		grid-template-columns: minmax(0, 38rem) minmax(0, 27rem);
 		justify-content: space-between;
-		align-items: start;
+		align-items: center;
 	}
-}
-.hero-meta {
-	text-wrap: balance;
-	font: 500 0.8125rem/1.5 var(--ph-font-mono);
-	color: var(--ph-text-2);
-	letter-spacing: 0.02em;
 }
 
 .hero-shot-wrap {

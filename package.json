@@ -18,6 +18,7 @@
     "ui:types": "vue-tsc -p ui/tsconfig.json",
     "ui:lint": "cd ui && eslint .",
     "ui:test": "vitest run --config ui/vitest.config.js",
+    "changelog:check": "node --experimental-strip-types scripts/changelog.mjs check && node --experimental-strip-types --test scripts/changelog.test.mjs",
     "ui:check": "npm run ui:types && npm run ui:lint && npm run ui:test",
     "ui:test:browser": "vitest run --config ui/vitest.browser.config.js"
   },

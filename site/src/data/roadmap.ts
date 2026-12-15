@@ -249,7 +249,7 @@ export const releases: Release[] = [
 			{
 				text: 'A .deb for Debian and Ubuntu, an .rpm for Fedora, phyle-bin on the AUR for Arch, and an AppImage for any distribution, beside Nix.',
 			},
-			{ text: 'Every release on GitHub Releases, with checksums and a changelog.' },
+			{ text: 'Download packages and verify their checksums on GitHub Releases.' },
 			{
 				text: 'A notice when an update is out, at most once a day, which you can turn off (and which is off for Nix installs).',
 			},
