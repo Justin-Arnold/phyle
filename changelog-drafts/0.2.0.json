@@ -1,10 +1,17 @@
 {
-  "title": "Window button styles",
+  "title": "Window controls and a compact toolbar",
   "features": [
     {
       "title": "Window button styles",
       "description": "Open Settings → Appearance → Window button style to preview and choose macOS, GNOME or Windows. Changing the style keeps the same buttons on the same side.",
       "docs": "/docs/transfers-and-tools/#window-button-style"
+    }
+  ],
+  "improvements": [
+    {
+      "title": "More room for the folder name",
+      "description": "When space is tight, open the Folder actions menu beside Search to switch views, change the sort order or add or remove a favourite. The Search field stays visible.",
+      "docs": "/docs/panes-and-navigation/#compact-toolbar"
     }
   ]
 }

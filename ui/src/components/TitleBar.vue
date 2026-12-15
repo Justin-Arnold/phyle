@@ -91,8 +91,7 @@ onBeforeUnmount(() => stopWatching?.());
     >
       <!--
         The left part: the window's buttons and what acts on the whole window.
-        With the sidebar open it sits above the sidebar, so the pane's
-        controls start where the panes do.
+        The pane's controls start at the sidebar edge, even in compact mode.
       -->
       <div
         class="flex shrink-0 items-center self-stretch"
@@ -107,7 +106,7 @@ onBeforeUnmount(() => stopWatching?.());
           :maximized="maximized"
         />
         <BarDivider v-if="buttonsLeft.length > 0" />
-        <div class="flex shrink-0 items-center gap-1">
+        <div class="flex min-w-0 items-center gap-1">
           <IconButton
             :icon="PanelLeft"
             :label="layout.sidebarVisible ? 'Hide the sidebar' : 'Show the sidebar'"
@@ -161,7 +160,6 @@ onBeforeUnmount(() => stopWatching?.());
           data-window-drag
           class="min-w-0 flex-1 self-stretch"
         />
-        <!-- With the sidebar open, this one sits on the sidebar's edge. -->
         <BarDivider />
       </div>
       <PaneToolbar />

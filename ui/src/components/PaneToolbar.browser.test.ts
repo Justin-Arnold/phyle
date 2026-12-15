@@ -3,8 +3,10 @@ import { page, userEvent } from 'vitest/browser';
 import { createPinia, setActivePinia } from 'pinia';
 import { createVaporApp, nextTick } from 'vue';
 import { mockWindows } from '@tauri-apps/api/mocks';
+import { useLayout } from '@/stores/layout';
 import { useLibrary } from '@/stores/library';
 import { usePane } from '@/stores/pane';
+import { useSettings } from '@/stores/settings';
 import { useWorkspace } from '@/stores/workspace';
 import { FakeBackend } from '@/testing/fakeBackend';
 import '@/theme/app.css';
@@ -12,6 +14,7 @@ import PaneView from './PaneView.vue';
 import TitleBar from './TitleBar.vue';
 
 const HOME = '/home/test';
+const LONG_FOLDER = 'A folder with a name that will need to be shortened in the toolbar';
 
 let backend: FakeBackend;
 let pinia: ReturnType<typeof createPinia>;
@@ -22,6 +25,18 @@ const folderName = () => toolbar()?.querySelector('[data-window-drag]')?.textCon
 const filter = () => document.querySelector<HTMLInputElement>('input[aria-label="Search this folder"]');
 const activeBar = (pane: 'left' | 'right') =>
   document.querySelector(`section[aria-label="${pane === 'left' ? 'Left' : 'Right'} pane"] [data-active-bar]`);
+const actions = () => page.getByRole('button', { name: 'Folder actions' });
+const searchField = () => page.getByRole('searchbox', { name: 'Search this folder' });
+
+async function narrowBar() {
+  useLayout().setSidebarWidth(420);
+  useSettings().update({ windowButtonStyle: 'windows', windowButtons: 'all', windowControls: 'right' });
+  const bar = document.querySelector('header')!;
+  bar.style.width = '960px';
+  await expect.element(actions()).toBeVisible();
+  return bar;
+}
+
 const inPane = (pane: 'left' | 'right') => document.activeElement?.closest(`[data-pane=${pane}]`) !== null;
 
 function mount(component: Parameters<typeof createVaporApp>[0], props: Record<string, unknown>, parent: HTMLElement) {
@@ -39,6 +54,8 @@ function mount(component: Parameters<typeof createVaporApp>[0], props: Record<st
 
 beforeEach(async () => {
   backend = new FakeBackend({
+    [`${HOME}/Media`]: { kind: 'directory' },
+    [`${HOME}/${LONG_FOLDER}`]: { kind: 'directory' },
     [`${HOME}/docs`]: { kind: 'directory' },
     [`${HOME}/docs/inner`]: { kind: 'directory' },
     [`${HOME}/file-a.txt`]: { content: 'a' },
@@ -101,6 +118,100 @@ describe('the toolbar', () => {
     await page.getByRole('button', { name: 'Back' }).click();
     await expect.poll(() => usePane('right').location).toBe(`${HOME}/docs`);
     expect(usePane('left').location).toBe(HOME);
+  });
+
+  it('keeps the sidebar divider aligned and the active view accessible at minimum width', async () => {
+    await usePane('left').open(`${HOME}/Media`);
+    const bar = await narrowBar();
+    const title = toolbar()!.querySelector<HTMLElement>('[data-window-drag]')!;
+    expect(title.textContent).toBe('Media');
+    expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth);
+    await usePane('left').open(`${HOME}/${LONG_FOLDER}`);
+    const divider = bar.querySelector('[data-bar-start] > [data-bar-divider]')!;
+    const edge = () => divider.getBoundingClientRect().right - bar.getBoundingClientRect().left;
+    expect(edge()).toBe(420);
+    expect(folderName()).toBe(LONG_FOLDER);
+    expect(toolbar()!.scrollWidth).toBeLessThanOrEqual(toolbar()!.clientWidth);
+    expect(bar.querySelector('[data-bar-space]')!.getBoundingClientRect().width).toBeGreaterThan(0);
+    await expect.element(searchField()).toBeVisible();
+    const grid = page.getByRole('button', { name: 'Show as a grid' });
+    await expect.element(grid).not.toBeInTheDocument();
+    await actions().click();
+    await expect.element(page.getByRole('menuitemradio', { name: 'List' })).toHaveAttribute('aria-checked', 'true');
+    await page.getByRole('menuitemradio', { name: 'Grid' }).click();
+    await expect.poll(() => inPane('left')).toBe(true);
+    expect(usePane('left').view).toBe('grid');
+    expect(usePane('right').view).toBe('list');
+    bar.style.width = '1280px';
+    await expect.element(grid).toHaveAttribute('aria-pressed', 'true');
+    await expect.element(actions()).not.toBeInTheDocument();
+    expect(edge()).toBe(420);
+  });
+
+  it('keeps Search clear of Settings when desktop scaling leaves less space', async () => {
+    await usePane('left').open(`${HOME}/Media`);
+    const bar = await narrowBar();
+    // A 960px native window at 100 DPI has about 922 CSS pixels in WebKitGTK.
+    bar.style.width = '922px';
+    const title = toolbar()!.querySelector<HTMLElement>('[data-window-drag]')!;
+    const search = filter()!.closest('label')!;
+    await expect.poll(() => search.getBoundingClientRect().right)
+      .toBeLessThanOrEqual(toolbar()!.getBoundingClientRect().right);
+    expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth);
+    await expect.element(searchField()).toBeVisible();
+    await expect.element(actions()).toBeVisible();
+  });
+
+  it('shares sorting, hidden files and favourites with the compact menu', async () => {
+    await narrowBar();
+    useWorkspace().focusPane('right');
+    const sort = page.getByRole('menuitem', { name: /Sort by/ });
+    await actions().click();
+    await sort.click();
+    await page.getByRole('menuitemradio', { name: 'Size' }).click();
+    expect(usePane('right').sortKey).toBe('size');
+    expect(usePane('left').sortKey).toBe('name');
+    await actions().click();
+    await expect.element(sort).toMatchTextContent(/Size/);
+    await sort.click();
+    await page.getByRole('menuitemcheckbox', { name: 'Reverse order' }).click();
+    expect(usePane('right').sortDirection).toBe('desc');
+    await actions().click();
+    await sort.click();
+    await page.getByRole('menuitemcheckbox', { name: /Hidden files/ }).click();
+    expect(usePane('right').showHidden).toBe(true);
+    await actions().click();
+    await page.getByRole('menuitem', { name: 'Add to Favorites' }).click();
+    await expect.poll(() => backend.favorites.map((each) => each.path)).toEqual([`${HOME}/docs`]);
+    await actions().click();
+    await page.getByRole('menuitem', { name: 'Remove from Favorites' }).click();
+    await expect.poll(() => backend.favorites.length).toBe(0);
+  });
+
+  it('keeps Search visible across resizes, pane changes and clearing the filter', async () => {
+    const bar = await narrowBar();
+    await expect.element(searchField()).toBeVisible();
+    await searchField().click();
+    await expect.poll(() => document.activeElement).toBe(filter());
+    await userEvent.keyboard('file');
+    expect(toolbar()!.scrollWidth).toBeLessThanOrEqual(toolbar()!.clientWidth);
+    bar.style.width = '1280px';
+    await expect.element(actions()).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(filter());
+    await userEvent.keyboard('{Enter}');
+    bar.style.width = '960px';
+    await expect.element(actions()).toBeVisible();
+    expect(filter()?.value).toBe('file');
+    expect(filter()?.clientWidth).toBeGreaterThan(0);
+    useWorkspace().focusPane('right');
+    await expect.element(searchField()).toHaveValue('');
+    useWorkspace().focusPane('left');
+    await userEvent.keyboard('{Control>}f{/Control}');
+    await expect.poll(() => document.activeElement).toBe(filter());
+    await userEvent.keyboard('{Escape}{Escape}');
+    await expect.element(searchField()).toBeVisible();
+    expect(usePane('left').query).toBe('');
+    expect(inPane('left')).toBe(true);
   });
 
   it('filters each pane by its own text, reached with Ctrl+F', async () => {

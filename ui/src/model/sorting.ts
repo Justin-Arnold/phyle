@@ -8,6 +8,14 @@ import { extensionOf } from './paths';
 export type SortKey = 'name' | 'extension' | 'size' | 'modified' | 'none';
 export type SortDirection = 'asc' | 'desc';
 
+export const SORT_LABELS: Record<SortKey, string> = {
+  name: 'Name',
+  extension: 'Extension',
+  size: 'Size',
+  modified: 'Modified',
+  none: 'Unsorted',
+};
+
 /** The fields of an entry that sorting reads. */
 export type SortableEntry = Pick<Entry, 'name' | 'kind' | 'size' | 'modifiedAt'>;
 
