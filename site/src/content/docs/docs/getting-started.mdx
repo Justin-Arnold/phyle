@@ -1,0 +1,64 @@
+---
+title: Getting started
+description: Install Phyle, open it, and copy your first files from one pane to the other.
+---
+
+import CodeBlock from '../../../components/CodeBlock.astro';
+import Shot from '../../../components/Shot.astro';
+import { cmd } from '../../../data/install';
+
+Seven steps, from nothing installed to a server in your sidebar.
+
+## 1. Install
+
+Phyle installs with Nix. On NixOS or with Home Manager, add its flake as an input and its package to your configuration: [Install, in full](/docs/install/#on-nixos-or-with-home-manager) has the lines to add. On any other Linux with Nix, one command adds it to your profile:
+
+<CodeBlock code={cmd.install} />
+
+Nix builds it from source the first time, which takes several minutes.
+
+## 2. Open it
+
+Open Phyle from the app menu, or run it from a terminal:
+
+<CodeBlock code={cmd.run} />
+
+## 3. Look around
+
+Both panes open at your home folder.
+
+<Shot name="panes" sizes="(min-width: 72rem) 46rem, calc(100vw - 2.5rem)" />
+
+- The **sidebar**, on the left, shows Locations, Network, Devices, Favourites, Recent and Remote Storage.
+- The **preview panel** is on the right. <kbd>F3</kbd> shows it, and <kbd>Ctrl</kbd>+<kbd>Q</kbd> hides it.
+
+## 4. Move around
+
+- <kbd>Tab</kbd> switches between the panes.
+- <kbd>Enter</kbd> opens what's under the cursor.
+- <kbd>Backspace</kbd> goes up a folder.
+
+[Panes and navigation](/docs/panes-and-navigation/) covers tabs, views, the path bar and sorting.
+
+## 5. Copy and move
+
+Select files, then:
+
+- <kbd>F5</kbd> copies them to the other pane.
+- <kbd>F6</kbd> moves them to the other pane.
+
+Copies and moves run as jobs in a [queue](/docs/transfers-and-tools/), so you can keep working while a big one runs.
+
+## 6. Add a server
+
+Click the **+** on the sidebar's Remote Storage section, pick a kind, and fill it in. Phyle checks the connection, then keeps the server in the sidebar under a name you choose.
+
+[Remotes](/docs/remotes/) lists the seven kinds and what each asks for.
+
+## 7. Find any command
+
+- <kbd>F1</kbd> lists every shortcut.
+- <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> opens the command palette, which finds any command.
+- <kbd>Ctrl</kbd>+<kbd>,</kbd> opens Settings.
+
+The [keyboard shortcuts](/docs/keyboard-shortcuts/) page has them all.

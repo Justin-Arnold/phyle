@@ -1,0 +1,471 @@
+@import './tokens.css';
+@import './codeblock.css';
+@import './chrome.css';
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+html {
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+	scroll-padding-top: 5rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+	/* A pending smooth scroll can leave focus offscreen on a quick Shift+Tab. */
+	html:not(:has(:focus-visible)) {
+		scroll-behavior: smooth;
+	}
+}
+body {
+	margin: 0;
+	min-height: 100vh;
+	background: var(--ph-bg);
+	color: var(--ph-text-2);
+	font: 400 1.0625rem/1.65 var(--ph-font-body);
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+	overflow-x: clip;
+}
+main {
+	display: block;
+	outline: none;
+}
+img,
+picture,
+svg {
+	display: block;
+	max-width: 100%;
+}
+img {
+	height: auto;
+}
+h1,
+h2,
+h3,
+h4 {
+	margin: 0;
+	color: var(--ph-text);
+	font-family: var(--ph-font-display);
+	font-weight: 700;
+	line-height: 1.08;
+	letter-spacing: -0.02em;
+	text-wrap: balance;
+}
+p {
+	margin: 0;
+	text-wrap: pretty;
+}
+a {
+	color: var(--ph-frost);
+	text-decoration-thickness: 1px;
+	text-underline-offset: 0.2em;
+	transition: color var(--ph-dur-fast) ease;
+}
+a:hover {
+	color: var(--ph-text);
+}
+:focus-visible {
+	outline: 2px solid var(--ph-frost);
+	outline-offset: 3px;
+	border-radius: 4px;
+}
+:where(ul[role='list']) {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.mono {
+	font-family: var(--ph-font-mono);
+}
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	white-space: nowrap;
+	border: 0;
+}
+
+.skip-link {
+	position: fixed;
+	z-index: 100;
+	top: 0.75rem;
+	left: 0.75rem;
+	padding: 0.625rem 1rem;
+	border-radius: var(--ph-radius-s);
+	background: var(--ph-frost);
+	color: var(--ph-frost-ink);
+	font-weight: 600;
+	transform: translateY(-200%);
+	transition: transform var(--ph-dur) var(--ph-ease-out);
+}
+.skip-link:focus {
+	transform: none;
+	color: var(--ph-frost-ink);
+}
+
+
+/* ---------- Section scaffolding ---------- */
+.section {
+	padding-block: clamp(4rem, 8vw, 6.5rem);
+	position: relative;
+}
+.section-head {
+	display: grid;
+	gap: 1rem;
+	max-width: 44rem;
+	margin-bottom: clamp(2.25rem, 5vw, 3.5rem);
+}
+.eyebrow {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.625rem;
+	font: 500 0.8125rem/1 var(--ph-font-mono);
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--ph-frost);
+}
+.eyebrow kbd {
+	letter-spacing: 0;
+	text-transform: none;
+	color: var(--ph-text);
+}
+.h-xl {
+	font-size: clamp(2.75rem, 8.4vw, 6.5rem);
+	line-height: 0.95;
+	letter-spacing: -0.035em;
+	font-weight: 750;
+}
+.h-l {
+	font-size: clamp(2.125rem, 5vw, 3.75rem);
+	letter-spacing: -0.03em;
+}
+.h-m {
+	font-size: clamp(1.5rem, 2.6vw, 2rem);
+}
+.h-s {
+	font-size: 1.25rem;
+	letter-spacing: -0.01em;
+}
+.lede {
+	font-size: clamp(1.125rem, 1.8vw, 1.3125rem);
+	line-height: 1.55;
+	color: var(--ph-text-2);
+	max-width: 40rem;
+}
+.muted {
+	color: var(--ph-muted);
+}
+
+/* ---------- Buttons ---------- */
+.btn {
+	--btn-bg: var(--ph-surface-2);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.5rem;
+	min-height: 3rem;
+	padding: 0.75rem 1.25rem;
+	border: 1px solid var(--ph-line);
+	border-radius: var(--ph-radius);
+	background: var(--btn-bg);
+	color: var(--ph-text);
+	font: 600 1rem/1 var(--ph-font-body);
+	text-decoration: none;
+	cursor: pointer;
+	transition:
+		transform var(--ph-dur-fast) var(--ph-ease-out),
+		background-color var(--ph-dur-fast) ease,
+		border-color var(--ph-dur-fast) ease,
+		box-shadow var(--ph-dur) ease;
+}
+.btn:hover {
+	color: var(--ph-text);
+	border-color: var(--ph-line-strong);
+	background: var(--ph-surface-3);
+	transform: translateY(-2px);
+}
+.btn:active {
+	transform: translateY(0) scale(0.98);
+}
+.btn-primary {
+	background: var(--ph-frost);
+	border-color: var(--ph-frost);
+	color: var(--ph-frost-ink);
+	box-shadow: 0 8px 24px -10px rgba(136, 192, 208, 0.55);
+}
+.btn-primary:hover {
+	background: var(--ph-text);
+	border-color: var(--ph-text);
+	color: var(--ph-frost-ink);
+	box-shadow: 0 14px 30px -12px rgba(136, 192, 208, 0.7);
+}
+.btn svg {
+	width: 1.125rem;
+	height: 1.125rem;
+	transition: transform var(--ph-dur) var(--ph-ease-out);
+}
+.btn:hover svg.arrow {
+	transform: translateX(3px);
+}
+
+.hero-ctas {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+	gap: 0.75rem;
+}
+
+/* ---------- Status pills ---------- */
+.pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+	padding: 0.25rem 0.625rem;
+	border-radius: 999px;
+	border: 1px solid var(--ph-line);
+	font: 500 0.75rem/1.3 var(--ph-font-mono);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--ph-text-2);
+	background: var(--ph-surface);
+	white-space: nowrap;
+}
+.pill::before {
+	content: '';
+	width: 0.5rem;
+	height: 0.5rem;
+	border-radius: 50%;
+	border: 1.5px solid currentColor;
+}
+.pill-planned {
+	color: var(--ph-frost);
+	border-color: rgba(136, 192, 208, 0.35);
+	background: rgba(136, 192, 208, 0.06);
+}
+
+/* ---------- Screenshot frame ---------- */
+.shot {
+	position: relative;
+	border-radius: 12px;
+	overflow: hidden;
+	background: #1c1c1c;
+	box-shadow: var(--ph-shadow-window);
+	outline: 1px solid rgba(255, 255, 255, 0.08);
+	outline-offset: -1px;
+}
+.shot img {
+	width: 100%;
+	aspect-ratio: 16 / 10;
+	object-fit: cover;
+}
+.shot::after {
+	/* a soft sheen on the glass */
+	content: '';
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	pointer-events: none;
+	background: linear-gradient(160deg, rgba(255, 255, 255, 0.05), transparent 38%);
+}
+
+/* A shot that opens its full-size image: a "Full size" tag in the corner, always
+   there on a touch screen and shown on hover or focus where there's a pointer */
+a.shot-link {
+	display: block;
+	color: var(--ph-text);
+	text-decoration: none;
+}
+a.shot-link:focus-visible {
+	outline: 2px solid var(--ph-frost);
+	outline-offset: 3px;
+}
+.shot-zoom {
+	position: absolute;
+	z-index: 1;
+	right: 0.5rem;
+	bottom: 0.5rem;
+	display: inline-flex;
+	align-items: center;
+	gap: 0.375rem;
+	padding: 0.3rem 0.6rem;
+	border: 1px solid rgba(255, 255, 255, 0.16);
+	border-radius: 999px;
+	background: rgba(22, 22, 22, 0.88);
+	font: 500 0.75rem/1.2 var(--ph-font-mono);
+	color: var(--ph-text);
+	transition: opacity var(--ph-dur-fast) ease;
+}
+@media (hover: hover) and (pointer: fine) {
+	.shot-zoom {
+		opacity: 0;
+	}
+	a.shot-link:hover .shot-zoom,
+	a.shot-link:focus-visible .shot-zoom {
+		opacity: 1;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.shot-zoom {
+		transition: none;
+	}
+}
+
+/* Animate on entry without hiding offscreen content from find or print. */
+@media (prefers-reduced-motion: no-preference) {
+	[data-enter],
+	[data-reveal].is-in:not(.is-done, :focus-within) {
+		animation: enter var(--ph-dur) var(--ph-ease-out) backwards;
+		animation-delay: calc(var(--i, 0) * 70ms);
+	}
+}
+@keyframes enter {
+	from {
+		opacity: 0;
+		transform: translateY(12px);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.btn,
+	.btn svg {
+		transition: none;
+	}
+	.btn:hover,
+	.btn:active,
+	.btn:hover svg.arrow {
+		transform: none;
+	}
+}
+
+/* ---------- Prose (Install page details) ---------- */
+.prose {
+	max-width: 44rem;
+}
+.prose > * + * {
+	margin-top: 1rem;
+}
+.prose ul {
+	padding-left: 1.25rem;
+}
+.prose li + li {
+	margin-top: 0.375rem;
+}
+.prose li::marker {
+	color: var(--ph-frost);
+}
+.prose strong {
+	color: var(--ph-text);
+	font-weight: 600;
+}
+
+/* ---------- Page hero (inner pages) ---------- */
+.page-hero {
+	padding-top: clamp(8rem, 16vw, 11rem);
+	padding-bottom: clamp(2.5rem, 6vw, 4.5rem);
+	position: relative;
+}
+.page-hero .h-xl {
+	max-width: 14ch;
+}
+.page-hero .lede {
+	margin-top: 1.5rem;
+}
+
+/* Grid children never grow past their track (long code lines scroll instead) */
+.remotes-grid > *,
+.stands-grid > *,
+.tour-grid > * {
+	min-width: 0;
+}
+
+/* ---------- The dusk scene (components/Dusk.astro) ----------
+   Drawn at 480 px and scaled up in whole pixels, so one 15 KB file serves every
+   screen. Each half shows its own side of the scene: on a narrow screen the
+   valley closes up and the mountains stay big instead of shrinking to fit. */
+.dusk {
+	--dusk-h: clamp(34rem, 52vw, 58rem);
+	position: absolute;
+	inset: 0 0 auto;
+	z-index: -2;
+	height: var(--dusk-h);
+	overflow: hidden;
+	pointer-events: none;
+}
+.dusk::after {
+	/* the scene settles into the page below it */
+	content: '';
+	position: absolute;
+	inset: auto 0 0;
+	height: 30%;
+	background: linear-gradient(transparent, var(--ph-bg));
+}
+.dusk-half {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	width: 50%;
+	background-image: var(--dusk);
+	background-repeat: no-repeat;
+	background-size: auto 100%;
+	image-rendering: pixelated;
+	animation: dusk-in var(--ph-dur) var(--ph-ease-out) both;
+}
+.dusk-l {
+	left: 0;
+	background-position: left top;
+}
+.dusk-r {
+	right: 0;
+	background-position: right top;
+}
+@keyframes dusk-in {
+	from {
+		opacity: 0;
+		transform: translateY(14px);
+	}
+}
+.dusk-meteor {
+	position: absolute;
+	top: 6%;
+	left: 22%;
+	width: 4px;
+	height: 4px;
+	background: var(--ph-yellow);
+	box-shadow:
+		4px -2px rgba(235, 203, 139, 0.8),
+		8px -4px rgba(235, 203, 139, 0.6),
+		12px -6px rgba(235, 203, 139, 0.4),
+		16px -8px rgba(235, 203, 139, 0.2);
+	opacity: 0;
+	animation: meteor 1300ms 1400ms ease-out both;
+}
+@keyframes meteor {
+	0% {
+		opacity: 0;
+		transform: translate(0, 0);
+	}
+	25% {
+		opacity: 1;
+	}
+	100% {
+		opacity: 0;
+		transform: translate(-120px, 60px);
+	}
+}
+@media (max-width: 40rem) {
+	.dusk-meteor {
+		left: 8%;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.dusk-half {
+		animation: none;
+	}
+	.dusk-meteor {
+		display: none;
+	}
+}

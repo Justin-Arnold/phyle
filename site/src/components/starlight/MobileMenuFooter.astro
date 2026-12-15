@@ -1,0 +1,20 @@
+---
+import NavLinks from '../NavLinks.astro';
+---
+
+<nav class="mobile-site-nav" aria-label="Site">
+	<NavLinks current="docs" />
+</nav>
+
+<style>
+	.mobile-site-nav {
+		border-top: 1px solid var(--ph-line-soft);
+		padding: 0.75rem 0 1rem;
+	}
+	.mobile-site-nav :global(.nav-links) {
+		flex-wrap: wrap;
+	}
+	.mobile-site-nav :global(.nav-source-text) {
+		display: inline;
+	}
+</style>

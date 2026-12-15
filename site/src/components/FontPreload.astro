@@ -1,0 +1,11 @@
+---
+// The three faces the first screen is set in, fetched with the page rather than
+// after the CSS, so they're usually in before the first paint and the text
+// doesn't change width under the reader (the header nav, the hero headline).
+// Vite gives these the same hashed files the @font-face rules point at.
+import bricolage from '@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-wght-normal.woff2?url';
+import plex400 from '@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2?url';
+import plex500 from '@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-500-normal.woff2?url';
+---
+
+{[bricolage, plex400, plex500].map((url) => <link rel="preload" href={url} as="font" type="font/woff2" crossorigin />)}

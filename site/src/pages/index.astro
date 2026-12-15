@@ -1,0 +1,209 @@
+---
+import Base from '../layouts/Base.astro';
+import Shot from '../components/Shot.astro';
+import Keys from '../components/Keys.astro';
+import CodeBlock from '../components/CodeBlock.astro';
+import { tour, kinds, addresses, extras } from '../data/home';
+import { cmd } from '../data/install';
+import { releases } from '../data/roadmap';
+import { href } from '../lib/url';
+import Dusk from '../components/Dusk.astro';
+import '../styles/home.css';
+
+const arrow = 'M5 12h14M13 6l6 6-6 6';
+const everyday = releases.find((r) => r.slug === 'v0-2')!;
+// Each tour step carries one of the palette's colours, as the app's tags do.
+const tourTint = ['frost', 'purple', 'green', 'yellow', 'frost'];
+---
+
+<Base
+	title="Phyle"
+	current="home"
+	description="Phyle is a dual-pane file manager for Linux. Your laptop, your NAS, a rented server, an S3 bucket and a USB drive, in the same two panes."
+>
+	<!-- ============ HERO ============ -->
+	<section class="hero" aria-labelledby="hero-title">
+		<Dusk />
+		<div class="hero-backdrop" aria-hidden="true"></div>
+		<div class="wrap hero-inner">
+			<p class="eyebrow hero-eyebrow">A dual-pane file manager for Linux</p>
+			<h1 id="hero-title" class="hero-title">Work on your files wherever they live.</h1>
+			<div class="hero-copy">
+				<div class="hero-say">
+					<p class="lede">
+						Open a local folder in one pane and a server, NAS or S3 bucket in the other. Move files between
+						them, open a file in your editor or queue a big copy and keep working.
+					</p>
+					<p class="hero-meta">0.1 released · Wayland and X11 · Nix · MIT</p>
+				</div>
+				<div class="hero-do">
+					<CodeBlock code={cmd.tryIt} title="Try Phyle without installing" />
+					<div class="hero-ctas">
+						<a class="btn btn-primary" href={href('/install/')}>
+							Install options
+							<svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={arrow}></path></svg>
+						</a>
+						<a class="btn" href={href('/docs/getting-started/')}>Getting started</a>
+					</div>
+				</div>
+			</div>
+		</div>
+		<div class="wrap hero-shot-wrap">
+			<div class="hero-shot">
+				<Shot name="panes" eager sizes="(min-width: 90rem) 82rem, calc(100vw - 1.25rem)" />
+			</div>
+		</div>
+	</section>
+
+	<!-- ============ TOUR ============ -->
+	<section class="section tour" aria-labelledby="tour-title">
+		<div class="wrap">
+			<div class="section-head" data-reveal>
+				<p class="eyebrow">What it does today</p>
+				<h2 id="tour-title" class="h-l">A file manager for files that live in more than one place.</h2>
+			</div>
+			<p class="tour-swipe" aria-hidden="true">Five steps. Swipe for the next one <span>→</span></p>
+			<div class="tour-grid" data-tour>
+				<ol class="tour-steps" role="list" aria-label="What Phyle does, in five steps">
+					{
+						tour.map((step, i) => (
+							<li class="tour-step" id={`tour-${step.id}`} data-step={i} data-reveal data-tint={tourTint[i]}>
+								<div class="tour-text">
+									<p class="tour-kicker">
+										<span class="tour-num mono">{String(i + 1).padStart(2, '0')}</span>
+										{step.keys.map((k) => (
+											<Keys keys={k} />
+										))}
+										<span>{step.kicker}</span>
+									</p>
+									<h3 class="h-m">{step.title}</h3>
+									<p class="tour-body">{step.body}</p>
+									<ul class="tour-points">
+										{step.points.map((pt) => (
+											<li>{pt}</li>
+										))}
+									</ul>
+								</div>
+								<div class="tour-inline-shot">
+									<Shot name={step.shot} sizes="auto, min(76rem, 100vw - 2.5rem)" />
+								</div>
+							</li>
+						))
+					}
+				</ol>
+				<div class="tour-stage" aria-hidden="true">
+					<div class="tour-stage-sticky">
+						<div class="tour-stage-frame">
+							{
+								tour.map((step, i) => (
+									<div class="tour-stage-shot" data-stage={i} data-active={i === 0 ? '' : undefined}>
+										<Shot name={step.shot} zoom={false} sizes="auto, min(1600px, 53rem, 160vh - 12rem, 50vw + 10rem)" />
+									</div>
+								))
+							}
+						</div>
+						<div class="tour-progress">
+							{tour.map((_, i) => <span class="tour-tick" data-tick={i} data-tint={tourTint[i]} data-active={i === 0 ? '' : undefined} />)}
+						</div>
+					</div>
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<!-- ============ REMOTES ============ -->
+	<section class="section remotes" aria-labelledby="remotes-title">
+		<div class="wrap remotes-grid">
+			<div class="remotes-intro">
+				<div class="section-head" data-reveal>
+					<p class="eyebrow">Remote storage</p>
+					<h2 id="remotes-title" class="h-l">Seven kinds of storage. One way to browse them.</h2>
+					<p class="lede">
+						Press the + on Remote Storage, pick a kind or paste an address, and Phyle checks the connection and
+						keeps it in the sidebar under a name you choose.
+					</p>
+				</div>
+				<div class="address" data-reveal aria-hidden="true">
+					<span class="address-label">Server Address</span>
+					<span class="address-field mono">
+						<span class="address-text" data-addresses={JSON.stringify(addresses)}>smb://nas/share</span><span class="address-caret"></span>
+					</span>
+				</div>
+			</div>
+			<div class="remotes-side">
+				<ul class="kinds" role="list">
+					{
+						kinds.map((k, i) => (
+							<li class="kind" data-reveal style={`--i:${i}`} data-spot>
+								<h3 class="kind-name">{k.name}</h3>
+								<p>{k.detail}</p>
+							</li>
+						))
+					}
+				</ul>
+				<ul class="trust" role="list">
+					<li data-reveal>
+						<strong>Passwords and keys go to your desktop keyring</strong>, never into Phyle’s database.
+					</li>
+					<li data-reveal>
+						<strong>A new SFTP server shows its key’s fingerprint</strong> and asks before trusting it. A changed key is refused.
+					</li>
+					<li data-reveal>
+						<strong>Remote items have no Trash</strong>, so deleting one is permanent and Phyle always asks first.
+					</li>
+				</ul>
+				<p class="more-link" data-reveal>
+					<a href={href('/docs/remotes/')}>What each kind asks for <span aria-hidden="true">→</span></a>
+				</p>
+			</div>
+		</div>
+	</section>
+
+	<!-- ============ EXTRAS ============ -->
+	<section class="section extras" aria-labelledby="extras-title">
+		<div class="wrap">
+			<div class="section-head" data-reveal>
+				<p class="eyebrow">And the rest of the toolbox</p>
+				<h2 id="extras-title" class="h-l">The small things, done properly.</h2>
+			</div>
+			<ul class="extras-grid" role="list">
+				{
+					extras.map((x, i) => (
+						<li class="extra" data-reveal style={`--i:${i % 4}`}>
+							<h3 class="h-s">{x.title}</h3>
+							<p>{x.body}</p>
+						</li>
+					))
+				}
+			</ul>
+		</div>
+	</section>
+
+	<!-- ============ WHERE IT STANDS ============ -->
+	<section class="section stands" aria-labelledby="stands-title">
+		<div class="wrap stands-grid">
+			<div class="section-head" data-reveal>
+				<p class="eyebrow">Where it stands</p>
+				<h2 id="stands-title" class="h-l">I build Phyle to use myself, every day.</h2>
+				<p class="lede">It runs well on NixOS with Hyprland. The rest of Linux is best effort.</p>
+				<p class="lede">
+					For {everyday.version}, I’m planning a sidebar you can rearrange and a way to add favourites with a right-click.
+				</p>
+				<p class="more-link">
+					<a href={href(`/roadmap/#${everyday.slug}`)}>See what’s planned for {everyday.version} <span aria-hidden="true">→</span></a>
+				</p>
+			</div>
+			<dl class="facts" data-reveal>
+				<div><dt>Version</dt><dd>0.1.1, MIT</dd></div>
+				<div><dt>Runs on</dt><dd>Linux, on Wayland and X11 through GTK</dd></div>
+				<div><dt>Built for</dt><dd>x86_64 and aarch64 in the Nix flake. Only x86_64 has been run</dd></div>
+				<div><dt>Installs with</dt><dd>Nix today. Packages for other distributions are planned for 1.0</dd></div>
+				<div><dt>Language</dt><dd>English only, for now</dd></div>
+			</dl>
+		</div>
+	</section>
+</Base>
+
+<script>
+	import '../scripts/home.ts';
+</script>

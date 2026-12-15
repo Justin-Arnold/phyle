@@ -1,0 +1,93 @@
+---
+import Base from '../layouts/Base.astro';
+import CodeBlock from '../components/CodeBlock.astro';
+import { cmd, snippet, comingPackages } from '../data/install';
+import { href } from '../lib/url';
+import '../styles/install.css';
+---
+
+<Base
+	title="Install"
+	current="install"
+	description="Install Phyle with Nix: as a flake input on NixOS or Home Manager, or into your profile on any Linux with Nix. Packages for other distributions are planned for 1.0."
+>
+	<section class="page-hero install-hero">
+		<div class="wrap">
+			<p class="eyebrow" data-enter>Install</p>
+			<h1 class="h-xl" data-enter style="--i:1">Install Phyle</h1>
+			<p class="lede" data-enter style="--i:2">
+				Version 0.1.1 runs on Linux and installs with Nix today. The first time, Nix builds it from source, which
+				takes several minutes. Later runs are instant.
+			</p>
+		</div>
+	</section>
+
+	<div class="wrap install-main">
+		<section class="way way-nixos" id="nixos" aria-labelledby="nixos-title" data-enter style="--i:3">
+			<header class="way-head">
+				<span class="way-n mono" aria-hidden="true">1</span>
+				<div>
+					<h2 id="nixos-title" class="h-m">NixOS or Home Manager</h2>
+					<p>Add Phyle’s flake as an input, then its package. There’s no module to set up: it’s a package.</p>
+				</div>
+			</header>
+			<CodeBlock code={snippet.flakeInput} lang="nix" title="flake.nix" />
+			<p class="way-then">Then add the package where you keep yours, and rebuild:</p>
+			<div class="way-pair">
+				<div>
+					<p class="way-label">On NixOS <span>(pass <code>inputs</code> through <code>specialArgs</code>)</span></p>
+					<CodeBlock code={snippet.nixosPackage} lang="nix" title="a NixOS module" />
+				</div>
+				<div>
+					<p class="way-label">With Home Manager</p>
+					<CodeBlock code={snippet.homeManager} lang="nix" title="a Home Manager module" />
+				</div>
+			</div>
+		</section>
+
+		<section class="way way-profile" id="profile" aria-labelledby="profile-title" data-reveal>
+			<header class="way-head">
+				<span class="way-n mono" aria-hidden="true">2</span>
+				<div>
+					<h2 id="profile-title" class="h-m">Any Linux with Nix</h2>
+					<p>Add Phyle to your Nix profile. It stays there, with its menu entry and icon.</p>
+				</div>
+			</header>
+			<CodeBlock code={cmd.install} variant="lg" />
+			<p class="way-then">Then open Phyle from your app menu, or run <code>phyle</code>.</p>
+		</section>
+
+		<section class="try" id="try" aria-labelledby="try-title" data-reveal>
+			<div>
+				<h2 id="try-title" class="h-s">Only want a look?</h2>
+				<p>This runs Phyle once and installs nothing.</p>
+			</div>
+			<CodeBlock code={cmd.tryIt} title="Try it" variant="try" />
+		</section>
+
+		<p class="install-more" data-reveal>
+			Flakes not turned on, updating, removing, and what your system needs:{" "}
+			<a href={href('/docs/install/')}>Install, in full <span aria-hidden="true">→</span></a>
+		</p>
+
+		<section class="coming" id="coming" aria-labelledby="coming-title" data-reveal>
+			<h2 id="coming-title" class="h-m">Packages planned for 1.0</h2>
+			<p>
+				Until then Phyle is Nix only. These start with <a href={href('/roadmap/#v1-0')}>the 1.0 release</a>, along with
+				GitHub Releases. None of them can be installed yet.
+			</p>
+			<ul class="coming-list" role="list">
+				{
+					comingPackages.map((p) => (
+						<li>
+							<span class="coming-distro">{p.distro}</span>
+							<span class="coming-pkg">{p.pkg}</span>
+							<span class="pill pill-planned">From 1.0</span>
+						</li>
+					))
+				}
+			</ul>
+			<p class="coming-not"><strong>Not Flathub.</strong> Its sandbox gets in the way of sudo, terminals and custom tools.</p>
+		</section>
+	</div>
+</Base>

@@ -1,0 +1,11 @@
+---
+// The dusk: a pixel-art scene in the app's palette (src/assets/dusk.png, from
+// art/dusk.png by scripts/dusk.mjs). The shooting star crosses once on load.
+import dusk from '../assets/dusk.png';
+---
+
+<div class="dusk" aria-hidden="true" style={`--dusk: url(${dusk.src})`}>
+	<span class="dusk-half dusk-l"></span>
+	<span class="dusk-half dusk-r"></span>
+	<span class="dusk-meteor"></span>
+</div>

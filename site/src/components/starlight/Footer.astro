@@ -1,0 +1,41 @@
+---
+import { href } from '../../lib/url';
+import Default from '@astrojs/starlight/components/Footer.astro';
+import { SOURCE_URL } from '../../data/nav';
+---
+
+<Default />
+<div class="docs-foot">
+	<span>Phyle 0.1.1 · MIT License</span>
+	<span class="docs-foot-links">
+		<a href={href('/install/')}>Install</a>
+		<a href={href('/roadmap/')}>Roadmap</a>
+		<a href={SOURCE_URL}>Source</a>
+	</span>
+</div>
+
+<style>
+	.docs-foot {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: 0.75rem 1.5rem;
+		margin-top: 2.5rem;
+		padding-top: 1.25rem;
+		border-top: 1px solid var(--ph-line-soft);
+		font-size: 0.8125rem;
+		color: var(--ph-muted);
+	}
+	.docs-foot-links {
+		display: flex;
+		gap: 1.25rem;
+	}
+	.docs-foot a {
+		color: var(--ph-text-2);
+		text-decoration: none;
+	}
+	.docs-foot a:hover {
+		color: var(--ph-frost);
+		text-decoration: underline;
+	}
+</style>

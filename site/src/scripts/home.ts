@@ -1,0 +1,61 @@
+const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+
+// ---- Tour: the pinned screenshot follows the step you're reading ----
+const tour = document.querySelector<HTMLElement>('[data-tour]');
+if (tour && 'IntersectionObserver' in window) {
+	tour.classList.add('is-enhanced');
+	const steps = [...tour.querySelectorAll<HTMLElement>('[data-step]')];
+	const stage = [...tour.querySelectorAll<HTMLElement>('[data-stage]')];
+	const ticks = [...tour.querySelectorAll<HTMLElement>('[data-tick]')];
+	let current = 0;
+	const setActive = (i: number) => {
+		if (i === current) return;
+		current = i;
+		stage.forEach((el, j) => el.toggleAttribute('data-active', j === i));
+		ticks.forEach((el, j) => el.toggleAttribute('data-active', j === i));
+		steps.forEach((el, j) => el.toggleAttribute('data-current', j === i));
+	};
+	steps[0]?.toggleAttribute('data-current', true);
+	const io = new IntersectionObserver(
+		(entries) => {
+			for (const e of entries) {
+				if (e.isIntersecting) setActive(Number((e.target as HTMLElement).dataset.step));
+			}
+		},
+		{ rootMargin: '-45% 0px -45% 0px' },
+	);
+	steps.forEach((s) => io.observe(s));
+}
+
+// ---- Server Address: types each kind of address once, then rests on the first.
+const addr = document.querySelector<HTMLElement>('[data-addresses]');
+if (addr && !reduce.matches && 'IntersectionObserver' in window) {
+	const list: string[] = JSON.parse(addr.dataset.addresses || '[]');
+	const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+	const erase = async () => {
+		const text = addr.textContent || '';
+		for (let n = text.length; n >= 0; n--) {
+			addr.textContent = text.slice(0, n);
+			await sleep(28);
+		}
+	};
+	const type = async (next: string) => {
+		for (let n = 1; n <= next.length; n++) {
+			addr.textContent = next.slice(0, n);
+			await sleep(70);
+		}
+	};
+	const io = new IntersectionObserver(async ([e]) => {
+		if (!e.isIntersecting) return;
+		io.disconnect();
+		// one pass through the list, back to where it started, then still
+		for (const next of [...list.slice(1), list[0]]) {
+			if (reduce.matches) break;
+			await sleep(1400);
+			await erase();
+			await type(next);
+		}
+		addr.textContent = list[0];
+	});
+	io.observe(addr);
+}

@@ -1,0 +1,610 @@
+/* ================= HERO ================= */
+.hero {
+	position: relative;
+	padding-top: clamp(7rem, 13vw, 10.5rem);
+	isolation: isolate;
+	/* the headline is drawn wider in the fallback font, for the moment before
+	   the display font loads: it mustn't make a phone scroll sideways */
+	overflow-x: clip;
+}
+
+.hero-backdrop {
+	position: absolute;
+	inset: 0 0 20%;
+	z-index: -1;
+	background-image:
+		linear-gradient(to right, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+		linear-gradient(to bottom, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+	background-size: 64px 64px;
+	background-position: center top;
+	mask-image: radial-gradient(ellipse 70% 60% at 50% 20%, #000 20%, transparent 75%);
+	-webkit-mask-image: radial-gradient(ellipse 70% 60% at 50% 20%, #000 20%, transparent 75%);
+}
+.hero-eyebrow {
+	display: flex;
+	color: var(--ph-text-2);
+	text-shadow:
+		0 0 6px var(--ph-bg),
+		0 0 12px var(--ph-bg);
+	text-transform: none;
+	letter-spacing: 0.02em;
+	font-size: 0.875rem;
+	justify-content: center;
+	text-align: center;
+}
+
+.hero-title {
+	margin-top: clamp(1.25rem, 3vw, 2rem);
+	font-size: clamp(2rem, 5vw, 4.125rem);
+	line-height: 1.02;
+	text-align: center;
+	letter-spacing: -0.045em;
+	font-weight: 800;
+	/* a dark halo keeps the words clear of the snow on the peaks */
+	text-shadow:
+		0 0 0.12em rgba(28, 28, 28, 0.9),
+		0 0.04em 0.3em rgba(28, 28, 28, 0.7);
+}
+@keyframes hero-rise {
+	from {
+		opacity: 0;
+		transform: translateY(18px);
+	}
+}
+.hero-copy {
+	display: grid;
+	gap: 2rem;
+	margin-top: clamp(2rem, 5vw, 3.5rem);
+	animation: hero-rise var(--ph-dur) var(--ph-ease-out) 140ms both;
+}
+.hero-say {
+	display: grid;
+	gap: 1.25rem;
+	align-content: start;
+}
+.hero-say .lede {
+	color: var(--ph-text-2);
+	text-shadow: 0 1px 12px rgba(28, 28, 28, 0.95);
+}
+.hero-do {
+	min-width: 0;
+	grid-template-columns: minmax(0, 1fr);
+	display: grid;
+	gap: 1rem;
+	align-content: start;
+}
+.hero-do .codeblock-title {
+	white-space: normal;
+	text-wrap: balance;
+}
+.hero-do .codeblock {
+	margin: 0;
+	box-shadow: 0 24px 48px -24px rgba(0, 0, 0, 0.9);
+}
+@media (min-width: 60rem) {
+	.hero-copy {
+		grid-template-columns: minmax(0, 38rem) minmax(0, 27rem);
+		justify-content: space-between;
+		align-items: start;
+	}
+}
+.hero-meta {
+	text-wrap: balance;
+	font: 500 0.8125rem/1.5 var(--ph-font-mono);
+	color: var(--ph-text-2);
+	letter-spacing: 0.02em;
+}
+
+.hero-shot-wrap {
+	width: min(100% - 1.25rem, 82rem);
+	margin-top: clamp(2.5rem, 6vw, 4.5rem);
+}
+.hero-shot {
+	position: relative;
+	transform-origin: 50% 0%;
+	animation: shot-in var(--ph-dur) var(--ph-ease-out) 280ms both;
+}
+.hero-shot::before {
+	content: '';
+	position: absolute;
+	inset: 8% 6% -6%;
+	z-index: -1;
+	background: radial-gradient(ellipse at 50% 40%, rgba(136, 192, 208, 0.13), transparent 70%);
+	filter: blur(40px);
+}
+@keyframes shot-in {
+	from {
+		opacity: 0;
+		transform: translateY(18px) scale(0.985);
+	}
+}
+@media (max-width: 48rem) {
+	.hero-do .codeblock-bar {
+		gap: 0.5rem;
+		padding-left: 0.75rem;
+	}
+	.hero-do .codeblock-title {
+		font-size: 0.75rem;
+	}
+	.hero .dusk {
+		top: 2rem;
+		--dusk-h: 27rem;
+	}
+	.hero-title {
+		font-size: clamp(1.875rem, 10vw, 4rem);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.hero-copy,
+	.hero-shot {
+		animation: none;
+	}
+}
+
+/* ================= TOUR ================= */
+/* each step carries one of the palette's colours, sparingly: its kicker and its tick */
+[data-tint='frost'] {
+	--tint: var(--ph-frost);
+}
+[data-tint='purple'] {
+	--tint: var(--ph-purple);
+}
+[data-tint='green'] {
+	--tint: var(--ph-green);
+}
+[data-tint='yellow'] {
+	--tint: var(--ph-yellow);
+}
+
+.tour-steps {
+	display: grid;
+	gap: clamp(4rem, 9vw, 6rem);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.tour-text {
+	max-width: 34rem;
+}
+.tour-kicker {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+	margin-bottom: 1rem;
+	font: 500 0.8125rem/1 var(--ph-font-mono);
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--tint, var(--ph-frost));
+}
+.tour-num {
+	color: var(--ph-muted);
+	margin-right: 0.25rem;
+}
+.tour-body {
+	margin-top: 1rem;
+	color: var(--ph-text-2);
+}
+.tour-points {
+	display: grid;
+	gap: 0.625rem;
+	margin: 1.5rem 0 0;
+	padding: 0;
+	list-style: none;
+	font-size: 0.9688rem;
+	color: var(--ph-text-2);
+}
+.tour-points li {
+	position: relative;
+	padding-left: 1.5rem;
+}
+.tour-points li::before {
+	content: '';
+	position: absolute;
+	left: 0;
+	top: 0.55em;
+	width: 10px;
+	height: 8px;
+	border: 1.5px solid var(--tint, var(--ph-frost));
+	border-radius: 2px;
+	background: linear-gradient(90deg, var(--tint, var(--ph-frost)) 45%, transparent 45%);
+}
+.tour-inline-shot {
+	margin-top: 2rem;
+}
+.tour-stage {
+	display: none;
+}
+
+@media (min-width: 64rem) and (min-height: 24rem) {
+	html.js .tour-grid.is-enhanced {
+		--tour-gap: clamp(2.5rem, 5vw, 5rem);
+		display: grid;
+		grid-template-columns: minmax(18rem, 0.7fr) 1.45fr;
+		gap: var(--tour-gap);
+	}
+	html.js .is-enhanced .tour-steps {
+		gap: 0;
+	}
+	html.js .is-enhanced .tour-step {
+		min-height: 78vh;
+		display: flex;
+		align-items: center;
+	}
+	/* The first step starts level with the top of the window, right under the heading. */
+	html.js .is-enhanced .tour-step:first-child {
+		align-items: flex-start;
+	}
+	html.js .is-enhanced .tour-step:last-child {
+		min-height: 100svh;
+	}
+	html.js .is-enhanced .tour-inline-shot {
+		display: none;
+	}
+	/* The steps you aren't reading step back, but stay readable (AA): they go
+	   to the muted grey instead of fading out. */
+	html.js .is-enhanced .tour-step:not([data-current]) :is(.tour-text h3, .tour-body, .tour-points, .tour-kicker) {
+		color: var(--ph-muted);
+	}
+	html.js .is-enhanced .tour-step:not([data-current]) .tour-points li::before {
+		border-color: var(--ph-line-strong);
+		background: none;
+	}
+	html.js .is-enhanced .tour-text :is(h3, .tour-body, .tour-points, .tour-kicker) {
+		transition: color var(--ph-dur-fast) ease;
+	}
+	html.js .is-enhanced .tour-stage {
+		display: block;
+		/* Extend at most one column gap past the wrap, leaving 1.5rem at the viewport edge. */
+		margin-right: clamp(-1 * var(--tour-gap), (76rem - 100vw) / 2 + 1.5rem, 0px);
+		container-type: inline-size;
+	}
+	.tour-stage-sticky {
+		/* Leave 4rem for the header, 1rem either side and 1.5rem for progress.
+		   At 16:10 the remaining height sets a second limit on image width. */
+		--frame-w: min(100cqw, 1600px, (100svh - 7.5rem) * 1.6);
+		--stage-h: calc(var(--frame-w) / 1.6 + 1.25rem + 3px);
+		position: sticky;
+		/* Pinned, the window sits in the middle of the space under the header.
+		   It's only as tall as the picture, so it starts right under the heading
+		   instead of half a screen down. The bottom margin keeps it pinned as long
+		   as it was before. */
+		top: calc(50svh + 2rem - var(--stage-h) / 2);
+		margin-bottom: calc(50svh - 3rem - var(--stage-h) / 2);
+		width: var(--frame-w);
+		margin-inline: auto;
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
+	}
+	.tour-stage-frame {
+		position: relative;
+		aspect-ratio: 16 / 10;
+	}
+	.tour-stage-shot {
+		position: absolute;
+		inset: 0;
+		opacity: 0;
+		transition: opacity var(--ph-dur) var(--ph-ease-out);
+	}
+	.tour-stage-shot[data-active] {
+		opacity: 1;
+	}
+	.tour-stage-shot .shot {
+		box-shadow: none;
+	}
+	.tour-stage-frame::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		border-radius: 12px;
+		box-shadow: var(--ph-shadow-window);
+	}
+	.tour-progress {
+		display: flex;
+		gap: 0.5rem;
+		margin-top: 1.25rem;
+	}
+	.tour-tick {
+		height: 3px;
+		flex: 1;
+		border-radius: 3px;
+		background: var(--ph-line);
+		transition: background-color var(--ph-dur-fast) ease;
+	}
+	.tour-tick[data-active] {
+		background: var(--tint);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.tour-stage-shot,
+	.tour-stage-shot[data-active],
+	.tour-tick {
+		transition: none !important;
+	}
+	html.js .is-enhanced .tour-text :is(h3, .tour-body, .tour-points, .tour-kicker) {
+		transition: none;
+	}
+}
+
+/* ================= REMOTES ================= */
+.remotes-grid {
+	display: grid;
+	gap: 3rem;
+}
+@media (min-width: 64rem) {
+	.remotes-grid {
+		grid-template-columns: 1fr 1.05fr;
+		gap: 4.5rem;
+		align-items: start;
+	}
+}
+.address {
+	display: grid;
+	gap: 0.5rem;
+	max-width: 28rem;
+	padding: 1rem;
+	border: 1px solid var(--ph-line);
+	border-radius: var(--ph-radius);
+	background: var(--ph-surface-2);
+	box-shadow: 0 20px 40px -24px rgba(0, 0, 0, 0.8);
+}
+.address-label {
+	font-size: 0.8125rem;
+	color: var(--ph-muted);
+}
+.address-field {
+	display: flex;
+	align-items: center;
+	min-height: 2.75rem;
+	padding: 0 0.875rem;
+	border: 1px solid var(--ph-frost);
+	border-radius: 8px;
+	background: var(--ph-bg);
+	color: var(--ph-text);
+	font-size: 1rem;
+	box-shadow: 0 0 0 3px rgba(136, 192, 208, 0.15);
+}
+.address-caret {
+	width: 2px;
+	height: 1.2em;
+	margin-left: 2px;
+	background: var(--ph-frost);
+}
+.trust {
+	display: grid;
+	gap: 1rem;
+	margin-top: 2.5rem;
+}
+.trust li {
+	position: relative;
+	padding-left: 2rem;
+	font-size: 0.9688rem;
+}
+.trust li::before {
+	content: '';
+	position: absolute;
+	left: 0;
+	top: 0.2em;
+	width: 1.125rem;
+	height: 1.125rem;
+	border-radius: 50%;
+	background: rgba(136, 192, 208, 0.14)
+		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2388c0d0' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12.5l4 4 8-9'/%3E%3C/svg%3E")
+		center / 70% no-repeat;
+}
+.trust strong {
+	color: var(--ph-text);
+	font-weight: 600;
+}
+.kinds {
+	display: grid;
+	gap: 0.75rem;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+}
+.kind {
+	--mx: 50%;
+	--my: 0%;
+	position: relative;
+	padding: 1.375rem 1.375rem 1.5rem;
+	border: 1px solid var(--ph-line-soft);
+	border-radius: var(--ph-radius);
+	background:
+		radial-gradient(300px circle at var(--mx) var(--my), rgba(136, 192, 208, 0.07), transparent 60%),
+		var(--ph-surface);
+	font-size: 0.9375rem;
+	transition: border-color var(--ph-dur) ease;
+}
+.kind:hover {
+	border-color: var(--ph-line);
+}
+.kind:first-child {
+	grid-column: 1 / -1;
+}
+.kind-name {
+	margin-bottom: 0.4rem;
+	font-size: 1.25rem;
+	letter-spacing: -0.01em;
+}
+
+/* ================= EXTRAS ================= */
+.extras-grid {
+	display: grid;
+	gap: 2.25rem 2rem;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+}
+.extra {
+	padding-top: 1.25rem;
+	border-top: 1px solid var(--ph-line);
+	font-size: 0.9688rem;
+}
+.extra h3 {
+	margin-bottom: 0.5rem;
+}
+@media (max-width: 40rem) {
+	/* on a phone, the names of the tools are enough: the docs have the rest */
+	.extras-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 0;
+	}
+	.extra {
+		padding: 0.875rem 0;
+	}
+	.extra h3 {
+		margin: 0;
+		font-size: 1.0625rem;
+	}
+	.extra p {
+		display: none;
+	}
+}
+
+/* ================= WHERE IT STANDS ================= */
+.stands-grid {
+	display: grid;
+	gap: 2.5rem;
+}
+@media (min-width: 60rem) {
+	.stands-grid {
+		grid-template-columns: 1fr 1fr;
+		gap: 4rem;
+		align-items: start;
+	}
+}
+.facts {
+	margin: 0;
+	border-top: 1px solid var(--ph-line);
+}
+.facts div {
+	display: grid;
+	grid-template-columns: 8.5rem 1fr;
+	gap: 1rem;
+	padding: 1rem 0;
+	border-bottom: 1px solid var(--ph-line-soft);
+}
+.facts dt {
+	font: 500 0.8125rem/1.6 var(--ph-font-mono);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--ph-muted);
+}
+.facts dd {
+	margin: 0;
+	color: var(--ph-text);
+}
+@media (max-width: 30rem) {
+	.facts div {
+		grid-template-columns: 1fr;
+		gap: 0.25rem;
+	}
+}
+
+.more-link {
+	margin-top: 1.5rem;
+	font-weight: 500;
+}
+
+/* On phones the tour swipes horizontally and storage becomes a compact list. */
+.tour-swipe {
+	display: none;
+}
+@media (max-width: 63.99rem) {
+	/* the hero already shows this window, a screen above */
+	.tour-step:first-child .tour-inline-shot {
+		display: none;
+	}
+}
+@media (max-width: 40rem) {
+	.tour-swipe {
+		display: block;
+		margin: -1rem 0 1rem;
+		font: 500 0.8125rem/1.4 var(--ph-font-mono);
+		color: var(--ph-muted);
+	}
+	.tour-swipe span {
+		color: var(--ph-frost);
+	}
+	.tour-steps {
+		align-items: start;
+		grid-auto-flow: column;
+		grid-auto-columns: 86%;
+		gap: 0.75rem;
+		margin-inline: -1.25rem;
+		padding: 0.25rem 1.25rem 1rem;
+		overflow-x: auto;
+		overscroll-behavior-x: contain;
+		scroll-snap-type: x mandatory;
+		scroll-padding-inline: 1.25rem;
+		scrollbar-width: thin;
+		scrollbar-color: var(--ph-line-strong) transparent;
+	}
+	.tour-step {
+		display: flex;
+		flex-direction: column;
+		padding: 1.25rem;
+		border: 1px solid var(--ph-line);
+		border-radius: var(--ph-radius-l);
+		background: var(--ph-surface);
+		box-shadow: inset 0 2px 0 var(--tint);
+		scroll-snap-align: start;
+	}
+	/* the steps sit side by side, so they don't wait to scroll into view */
+	.tour-steps .tour-step[data-reveal].is-in {
+		animation: none;
+	}
+	.tour-step .h-m {
+		font-size: 1.375rem;
+	}
+	.tour-body {
+		font-size: 0.9375rem;
+	}
+	.tour-points {
+		display: none;
+	}
+	.tour-inline-shot {
+		margin-top: auto;
+		padding-top: 1.25rem;
+	}
+
+	/* the storage kinds by name, two to a row, as "The small things" does */
+	.kinds {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 0 1rem;
+	}
+	.kind {
+		padding: 0.75rem 0;
+		border: 0;
+		border-top: 1px solid var(--ph-line);
+		border-radius: 0;
+		background: none;
+	}
+	.kind-name {
+		margin: 0;
+		font-size: 1.0625rem;
+	}
+	.kind p {
+		display: none;
+	}
+	.remotes-grid {
+		gap: 2rem;
+	}
+	.trust {
+		margin-top: 1.75rem;
+	}
+
+	/* the hero's line under the lede already says what runs where and how it
+	   installs, so the table of facts waits for a bigger screen */
+	.facts {
+		display: none;
+	}
+	.stands-grid .section-head {
+		margin-bottom: 0;
+	}
+	/* less air between sections than on a desktop */
+	.section {
+		padding-block: 3rem;
+	}
+	.section-head {
+		margin-bottom: 1.75rem;
+	}
+}

@@ -1,0 +1,124 @@
+---
+title: Install, in full
+description: Every way to install Phyle today, with Nix, on NixOS, with Home Manager or on any Linux with Nix, and the packages that come with 1.0.
+---
+
+import CodeBlock from '../../../components/CodeBlock.astro';
+import { cmd, snippet } from '../../../data/install';
+
+Phyle installs with Nix today, in one of two ways:
+
+1. **On NixOS or with Home Manager**, as a flake input, so it's part of your configuration.
+2. **On any Linux with Nix**, in your Nix profile.
+
+Packages for other distributions [come with 1.0](#from-10-packages).
+
+There is no binary cache, so Nix builds Phyle from source the first time, which takes several minutes. Later runs are instant. Everything on this page was checked on Nix 2.35, with the flake at 0.1.1.
+
+## On NixOS or with Home Manager
+
+There is no NixOS or Home Manager module: you add the package.
+
+### Add the flake input
+
+In your `flake.nix`, add Phyle as an input:
+
+<CodeBlock code={snippet.flakeInput} lang="nix" title="flake.nix" />
+
+### Add the package on NixOS
+
+In a NixOS module, add Phyle's package to the system's. Pass `inputs` through `specialArgs` so the module can see it:
+
+<CodeBlock code={snippet.nixosPackage} lang="nix" title="a NixOS module" />
+
+### Or add it with Home Manager
+
+The same package, in `home.packages`:
+
+<CodeBlock code={snippet.homeManager} lang="nix" title="a Home Manager module" />
+
+Then rebuild, and Phyle is in your app menu.
+
+### Optional extras on NixOS
+
+Two more lines you may want. One makes Phyle the default file manager:
+
+<CodeBlock code={snippet.nixosDefault} lang="nix" title="a NixOS module" />
+
+The other lets the sidebar's Network section find servers: it finds them by mDNS, and the firewall drops the replies without it.
+
+<CodeBlock code={snippet.nixosFirewall} lang="nix" title="a NixOS module" />
+
+### Update a flake install
+
+Update the input, then rebuild:
+
+<CodeBlock code={cmd.flakeUpdate} />
+
+## On any Linux with Nix
+
+Phyle stays in your profile, with its menu entry and icon:
+
+<CodeBlock code={cmd.install} />
+
+On Nix before the `add` rename, the same command is `nix profile install`. Newer Nix still accepts `install`, with a warning:
+
+<CodeBlock code={cmd.installOlderNix} />
+
+### Update it
+
+<CodeBlock code={cmd.upgrade} />
+
+### Remove it
+
+<CodeBlock code={cmd.remove} />
+
+## Try it without installing
+
+This runs Phyle once and installs nothing. It's for having a look; to keep Phyle, install it in one of the two ways above.
+
+<CodeBlock code={cmd.tryIt} title="Try it" variant="try" />
+
+## If flakes aren't turned on
+
+Add `--extra-experimental-features 'nix-command flakes'` after `nix`:
+
+<CodeBlock code={cmd.installFlakesOff} />
+
+Or turn them on for good, with this line in `~/.config/nix/nix.conf`:
+
+<CodeBlock code={snippet.nixConf} lang="conf" title="~/.config/nix/nix.conf" />
+
+## What you get
+
+- the `phyle` command;
+- a menu entry (`Phyle.desktop`) and the icon;
+- AppStream metadata;
+- the D-Bus service for "Show in folder".
+
+The package brings its own GStreamer plugins for video and audio previews.
+
+## What the system should have
+
+- **A Secret Service keyring**, to save passwords for remotes.
+- **`udisksctl`** (UDisks2), to mount and eject drives.
+- **`sudo`**, for the "try with sudo" fallback.
+
+## From 1.0: packages
+
+Packages and GitHub Releases start at 1.0. Until then, Phyle is Nix only, and none of these can be installed yet.
+
+| Distribution | Package | When |
+|---|---|---|
+| Debian and Ubuntu | a `.deb` | From 1.0 |
+| Fedora | an `.rpm` | From 1.0 |
+| Arch | `phyle-bin` on the AUR | From 1.0 |
+| Any distribution | an AppImage | From 1.0 |
+
+**Not Flathub.** Its sandbox gets in the way of sudo, terminals and custom tools.
+
+The [roadmap](/roadmap/#v1-0) has what else 1.0 brings.
+
+## Building from source
+
+A development build isn't an install. It's for people working on Phyle, and it has [its own page](/docs/building-from-source/).

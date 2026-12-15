@@ -1,0 +1,437 @@
+/* The docs, themed to match the rest of the site. */
+@import './tokens.css';
+@import './codeblock.css';
+@import './chrome.css';
+
+:root,
+:root[data-theme='dark'],
+:root[data-theme='light'] {
+	color-scheme: dark;
+	--sl-font: var(--ph-font-body);
+	--sl-font-mono: var(--ph-font-mono);
+
+	--sl-color-accent-low: #26353a;
+	--sl-color-accent: #88c0d0;
+	--sl-color-accent-high: #c6e2ea;
+
+	--sl-color-white: #eceff4;
+	--sl-color-gray-1: #d8dee9;
+	--sl-color-gray-2: #c9ced8;
+	--sl-color-gray-3: #a2a2a2;
+	--sl-color-gray-4: #6e6e6e;
+	--sl-color-gray-5: #424242;
+	--sl-color-gray-6: #2d2d2d;
+	--sl-color-black: #1c1c1c;
+
+	--sl-color-bg: #1c1c1c;
+	--sl-color-bg-nav: #1c1c1c;
+	--sl-color-bg-sidebar: #181818;
+	--sl-color-bg-inline-code: #2d2d2d;
+	--sl-color-hairline-light: #2f2f2f;
+	--sl-color-hairline: #2f2f2f;
+	--sl-color-hairline-shade: #2f2f2f;
+	--sl-color-text: #d8dee9;
+	--sl-color-text-accent: #88c0d0;
+	--sl-color-text-invert: #0f1a1d;
+
+	--sl-color-orange-low: #3a2f23;
+	--sl-color-orange: #d08770;
+	--sl-color-orange-high: #f0c4b5;
+	--sl-color-green-low: #2a3324;
+	--sl-color-green: #a3be8c;
+	--sl-color-green-high: #d3e3c5;
+	--sl-color-blue-low: #26353a;
+	--sl-color-blue: #88c0d0;
+	--sl-color-blue-high: #c6e2ea;
+	--sl-color-purple-low: #33293a;
+	--sl-color-purple: #b48ead;
+	--sl-color-purple-high: #e0cbdb;
+	/* red: errors only */
+	--sl-color-red-low: #2a2021;
+	--sl-color-red: #bf616a;
+	--sl-color-red-high: #eccfd2;
+
+	--sl-nav-height: 4rem;
+	--sl-content-width: 46rem;
+	--sl-text-h1: clamp(2.25rem, 5vw, 3.25rem);
+	--sl-text-h2: 1.75rem;
+	--sl-text-h3: 1.3125rem;
+}
+
+body {
+	background: var(--ph-bg);
+	-webkit-font-smoothing: antialiased;
+	font-size: 1.0625rem;
+}
+
+/* Header: the site's own, in Starlight's frame */
+.page > .header {
+	view-transition-name: site-header;
+	border-bottom-color: var(--ph-line-soft);
+}
+.page > .header .brand-word {
+	color: var(--ph-text);
+}
+
+/* Headings in the display face */
+.sl-markdown-content :is(h1, h2, h3, h4),
+h1#_top {
+	font-family: var(--ph-font-display);
+	letter-spacing: -0.02em;
+	color: var(--ph-text);
+	text-wrap: balance;
+}
+h1#_top {
+	font-weight: 750;
+	letter-spacing: -0.03em;
+	line-height: 1.05;
+}
+.content-panel:first-of-type {
+	position: relative;
+}
+.sl-markdown-content h2 {
+	padding-top: 0.5rem;
+}
+.sl-markdown-content p,
+.sl-markdown-content li {
+	line-height: 1.7;
+}
+.sl-markdown-content a:not(.not-content a) {
+	color: var(--ph-frost);
+	text-underline-offset: 0.2em;
+}
+.sl-markdown-content strong {
+	color: var(--ph-text);
+}
+.sl-markdown-content :is(ul, ol) li::marker {
+	color: var(--ph-frost);
+}
+
+/* Sidebar: like the app's sidebar, with the active-pane bar */
+.sidebar-pane {
+	background-color: var(--sl-color-bg-sidebar);
+}
+@media (min-width: 50rem) {
+	.sidebar-pane {
+		border-inline-end: 1px solid var(--ph-line-soft);
+	}
+}
+nav.sidebar .large {
+	font: 500 0.75rem/1 var(--ph-font-mono) !important;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--ph-muted) !important;
+}
+nav.sidebar a[aria-current='page']:not(.nav-link) {
+	position: relative;
+	background: var(--ph-surface-2) !important;
+	color: var(--ph-text) !important;
+	/* Keep the active link on one line while the article fonts load. */
+	font-weight: 500;
+}
+nav.sidebar a[aria-current='page']:not(.nav-link)::before {
+	content: '';
+	position: absolute;
+	left: 0;
+	top: 0.4rem;
+	bottom: 0.4rem;
+	width: 2px;
+	border-radius: 2px;
+	background: var(--ph-frost);
+}
+nav.sidebar a:not(.nav-link) {
+	transition:
+		background-color var(--ph-dur-fast) ease,
+		color var(--ph-dur-fast) ease;
+}
+nav.sidebar a:not(.nav-link):hover {
+	background: rgba(255, 255, 255, 0.04);
+}
+
+/* Each h2 opens a new stretch of the page, ruled off like a pane */
+.sl-markdown-content .sl-heading-wrapper.level-h2 {
+	margin-top: 3rem;
+	padding-top: 1.75rem;
+	border-top: 1px solid var(--ph-line);
+}
+.sl-markdown-content > .sl-heading-wrapper.level-h2:first-child {
+	margin-top: 0;
+	padding-top: 0;
+	border-top: 0;
+}
+.sl-markdown-content h2:not(:where(.not-content *)) {
+	font-size: var(--sl-text-h2);
+	font-weight: 700;
+	line-height: 1.15;
+}
+.sl-markdown-content .sl-heading-wrapper.level-h3 {
+	margin-top: 2rem;
+}
+.sl-markdown-content h3:not(:where(.not-content *)) {
+	font-weight: 650;
+}
+.sl-markdown-content h4:not(:where(.not-content *)) {
+	font-family: var(--ph-font-body);
+	font-weight: 600;
+	letter-spacing: 0;
+}
+.sl-markdown-content ol:not(:where(.not-content *)) > li::marker {
+	font-family: var(--ph-font-mono);
+	font-size: 0.875em;
+	color: var(--ph-muted);
+}
+
+/* The cards on the docs' first page */
+.doc-cards {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.625rem;
+	margin-top: 1.5rem;
+}
+@media (min-width: 40rem) {
+	.doc-cards {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+.doc-cards a {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: 0.375rem;
+	padding: 1.125rem 1.25rem;
+	border: 1px solid var(--ph-line);
+	border-radius: var(--ph-radius);
+	background: var(--ph-surface);
+	color: var(--ph-text-2);
+	text-decoration: none;
+	transition:
+		border-color var(--ph-dur-fast) ease,
+		background-color var(--ph-dur-fast) ease,
+		transform var(--ph-dur) var(--ph-ease-out);
+}
+.doc-cards a::before {
+	content: '';
+	position: absolute;
+	inset: -1px 0.75rem auto;
+	height: 2px;
+	border-radius: 2px;
+	background: var(--ph-frost);
+	transform: scaleX(0);
+	transform-origin: left;
+	transition: transform 360ms var(--ph-ease-out);
+}
+.doc-cards a:hover {
+	border-color: var(--ph-line-strong);
+	background: var(--ph-surface-2);
+	transform: translateY(-2px);
+}
+.doc-cards a:hover::before {
+	transform: scaleX(1);
+}
+.doc-cards span {
+	font: 500 0.75rem/1.3 var(--ph-font-mono);
+	color: var(--ph-muted);
+}
+.doc-cards strong {
+	font: 700 1.25rem/1.15 var(--ph-font-display);
+	letter-spacing: -0.02em;
+	color: var(--ph-text);
+}
+.doc-cards p {
+	margin: 0;
+	font-size: 0.9375rem;
+	line-height: 1.5;
+	color: var(--ph-muted);
+}
+
+/* The site's own blocks, when they sit in a docs page */
+.sl-markdown-content .shortcuts,
+.sl-markdown-content .shot {
+	margin-top: 1.125rem;
+}
+.sl-markdown-content .shot {
+	margin-bottom: 1.5rem;
+}
+
+/* Tables: short two- and three-column ones, so they fill the column and wrap. */
+.sl-markdown-content table:not(:where(.not-content *)) {
+	display: table;
+	width: 100%;
+	overflow: hidden;
+	border: 1px solid var(--ph-line);
+	border-radius: var(--ph-radius);
+	background: var(--ph-bg-deep);
+	border-collapse: separate;
+	border-spacing: 0;
+	font-size: 0.9375rem;
+}
+.sl-markdown-content :is(th, td):not(:where(.not-content *)) {
+	border: 0;
+	border-bottom: 1px solid var(--ph-line-soft);
+	padding: 0.625rem 1rem;
+}
+.sl-markdown-content tr:last-child td {
+	border-bottom: 0;
+}
+.sl-markdown-content thead th:not(:where(.not-content *)) {
+	font: 500 0.75rem/1.2 var(--ph-font-mono);
+	letter-spacing: 0.04em;
+	color: var(--ph-muted);
+	background: var(--ph-surface);
+	border-bottom: 1px solid var(--ph-line);
+}
+.sl-markdown-content tr:hover td {
+	background: rgba(255, 255, 255, 0.02);
+}
+
+/* Starlight spaces block siblings apart; keys sit inline in a sentence, and as
+   inline boxes so a line with keys is no taller than one without. */
+.sl-markdown-content kbd {
+	margin-top: 0;
+}
+.sl-markdown-content kbd:not(.keys, .keys kbd) {
+	display: inline;
+}
+
+/* Asides */
+.starlight-aside {
+	border-radius: var(--ph-radius);
+	border-inline-start-width: 3px;
+}
+
+/* Pagination cards */
+.pagination-links a {
+	border-radius: var(--ph-radius);
+	border-color: var(--ph-line) !important;
+	box-shadow: none !important;
+	transition:
+		border-color var(--ph-dur) ease,
+		transform var(--ph-dur) var(--ph-ease-out);
+}
+.pagination-links a:hover {
+	border-color: var(--ph-frost) !important;
+	transform: translateY(-2px);
+}
+
+/* Search button */
+site-search button[data-open-modal] {
+	border-radius: var(--ph-radius) !important;
+	background: var(--ph-surface) !important;
+	border-color: var(--ph-line) !important;
+	min-height: 2.75rem;
+}
+
+/* Starlight nests two keys in a shortcut group. Only the keys have faces. */
+site-search button[data-open-modal] > kbd {
+	display: inline-flex;
+	gap: 0.375rem;
+	padding: 0;
+	border: 0;
+	background: none;
+}
+site-search kbd > kbd {
+	font-size: 0.8125rem;
+}
+
+/* The phone menu button, drawn like the search button beside it */
+:root {
+	--sl-menu-button-size: 2.75rem;
+}
+/* The compact header shares the fixed menu button's size and inset. */
+@media (width < 50rem) {
+	.page > .header {
+		padding-inline-end: calc(var(--sl-nav-pad-x) + var(--sl-menu-button-size) + var(--sl-nav-gap));
+	}
+}
+button.sl-menu-button {
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	border: 1px solid var(--ph-line);
+	border-radius: var(--ph-radius);
+	background: var(--ph-surface);
+	color: var(--ph-text);
+	box-shadow: none;
+}
+button.sl-menu-button:hover {
+	border-color: var(--ph-line-strong);
+}
+button.sl-menu-button:has(~ :popover-open) {
+	border-color: var(--ph-frost);
+	color: var(--ph-frost);
+}
+
+/* Starlight's content code styles yield to the shared frame */
+.sl-markdown-content .codeblock {
+	margin-block: 1.125rem 1.25rem;
+}
+.sl-markdown-content .codeblock + * {
+	margin-top: 1.25rem;
+}
+
+/* Entrance for doc content */
+@media (prefers-reduced-motion: no-preference) {
+	.sl-markdown-content > *,
+	h1#_top {
+		animation: doc-in var(--ph-dur) var(--ph-ease-out) both;
+	}
+	.sl-markdown-content > :nth-child(2) {
+		animation-delay: 40ms;
+	}
+	.sl-markdown-content > :nth-child(3) {
+		animation-delay: 80ms;
+	}
+	.sl-markdown-content > :nth-child(n + 4) {
+		animation-delay: 120ms;
+	}
+}
+@keyframes doc-in {
+	from {
+		opacity: 0;
+		transform: translateY(10px);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.doc-cards a,
+	.doc-cards a::before,
+	.pagination-links a,
+	nav.sidebar a {
+		transition: none;
+	}
+	.doc-cards a:hover,
+	.pagination-links a:hover {
+		transform: none;
+	}
+}
+
+/* Asides: neutral grey, with a coloured edge (no tinted backgrounds) */
+.starlight-aside {
+	background: var(--ph-surface) !important;
+	border-color: var(--ph-line) !important;
+	border-inline-start-color: var(--sl-color-asides-border, var(--ph-frost)) !important;
+}
+.starlight-aside--note {
+	--sl-color-asides-border: var(--ph-frost);
+}
+.starlight-aside--tip {
+	--sl-color-asides-border: var(--ph-green);
+}
+.starlight-aside--caution {
+	--sl-color-asides-border: var(--ph-yellow);
+}
+.starlight-aside--danger {
+	--sl-color-asides-border: var(--ph-red);
+}
+@media (width < 50rem) {
+	site-search button[data-open-modal] > kbd {
+		display: none;
+	}
+	/* on a phone, the search button is a square that matches the menu button */
+	site-search button[data-open-modal] {
+		justify-content: center;
+		width: 2.75rem;
+		height: 2.75rem;
+		padding: 0 !important;
+		border: 1px solid var(--ph-line) !important;
+	}
+}
