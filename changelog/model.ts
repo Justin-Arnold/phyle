@@ -10,6 +10,7 @@ export interface Change {
   title: string;
   description: string;
   docs?: string;
+  roadmap?: string;
 }
 
 export interface Notes {
@@ -45,7 +46,8 @@ function text(value: unknown): value is string {
 // Keep paths relative to the site, even in the JSON bundled in the app.
 function change(value: unknown, feature: boolean): value is Change {
   if (!record(value) || !text(value.title) || !text(value.description)) return false;
-  if (Object.keys(value).some(k => !['title', 'description', 'docs'].includes(k))) return false;
+  if (Object.keys(value).some(k => !['title', 'description', 'docs', 'roadmap'].includes(k))) return false;
+  if (value.roadmap !== undefined && (!text(value.roadmap) || !/^[a-z0-9-]+$/.test(value.roadmap))) return false;
   if (value.docs === undefined) return !feature;
   return text(value.docs) && /^\/(?:[a-z0-9-]+\/)*(?:#[a-z0-9-]+)?$/.test(value.docs);
 }

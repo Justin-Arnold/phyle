@@ -19,12 +19,17 @@
 	--mark: 1rem;
 	border-radius: 4px;
 }
-/* out: filled and ticked */
-.mark-released {
-	border-color: var(--ph-green);
-	background: var(--ph-green)
+/* Ticks are frost in Preview and green once released. */
+.mark-released,
+.mark-ready {
+	--tick: var(--ph-green);
+	border-color: var(--tick);
+	background: var(--tick)
 		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231c1c1c' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E")
 		center / 85% no-repeat;
+}
+.mark-ready {
+	--tick: var(--ph-frost);
 }
 /* being built: half filled */
 .mark-in-progress {
@@ -91,7 +96,7 @@
 	text-overflow: ellipsis;
 	min-width: 0;
 }
-@media (max-width: 30rem) {
+@media (max-width: 36rem) {
 	/* too narrow to say it whole; the tabs below show each release's state */
 	.rm-count {
 		display: none;
@@ -251,6 +256,14 @@
 	color: var(--ph-text-2);
 }
 .rm-items strong {
+	font-weight: 600;
+	color: var(--ph-text);
+}
+.rm-ready p {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	gap: 0.5rem;
 	font-weight: 600;
 	color: var(--ph-text);
 }

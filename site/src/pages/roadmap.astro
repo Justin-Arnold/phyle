@@ -2,7 +2,8 @@
 import plex600 from '@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2?url';
 import mono from '@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?url';
 import Base from '../layouts/Base.astro';
-import { releases, statusLabels, type Status } from '../data/roadmap';
+import { active, latest, roadmap as releases } from '../data/changelog';
+import { statusLabels, type Status } from '../data/roadmap';
 import { href } from '../lib/url';
 import '../styles/roadmap.css';
 
@@ -16,7 +17,7 @@ import '../styles/roadmap.css';
  * the browser can't do :has(), and in print, every release is listed in full.
  * With JavaScript, the list becomes tabs with arrow keys (src/scripts/roadmap.ts).
  */
-const first = releases[0].slug;
+const first = (active ?? releases.findLast(r => r.status === 'released') ?? releases[0]).slug;
 const sel = (slug: string) =>
 	`.road:not(.is-tabs):has(#${slug}:target) .rm-tab[data-tab='${slug}']` +
 	(slug === first ? `, .road:not(.is-tabs):not(:has(.rm-panel:target)) .rm-tab[data-tab='${slug}']` : '');
@@ -44,6 +45,7 @@ const legend: { status: Status; note: string }[] = [
 ];
 const counts = {
 	released: releases.filter((r) => r.status === 'released').length,
+	active: releases.filter((r) => r.status === 'in-progress').length,
 	planned: releases.filter((r) => r.status === 'planned').length,
 };
 ---
@@ -51,7 +53,7 @@ const counts = {
 <Base
 	title="Roadmap"
 	current="roadmap"
-	description="Where Phyle is going, release by release, on the way to 1.0: what each release brings and whether it's out or planned."
+	description="See what’s in Phyle Stable, what’s ready in Preview and what’s still planned."
 >
 	<Fragment slot="head">
 		{[plex600, mono].map((url) => <link rel="preload" href={url} as="font" type="font/woff2" crossorigin />)}
@@ -63,8 +65,8 @@ const counts = {
 			<p class="eyebrow" data-enter>Roadmap</p>
 			<h1 class="h-xl" data-enter style="--i:1">The road to 1.0.</h1>
 			<p class="lede" data-enter style="--i:2">
-				Where Phyle is going, release by release. 1.0 means ready for other people, not only for the person who
-				builds it: installs without Nix, screen-reader support, clear errors and real docs.
+				<a href={href('/install/')}>Phyle {latest.version}</a> is the latest stable release.
+				{active && <> See what’s ready in Preview for {active.version} and what’s still planned.</>}
 			</p>
 			<ul class="legend" role="list" aria-label="What the marks mean" data-enter style="--i:3">
 				{
@@ -82,12 +84,12 @@ const counts = {
 		</div>
 	</section>
 
-	<section class="road" aria-label="Releases" data-road>
+	<section class="road" aria-label="Releases" data-road data-default={first}>
 		<div class="wrap">
 			<div class="rm" data-enter style="--i:4">
 				<div class="rm-bar" aria-hidden="true">
 					<span class="rm-path">Phyle <span>›</span> Roadmap</span>
-					<span class="rm-count">{counts.released} released · {counts.planned} planned</span>
+					<span class="rm-count">{counts.released} released · {counts.active ? `${counts.active} in progress · ` : ''}{counts.planned} planned</span>
 				</div>
 				<div class="rm-panes">
 					<nav class="rm-list" aria-label="Releases">
@@ -103,7 +105,7 @@ const counts = {
 											<span class:list={['mark', `mark-${r.status}`]} aria-hidden="true" />
 											<span class="rm-ver mono">{r.version}</span>{' '}
 											<span class="rm-name">{r.name}</span>{' '}
-											<span class="rm-state">{r.statusLabel}</span>
+											<span class="rm-state">{statusLabels[r.status]}</span>
 										</a>
 									</li>
 								))
@@ -120,45 +122,35 @@ const counts = {
 									<section class:list={['rm-panel', `is-${r.status}`]} id={r.slug} data-panel={r.slug} aria-labelledby={`h-${r.slug}`}>
 										<p class="rm-status">
 											<span class:list={['mark', `mark-${r.status}`]} aria-hidden="true" />
-											<span class="mono">{r.version}</span> {r.statusLabel}
+											<span class="mono">{r.version}</span> {statusLabels[r.status]}
 										</p>
 										<h2 id={`h-${r.slug}`}><span class="sr-only">{r.version} </span>{r.name}</h2>
 										<p class="rm-summary">{r.summary}</p>
-										<h3 class="rm-brings">
-											{r.status === 'released'
-												? 'What it brings'
-												: r.status === 'later'
-													? 'Ideas, not scheduled'
-													: 'What it’s planned to bring'}
-											<span>{r.items.length}</span>
-										</h3>
-										<ul class="rm-items" role="list">
-											{r.items.map((item, n) => (
-												<li style={`--n:${n}`}>
-													<span class:list={['mark', 'mark-sm', `mark-${r.status}`]} aria-hidden="true" />
-													<p>
-														{item.lead && (
-															<>
-																<strong>{item.lead}</strong>{' '}
-															</>
-														)}
-														{item.text}
-														{item.href && (
-															<>
-																{' '}
-																<a href={href(item.href)} class="rm-doc">
-																	Docs<span class="sr-only">: {item.lead ?? item.text}</span> <span aria-hidden="true">→</span>
-																</a>
-															</>
-														)}
-													</p>
-												</li>
-											))}
-										</ul>
+										{r.groups.map(({ label, mark, items }) => (
+											<>
+												<h3 class="rm-brings" id={`${r.slug}-${mark}`}>{label} <span>{items.length}</span></h3>
+												<ul class:list={['rm-items', { 'rm-ready': mark === 'ready' }]} role="list" aria-labelledby={`${r.slug}-${mark}`}>
+													{items.map((item, n) => (
+														<li style={`--n:${n}`}>
+															<span class:list={['mark', 'mark-sm', `mark-${mark}`]} aria-hidden="true" />
+															<p>
+																{item.lead && <strong>{item.lead}{' '}</strong>}
+																{item.text}{' '}
+																{item.href && (
+																	<a href={href(item.href)} class="rm-doc">
+																		Docs<span class="sr-only"> for {item.lead ?? item.text}</span> <span aria-hidden="true">→</span>
+																	</a>
+																)}
+															</p>
+														</li>
+													))}
+												</ul>
+											</>
+										))}
 										{r.status === 'released' && (
 											<div class="rm-cta">
 												<a href={href('/install/')} class="btn btn-primary">
-													Install {r.version}
+													Install {latest.version}
 												</a>
 												<a href={href('/docs/getting-started/')} class="btn">
 													Getting started
@@ -207,7 +199,7 @@ const counts = {
 	<section class="section road-foot">
 		<div class="wrap road-foot-inner" data-reveal>
 			<p>
-				Want it as it is today? <a href={href('/install/')}>Install 0.1</a> with Nix, then read{" "}
+				<a href={href('/install/')}>Install Phyle {latest.version}</a> with Nix, then read{" "}
 				<a href={href('/docs/getting-started/')}>Getting started</a>.
 			</p>
 		</div>

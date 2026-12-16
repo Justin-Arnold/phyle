@@ -108,9 +108,10 @@ if (road && list) {
 		});
 	});
 
+	const defaultIndex = slugs.indexOf(road.dataset.default!);
 	const fromHash = () => {
 		const i = slugs.indexOf(location.hash.slice(1));
-		return i >= 0 ? i : 0;
+		return i >= 0 ? i : defaultIndex;
 	};
 	const linked = slugs.includes(location.hash.slice(1));
 	select(fromHash());
