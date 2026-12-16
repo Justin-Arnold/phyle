@@ -1,8 +1,12 @@
 <script setup vapor lang="ts">
 import { useChangelog } from '@/stores/changelog';
 import { compareVersions, releaseDate, siteUrl } from '../../../../changelog/model';
+import license from '../../../../LICENSE?raw';
+import notice from '../../../../NOTICE?raw';
+import { bundle } from '../../../../src-tauri/tauri.conf.json';
 
 const log = useChangelog();
+const terms = notice + '\n' + license;
 
 function expanded(version: string, index: number): boolean {
   return log.readingSince ? compareVersions(version, log.readingSince) > 0 : index === 0;
@@ -20,6 +24,22 @@ function expanded(version: string, index: number): boolean {
     >
       Version {{ log.version }}
     </p>
+    <p class="mt-1 text-sm text-fg-muted select-text">
+      {{ bundle.copyright }} · GNU GPLv3 only · No warranty
+    </p>
+    <details class="mt-2">
+      <summary class="cursor-pointer rounded-sm font-medium text-accent hover:underline focus-visible:outline-1 focus-visible:outline-accent">
+        License and notices
+      </summary>
+      <div
+        class="mt-2 max-h-72 overflow-auto rounded-sm border border-line bg-bg p-3 text-sm whitespace-pre-wrap select-text"
+        tabindex="0"
+        role="region"
+        aria-label="Phyle license and notices"
+      >
+        {{ terms }}
+      </div>
+    </details>
     <h4 class="mt-5 mb-2 text-md font-semibold">
       {{ log.readingSince ? 'What’s new since ' + log.readingSince : 'Changelog' }}
     </h4>

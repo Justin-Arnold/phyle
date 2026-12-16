@@ -73,6 +73,20 @@ it('clears the notice on a direct visit to About', async () => {
   await expect.poll(() => saved).toEqual({ highest: '0.3.1', since: null });
 });
 
+it('shows the author and includes the current license and earlier attribution offline', async () => {
+  start();
+  useSettingsWindow().open('about');
+  await expect.element(page.getByText('Copyright © 2026 Justin Arnold', { exact: false })).toBeVisible();
+  await page.getByText('License and notices', { exact: true }).click();
+  const terms = page.getByRole('region', { name: 'Phyle license and notices' });
+  await expect.element(terms).toBeVisible();
+  const text = terms.element().textContent;
+  expect(text).toContain('GPL-3.0-only');
+  expect(text).toContain('MIT License');
+  expect(text).toContain('GNU GENERAL PUBLIC LICENSE');
+  expect(text).toContain('END OF TERMS AND CONDITIONS');
+});
+
 it('dismisses without opening settings, and keeps the history available on restart', async () => {
   start();
   await page.getByRole('button', { name: 'Dismiss update notice' }).click();
