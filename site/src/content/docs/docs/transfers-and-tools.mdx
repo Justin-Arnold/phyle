@@ -3,6 +3,8 @@ title: Transfers, compare and tools
 description: The transfer queue, compare and sync, archives, previews, search, tags, tools and settings.
 ---
 
+import PreviewTag from '../../../components/PreviewTag.astro';
+
 Everything Phyle does with files once you've found them.
 
 ## Copying and moving
@@ -143,24 +145,24 @@ Custom tools work on remote files too: Phyle downloads them first and sends chan
 
 | Section | What's there |
 |---|---|
-| Appearance | Theme, accent colour, [window button style](#window-button-style) and layout. |
+| Appearance | Theme, accent colour, layout and [window button style](#window-button-style). <PreviewTag version="0.2.0" /> |
 | Files | The view for new tabs, date format, hidden files, striped rows. |
 | Startup | Reopen last session's tabs. |
 | Safety | Trash or delete permanently, ask before deleting, copy several files at once. |
 | Tools | Editor and custom tools. |
 | Terminal | Your terminal command. |
 | Features | Network discovery, Workspaces. |
-| About | Installed version and the offline [changelog](#changelog). |
+| About | Installed version and the offline [changelog](#changelog). <PreviewTag version="0.2.0" /> |
 
 The light theme still shows dark. A light theme is planned for 0.3.
 
 ### Changelog
 
-Open **Settings → About** to read the [changelog](/changelog/) offline. After a major or minor upgrade, **What’s new** appears at the right end of the bottom bar. Open it to see all the changes since your previous version, or dismiss it with **×**.
+<PreviewTag version="0.2.0" /> Open **Settings → About** to read the [changelog](/changelog/) offline. After a major or minor upgrade, **What’s new** appears at the right end of the bottom bar. Open it to see all the changes since your previous version, or dismiss it with **×**.
 
 ### Window button style
 
-From 0.2, open **Settings → Appearance → Window button style** and choose **macOS** (the default), **GNOME** or **Windows**. Each preview shows all three buttons so you can compare the styles even if you only use Close.
+<PreviewTag version="0.2.0" /> Open **Settings → Appearance → Window button style** and choose **macOS** (the default), **GNOME** or **Windows**. Each preview shows all three buttons so you can compare the styles even if you only use Close.
 
 The style changes immediately and keeps your layout. Under **Window buttons**, follow the desktop or choose which buttons to show. If you choose **Close only** or **Close, minimize and maximize**, you can also choose the left or right side of the title bar.
 

@@ -21,7 +21,7 @@ npm run preview  # serve dist/
 
 **Stable** opens at `/docs/` and follows the latest published release. **Preview** opens at `/docs/preview/` and follows the working copy on `dev`. The selector keeps readers on the same topic when possible and falls back to the selected overview. Older releases with docs appear under `/docs/MAJOR.MINOR.PATCH/`. Search indexes Stable.
 
-Edit Preview in `src/content/docs/docs/`. Use relative links between articles so they stay in the same edition.
+Edit Preview in `src/content/docs/docs/`. Use relative links between articles so they stay in the same edition. Add `<PreviewTag version="0.2.0" />` before an unreleased feature’s instructions. It links to the Preview guide and disappears when that version is published. You can then remove it from the source.
 
 At startup, `scripts/docs-versions.mjs` reads docs and shortcuts from release tags with dated notes. Stable shares the website’s install commands. Earlier versions use their own examples. The generated `versions/` folder is ignored by Git. If a tag is missing, run `git fetch --tags` and restart the server. The first docs are in `v0.1.1`.
 
