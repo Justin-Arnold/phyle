@@ -1505,6 +1505,19 @@ mod tests {
         let materialized =
             tauri::async_runtime::block_on(at(&state, "remote://test/preview.txt").materialize())
                 .expect("remote file should materialize");
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&materialized).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::metadata(materialized.parent().unwrap())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
         assert_eq!(
             fs::read(&materialized).expect("materialized file should be readable"),
             b"hello remote"

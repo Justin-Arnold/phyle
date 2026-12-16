@@ -29,5 +29,11 @@
       "description": "Phyle now uses the GNU General Public License, version 3 only. Open Settings → About → License and notices to read the terms and attribution offline.",
       "docs": "/docs/building-from-source/#license-and-notices"
     }
+  ],
+  "fixes": [
+    {
+      "title": "Private temporary copies",
+      "description": "Phyle keeps temporary copies of remote files and archive entries in folders only your user account can access. This also covers files prepared for custom tools."
+    }
   ]
 }

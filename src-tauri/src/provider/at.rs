@@ -461,7 +461,8 @@ impl<'a> At<'a> {
             .at(self.uri()));
         };
 
-        if self.details().await?.kind == EntryKind::Directory {
+        let details = self.details().await?;
+        if details.kind == EntryKind::Directory {
             return Err(Error::new(
                 ErrorKind::NotAFile,
                 "Choose a file inside the remote volume.",
@@ -469,10 +470,10 @@ impl<'a> At<'a> {
             .at(self.uri()));
         }
 
-        let folder = opened::new_folder(opened::Kind::Remote)?;
+        let folder = opened::new_folder(opened::Kind::Remote, details.size)?;
 
         let name = object::leaf(&remote.inner);
-        let target = folder.join(if name.is_empty() {
+        let target = folder.join(if matches!(name.as_str(), "" | "." | "..") {
             "remote-file".to_string()
         } else {
             name
@@ -485,6 +486,7 @@ impl<'a> At<'a> {
             &TransferControl::default(),
         )
         .await?;
+        opened::private_file(&target)?;
         Ok(target)
     }
 }

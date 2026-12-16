@@ -106,10 +106,11 @@ pub(super) fn materialize(at: &ArchiveRef) -> Result<PathBuf> {
         );
     }
 
-    let folder = opened::new_folder(opened::Kind::Archive)?;
+    let folder = opened::new_folder(opened::Kind::Archive, info.size)?;
 
     let target = folder.join(entry::leaf(&info.path));
     extract(at, &target, true, None, |_| Ok(()), |_| Ok(()))?;
+    opened::private_file(&target)?;
     Ok(target)
 }
 

@@ -30,6 +30,9 @@ fn copies_of_phyles_that_have_gone_are_swept_and_the_rest_kept() {
     let archive = temp.join("phyle-archive-open");
     let made = |path: &std::path::Path| {
         fs::create_dir_all(path.join("copy")).unwrap();
+        for folder in [path, path.parent().unwrap()] {
+            fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
+        }
         fs::write(path.join("copy/file.txt"), "x").unwrap();
     };
     let ours = remote.join(format!("{pid}-{start}"));
@@ -38,7 +41,16 @@ fn copies_of_phyles_that_have_gone_are_swept_and_the_rest_kept() {
     let old_running = remote.join(format!("{pid}-1765000000000000000"));
     let old_gone = archive.join(format!("{GONE}-1765000000000000000"));
     let other = remote.join("notes");
-    for path in [&ours, &reused, &gone, &old_running, &old_gone, &other] {
+    let workspace = temp.join("workspaces").join(format!("{GONE}-{start}"));
+    for path in [
+        &ours,
+        &reused,
+        &gone,
+        &old_running,
+        &old_gone,
+        &other,
+        &workspace,
+    ] {
         made(path);
     }
 
@@ -49,7 +61,43 @@ fn copies_of_phyles_that_have_gone_are_swept_and_the_rest_kept() {
     assert!(!gone.exists());
     assert!(old_running.exists(), "an old name whose pid still runs");
     assert!(!old_gone.exists());
+    assert!(!workspace.exists());
     assert!(other.exists(), "a name not ours to judge");
+}
+
+#[test]
+fn cleanup_skips_symlinks_and_writable_legacy_folders() {
+    let temp = Scratch::new("opened-sweep-unsafe");
+    let outside = temp.join("outside");
+    let gone = outside.join(format!("{GONE}-1"));
+    storage::mkdir(&outside).unwrap();
+    storage::mkdir(&gone).unwrap();
+    std::os::unix::fs::symlink(&outside, temp.join(Kind::Remote.folder())).unwrap();
+    sweep_in(&temp, started);
+    assert!(gone.exists());
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o777)).unwrap();
+    sweep_kind(&outside, started);
+    assert!(gone.exists());
+}
+
+#[test]
+fn a_workspace_is_private_and_discarding_one_copy_cannot_remove_its_neighbours() {
+    let workspace = crate::remote::staging::Workspace::new().unwrap();
+    let path = workspace.path().to_path_buf();
+    for dir in path.ancestors().take(4) {
+        assert_eq!(
+            fs::metadata(dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+    }
+    let one = workspace.child("one");
+    let two = workspace.child("two");
+    fs::write(&one, "one").unwrap();
+    fs::write(&two, "two").unwrap();
+    discard(&one);
+    assert!(two.exists());
+    drop(workspace);
+    assert!(!path.exists());
 }
 
 #[test]
@@ -76,12 +124,12 @@ fn a_copy_is_discarded_only_from_this_phyles_own_folder() {
 
 #[test]
 fn each_new_folder_is_empty_and_its_own() {
-    let first = new_folder(Kind::Archive).unwrap();
-    let second = new_folder(Kind::Archive).unwrap();
+    let first = new_folder(Kind::Archive, None).unwrap();
+    let second = new_folder(Kind::Archive, None).unwrap();
     assert_ne!(first, second);
     assert_eq!(
         first.parent(),
-        Some(own_folder(&std::env::temp_dir(), Kind::Archive).as_path())
+        Some(own_folder(&storage::root(None).unwrap(), Kind::Archive).as_path())
     );
     assert_eq!(fs::read_dir(&first).unwrap().count(), 0);
     discard(&first.join("file"));

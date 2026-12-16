@@ -314,7 +314,7 @@ async fn extract_up(
 
         let mut uploading = false;
         let result = async {
-            let workspace = Workspace::new("archive-copy")?;
+            let workspace = Workspace::new()?;
             let copy = workspace.child(&staging::leaf_name(&target, "item"));
             let extract_job = job.clone();
             let extracted = copy.clone();

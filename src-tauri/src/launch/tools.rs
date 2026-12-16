@@ -10,6 +10,7 @@ use tauri::AppHandle;
 use crate::error::{Error, ErrorKind, Result};
 use crate::jobs;
 use crate::location::Location;
+use crate::opened;
 use crate::paths;
 use crate::remote::{staging, RemoteRef, Remotes};
 
@@ -36,7 +37,9 @@ pub async fn run(
         return jobs::blocking(move || Runner::Tool.run(&command, &paths, cwd.as_deref())).await;
     }
 
-    let workspace = staging::create_temp_folder("custom-tool")?;
+    // The tool runs after this function returns. Keep the workspace until
+    // startup cleanup, even when one of its edit watches ends earlier.
+    let workspace = opened::new_folder(opened::Kind::Workspace, None)?;
     let mut local_paths = Vec::with_capacity(paths.len());
     let mut synced = Vec::new();
 
@@ -50,6 +53,7 @@ pub async fn run(
         remotes.download(remote_path.clone(), &local, true).await?;
 
         if local.is_file() {
+            opened::private_file(&local)?;
             synced.push(Target {
                 copy: local.clone(),
                 remote: remote_path,

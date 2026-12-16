@@ -3,10 +3,10 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::jobs::TransferControl;
+use crate::opened;
 use crate::paths;
 use crate::remote::{RemoteRef, Remotes};
 
@@ -16,10 +16,10 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    /// Creates `<temp>/phyle-<label>/<pid>-<nanos>`.
-    pub fn new(label: &str) -> Result<Self> {
+    /// The total size of a job's inputs and outputs isn't known in advance.
+    pub fn new() -> Result<Self> {
         Ok(Self {
-            path: create_temp_folder(label)?,
+            path: opened::new_folder(opened::Kind::Workspace, None)?,
         })
     }
 
@@ -65,30 +65,13 @@ pub async fn stage_sources(
     Ok(staged_paths)
 }
 
-/// Creates `<temp>/phyle-<label>/<pid>-<nanos>` and leaves it in place.
-pub fn create_temp_folder(label: &str) -> Result<PathBuf> {
-    let path = std::env::temp_dir()
-        .join(format!("phyle-{label}"))
-        .join(format!(
-            "{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
-    fs::create_dir_all(&path)
-        .map_err(|error| Error::io("Unable to create temporary workspace", &path, error))?;
-    Ok(path)
-}
-
 /// The last component of a remote path, or `fallback` for the remote's root.
 pub fn leaf_name(path: &RemoteRef, fallback: &str) -> String {
     path.inner
         .trim_matches('/')
         .rsplit('/')
         .next()
-        .filter(|name| !name.is_empty())
+        .filter(|name| !matches!(*name, "" | "." | ".."))
         .unwrap_or(fallback)
         .to_string()
 }
