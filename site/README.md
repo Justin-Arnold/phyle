@@ -29,6 +29,6 @@ At startup, `scripts/docs-versions.mjs` reads docs and shortcuts from release ta
 
 [Phyle site](../.github/workflows/pages.yml) builds and deploys GitHub Pages on every push to `dev`. Pull requests only build and check the site. The `github-pages` environment must allow the `dev` branch.
 
-Pages reads the latest published GitHub release for Stable, the changelog and the one-off Nix command. Upgradable Stable installs follow `main`. A local build uses the newest local release tag with dated notes unless you set `PHYLE_STABLE_TAG` to a published tag such as `v0.1.1`.
+Pages reads the latest published GitHub release for the Stable docs and changelog. The one-off Nix command follows the default branch (`main`). Upgradable Stable installs name `main` explicitly. A local build uses the newest local release tag with dated notes unless you set `PHYLE_STABLE_TAG` to a published tag such as `v0.1.1`.
 
 The [release notes guide](../changelog/README.md) explains how a draft updates the roadmap.
