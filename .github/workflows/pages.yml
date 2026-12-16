@@ -5,17 +5,18 @@ on:
     paths:
       - 'site/**'
       - 'changelog/**'
+      - 'scripts/changelog*.mjs'
       - '.github/workflows/pages.yml'
   push:
-    branches: [main]
-    paths:
-      - 'site/**'
-      - 'changelog/**'
-      - '.github/workflows/pages.yml'
+    branches: [dev]
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: phyle-site-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -29,18 +30,30 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: site/package-lock.json
+      - name: Get the latest published release
+        id: stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Check release notes and roadmap
+        run: npm run changelog:check
       - name: Build the static site
         working-directory: site
+        env:
+          PHYLE_STABLE_TAG: ${{ steps.stable.outputs.tag }}
         run: npm ci && npm run build
       - name: Check changelog links against the built pages
         run: node --experimental-strip-types scripts/changelog.mjs docs
       - uses: actions/upload-pages-artifact@v3
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
         with:
           path: site/dist
 
   deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -49,9 +62,6 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    concurrency:
-      group: phyle-pages
-      cancel-in-progress: false
     steps:
       - name: Deploy to Pages
         id: deployment
