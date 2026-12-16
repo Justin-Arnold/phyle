@@ -19,7 +19,7 @@ npm run preview  # serve dist/
 
 ## Docs versions
 
-**Stable** opens at `/docs/` and follows the latest published release. **Preview** opens at `/docs/preview/` and follows the working copy on `dev`. Older releases with docs appear under `/docs/MAJOR.MINOR.PATCH/`. Search indexes Stable.
+**Stable** opens at `/docs/` and follows the latest published release. **Preview** opens at `/docs/preview/` and follows the working copy on `dev`. The selector keeps readers on the same topic when possible and falls back to the selected overview. Older releases with docs appear under `/docs/MAJOR.MINOR.PATCH/`. Search indexes Stable.
 
 Edit Preview in `src/content/docs/docs/`. Use relative links between articles so they stay in the same edition.
 

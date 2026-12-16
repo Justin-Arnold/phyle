@@ -1,0 +1,123 @@
+---
+import { docsLink, docsVersion, versions } from '../../lib/docs';
+import { active, latest } from '../../data/changelog';
+
+const { id } = Astro.locals.starlightRoute;
+const selected = docsVersion(id);
+const label = selected === 'preview' ? 'Preview' : selected ?? 'Stable';
+---
+
+<details class="docs-versions">
+	<summary class:list={{ preview: selected === 'preview' }} aria-label={`Docs version, ${label}`}>
+		{label}
+		<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+			<path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
+		</svg>
+	</summary>
+	<nav aria-label="Docs versions">
+		<a href={docsLink(id)} aria-current={!selected ? 'page' : undefined}>Stable <span>{latest.version}</span></a>
+		<a class="preview" href={docsLink(id, 'preview')} aria-current={selected === 'preview' ? 'page' : undefined}>
+			Preview {active?.previewVersion && <span>{active.previewVersion}</span>}
+		</a>
+		{versions.length > 0 && (
+			<div class="archive" role="group" aria-label="Earlier versions">
+				{versions.map(version => (
+					<a href={docsLink(id, version)} aria-current={selected === version ? 'page' : undefined}>{version}</a>
+				))}
+			</div>
+		)}
+	</nav>
+</details>
+
+<script>
+	const picker = document.querySelector<HTMLDetailsElement>('.docs-versions');
+	if (picker) {
+		document.addEventListener('click', event => {
+			if (!picker.contains(event.target as Node)) picker.open = false;
+		});
+		// Open a long archive at the version the reader is using.
+		picker.addEventListener('toggle', () => {
+			if (!picker.open) return;
+			const archive = picker.querySelector<HTMLElement>('.archive');
+			const current = archive?.querySelector<HTMLElement>('a[aria-current]');
+			if (archive && current) {
+				archive.scrollTop = current.offsetTop - (archive.clientHeight - current.offsetHeight) / 2;
+			}
+		});
+		picker.addEventListener('keydown', event => {
+			if (event.key === 'Escape' && picker.open) {
+				picker.open = false;
+				picker.querySelector('summary')?.focus();
+			}
+		});
+		picker.addEventListener('focusout', event => {
+			if (event.relatedTarget && !picker.contains(event.relatedTarget as Node)) picker.open = false;
+		});
+	}
+</script>
+
+<style>
+	.docs-versions { position: relative; }
+	summary, a {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		color: var(--ph-text);
+		border-radius: var(--ph-radius-s);
+		font: 500 0.8125rem/1.4 var(--ph-font-mono);
+	}
+	summary {
+		cursor: pointer;
+		list-style: none;
+		padding: 0.375rem 0.5rem 0.375rem 0.625rem;
+		border: 1px solid var(--ph-line);
+		background: var(--ph-surface);
+	}
+	summary::-webkit-details-marker { display: none; }
+	summary:hover, details[open] summary { border-color: var(--ph-frost); }
+	details[open] svg { transform: rotate(180deg); }
+	nav {
+		position: absolute;
+		top: calc(100% + 0.5rem);
+		left: 0;
+		display: flex;
+		flex-direction: column;
+		width: 13rem;
+		max-height: calc(100dvh - var(--sl-nav-height) - 1rem);
+		overflow: auto;
+		background: var(--ph-surface);
+		border: 1px solid var(--ph-line);
+		border-radius: var(--ph-radius);
+		padding: 0.3125rem;
+		box-shadow: var(--ph-shadow-window);
+	}
+	.archive {
+		position: relative;
+		margin-top: 0.3125rem;
+		border-top: 1px solid var(--ph-line);
+		padding-top: 0.3125rem;
+		/* Six rows, plus the space below the divider. */
+		max-height: 14.75rem;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+	.archive::-webkit-scrollbar { width: 6px; }
+	.archive::-webkit-scrollbar-thumb { background: var(--ph-line-strong); border-radius: 3px; }
+	@supports not selector(::-webkit-scrollbar) {
+		.archive { scrollbar-width: thin; scrollbar-color: var(--ph-line-strong) transparent; }
+	}
+	.archive a:focus-visible { outline-offset: -2px; }
+	a { padding: 0.625rem; text-decoration: none; }
+	a:hover { background: var(--ph-surface-3); }
+	a[aria-current] { background: var(--ph-surface-2); color: var(--ph-frost); }
+	a span { font-weight: 400; color: var(--ph-text-2); }
+	.preview, .preview[aria-current] { color: var(--sl-color-purple-high); }
+	summary.preview, .preview[aria-current] {
+		border-color: color-mix(in srgb, var(--ph-purple) 55%, transparent);
+		background: color-mix(in srgb, var(--ph-purple) 12%, var(--ph-bg));
+	}
+	@media (max-width: 30rem) {
+		nav { left: -3rem; }
+	}
+</style>

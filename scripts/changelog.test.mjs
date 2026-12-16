@@ -62,6 +62,7 @@ test('draft changes replace matching plans once and include new work with no pri
   const roadmap = buildRoadmap([], [draft]);
   const everyday = roadmap.find(r => r.version === '0.2');
   assert.equal(everyday.status, 'in-progress');
+  assert.equal(everyday.previewVersion, '0.2.0');
   const [ready, planned] = everyday.groups;
   assert.equal(ready.mark, 'ready');
   assert.deepEqual(ready.items.map(i => i.text), ['Button styles', 'Compact toolbar']);

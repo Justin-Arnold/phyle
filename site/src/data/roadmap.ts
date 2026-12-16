@@ -67,7 +67,7 @@ export function buildRoadmap(published: Release[], drafts: Notes[]) {
 				groups.push({ label: draft ? 'Still planned' : 'What’s planned', mark: 'planned', items: remaining });
 			}
 		}
-		return { ...milestone, status, groups };
+		return { ...milestone, status, groups, previewVersion: draft?.version };
 	});
 }
 
