@@ -2,14 +2,17 @@
 // Install page and the docs can't drift apart. All of it comes from Phyle's facts.
 // Typed with plain ASCII: a code block refuses curly quotes and dashes at build time.
 
-export const FLAKE = 'github:Justin-Arnold/phyle';
+import { latest } from './changelog';
+
+// Follow the release branch for upgradable installs. Try the exact published tag.
+export const FLAKE = 'github:Justin-Arnold/phyle/main';
 
 export const cmd = {
 	install: `nix profile add ${FLAKE}`,
 	installOlderNix: `nix profile install ${FLAKE}`,
 	upgrade: 'nix profile upgrade phyle',
 	remove: 'nix profile remove phyle',
-	tryIt: `nix run ${FLAKE}`,
+	tryIt: `nix run github:Justin-Arnold/phyle/v${latest.version}`,
 	installFlakesOff: `nix --extra-experimental-features 'nix-command flakes' profile add ${FLAKE}`,
 	flakeUpdate: 'nix flake update phyle',
 	run: 'phyle',
@@ -21,7 +24,7 @@ export const snippet = {
 	nixConf: 'experimental-features = nix-command flakes',
 
 	flakeInput: `inputs.phyle = {
-  url = "github:Justin-Arnold/phyle";
+  url = "${FLAKE}";
   inputs.nixpkgs.follows = "nixpkgs";
 };`,
 

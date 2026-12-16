@@ -1,5 +1,6 @@
 ---
 import { latest } from '../data/changelog';
+import { SOURCE_URL } from '../data/nav';
 import Base from '../layouts/Base.astro';
 import CodeBlock from '../components/CodeBlock.astro';
 import { cmd, snippet, comingPackages } from '../data/install';
@@ -17,7 +18,8 @@ import '../styles/install.css';
 			<p class="eyebrow" data-enter>Install</p>
 			<h1 class="h-xl" data-enter style="--i:1">Install Phyle</h1>
 			<p class="lede" data-enter style="--i:2">
-				Version {latest.version} runs on Linux and installs with Nix today. The first time, Nix builds it from source, which
+				The latest stable release, <a href={SOURCE_URL + '/releases/tag/v' + latest.version}>Phyle {latest.version}</a>,
+				runs on Linux and installs with Nix. The first time, Nix builds it from source, which
 				takes several minutes. Later runs are instant.
 			</p>
 		</div>
