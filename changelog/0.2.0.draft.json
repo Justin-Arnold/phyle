@@ -18,6 +18,11 @@
       "title": "Compact toolbar",
       "description": "When space is tight, open the Folder actions menu beside Search to switch views, change the sort order or add or remove a favourite. The Search field stays visible.",
       "docs": "/docs/panes-and-navigation/#compact-toolbar"
+    },
+    {
+      "title": "Try or install Phyle Preview",
+      "description": "Try Phyle Preview with separate settings, or install it for everyday use. The guide covers updates, opening folders by default and switching back to Stable.",
+      "docs": "/docs/install/#try-preview"
     }
   ]
 }

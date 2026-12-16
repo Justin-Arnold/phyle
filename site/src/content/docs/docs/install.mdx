@@ -6,14 +6,14 @@ description: Every way to install Phyle today, with Nix, on NixOS, with Home Man
 import CodeBlock from '../../../components/CodeBlock.astro';
 import { cmd, snippet } from '../../../data/install';
 
-Phyle installs with Nix today, in one of two ways:
+To use upcoming features, [try Preview once](#try-preview) or [install Preview for everyday use](#install-preview).
+
+For **Stable**, choose one of two ways to install Phyle with Nix.
 
 1. **On NixOS or with Home Manager**, as a flake input, so it's part of your configuration.
 2. **On any Linux with Nix**, in your Nix profile.
 
-Packages for other distributions [come with 1.0](#from-10-packages).
-
-There is no binary cache, so Nix builds Phyle from source the first time, which takes several minutes. Later runs are instant. Everything on this page was checked on Nix 2.35, with the flake at 0.1.1.
+There is no binary cache, so Nix builds Phyle from source the first time, which takes several minutes. These examples use Nix 2.35. Packages for other distributions [come with 1.0](#from-10-packages).
 
 ## On NixOS or with Home Manager
 
@@ -75,9 +75,62 @@ On Nix before the `add` rename, the same command is `nix profile install`. Newer
 
 ## Try it without installing
 
-This runs Phyle once and installs nothing. It's for having a look; to keep Phyle, install it in one of the two ways above.
+This runs Stable once without installing it. To keep Phyle, use one of the two methods above.
 
-<CodeBlock code={cmd.tryIt} title="Try it" variant="try" />
+<CodeBlock code={cmd.tryIt} title="Try Stable" variant="try" />
+
+## Try Preview
+
+To try features marked **Preview**, run this command on Linux with Nix, flakes and Git. It uses a separate folder for Phyle’s settings, tabs and transfer history and leaves your installed version in place.
+
+<CodeBlock code={cmd.tryPreview} title="Run Preview once" />
+
+Run the command again to get the latest Preview. The `--refresh` flag tells Nix to check for updates. Building it can take several minutes. If Nix warns that it used a cached copy, try again when you’re online.
+
+The number on a **Preview** tag is the target release. **Settings → About** may still show the last released version. See the [roadmap](/roadmap/) for what’s ready to try.
+
+This command keeps the trial’s settings under `~/.local/share/phyle-preview/`. Phyle can still change your files and use your desktop keyring. Try it with copies of files you can spare.
+
+## Install Preview
+
+To use Preview every day, choose one method below. Stable and Preview share the `phyle` command and app menu entry, so install only one at a time. Updates are manual. Quit and reopen Phyle after each update.
+
+:::caution[Before switching builds]
+Installing Preview uses your regular Phyle settings, saved connections and session. A newer database may be unreadable by an older build. Quit Phyle and back up [its data folder](../transfers-and-tools/#where-phyle-keeps-things) before switching. The trial above keeps its own settings.
+:::
+
+### With a Nix profile
+
+If you installed Stable through your profile, check `nix profile list` and [remove that entry](#remove-it) first. Then install Preview.
+
+<CodeBlock code={cmd.installPreview} title="Install Preview" />
+
+Whenever you want the latest changes, run this command.
+
+<CodeBlock code={cmd.upgradePreview} title="Update Preview" />
+
+### With NixOS or Home Manager
+
+In the [Phyle input](#add-the-flake-input) in `flake.nix`, replace only the `url` line. Keep the same [NixOS package](#add-the-package-on-nixos) or [Home Manager package](#or-add-it-with-home-manager).
+
+<CodeBlock code={snippet.previewInputUrl} lang="nix" title="Inside inputs.phyle" />
+
+Run this in the directory containing `flake.nix`, then rebuild your system or Home Manager configuration. Repeat both steps to pick up newer commits.
+
+<CodeBlock code={cmd.flakeUpdatePreview} title="Update the Phyle input" />
+
+### Open folders in Phyle by default
+
+If Phyle already opens your folders, the same setting works for Preview. Otherwise, choose Phyle in your desktop’s default applications or use the [NixOS setting](#optional-extras-on-nixos).
+
+With `xdg-utils`, you can also check your current folder handler and then change it. Keep the previous desktop filename if you want to switch back.
+
+<CodeBlock code={cmd.folderDefault} title="Check the current default" />
+<CodeBlock code={cmd.setFolderDefault} title="Open folders in Phyle" />
+
+### Switch back to Stable
+
+Quit Phyle. For a profile, [remove Preview](#remove-it) and [install Stable](#on-any-linux-with-nix). For a flake, restore the [stable input URL](#add-the-flake-input), update the input and rebuild. If Stable can’t open the newer database, keep a copy of it and restore your backup while Phyle is closed.
 
 ## If flakes aren't turned on
 
@@ -121,4 +174,4 @@ The [roadmap](/roadmap/#v1-0) has what else 1.0 brings.
 
 ## Building from source
 
-A development build isn't an install. It's for people working on Phyle, and it has [its own page](../building-from-source/).
+To work on the code in a local checkout, see [Building from source](../building-from-source/).

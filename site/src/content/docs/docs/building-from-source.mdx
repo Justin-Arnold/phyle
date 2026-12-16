@@ -1,13 +1,13 @@
 ---
 title: Building from source
-description: How to run a development build of Phyle. For contributors; this is not an install.
+description: How to build and run Phyle locally when contributing to the project.
 ---
 
 import CodeBlock from '../../../components/CodeBlock.astro';
 import { cmd } from '../../../data/install';
 
-:::note[This is not an install]
-A development build is for working on Phyle. To use Phyle, [install it](../install/).
+:::note[Trying Phyle?]
+You can [try Preview](../install/#try-preview) or [install Stable](../install/) without a checkout.
 :::
 
 Phyle's source is at [github.com/Justin-Arnold/phyle](https://github.com/Justin-Arnold/phyle), under the MIT licence.
@@ -18,7 +18,7 @@ In a checkout, this gives you a shell with Node, Rust and the WebKitGTK librarie
 
 <CodeBlock code={cmd.devShell} />
 
-Then install the dependencies and start a development build:
+Then install the dependencies and run Phyle locally.
 
 <CodeBlock code={cmd.devBuild} />
 
@@ -30,6 +30,6 @@ You need:
 - Rust 1.95 or newer;
 - the WebKitGTK 4.1 and GTK 3 development packages.
 
-Then the same two commands start a development build:
+Then the same two commands run Phyle locally.
 
 <CodeBlock code={cmd.devBuild} />

@@ -3,7 +3,7 @@ import { latest } from '../data/changelog';
 import { SOURCE_URL } from '../data/nav';
 import Base from '../layouts/Base.astro';
 import CodeBlock from '../components/CodeBlock.astro';
-import { cmd, snippet, comingPackages } from '../data/install';
+import { cmd, snippet, comingPackages, previewGuide, previewInstallGuide } from '../data/install';
 import { href } from '../lib/url';
 import '../styles/install.css';
 ---
@@ -63,14 +63,15 @@ import '../styles/install.css';
 		<section class="try" id="try" aria-labelledby="try-title" data-reveal>
 			<div>
 				<h2 id="try-title" class="h-s">Only want a look?</h2>
-				<p>This runs Phyle once and installs nothing.</p>
+				<p>Run Stable once, or <a href={href(previewGuide)}>try Preview</a>.</p>
 			</div>
-			<CodeBlock code={cmd.tryIt} title="Try it" variant="try" />
+			<CodeBlock code={cmd.tryIt} title="Try Stable" variant="try" />
 		</section>
 
 		<p class="install-more" data-reveal>
-			Flakes not turned on, updating, removing, and what your system needs:{" "}
-			<a href={href('/docs/install/')}>Install, in full <span aria-hidden="true">→</span></a>
+			<a href={href('/docs/install/')}>Full install guide</a>{" "}
+			<span aria-hidden="true">·</span>{" "}
+			<a href={href(previewInstallGuide)}>Install Preview</a>
 		</p>
 
 		<section class="coming" id="coming" aria-labelledby="coming-title" data-reveal>

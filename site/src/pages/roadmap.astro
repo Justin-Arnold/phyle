@@ -3,6 +3,7 @@ import plex600 from '@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-nor
 import mono from '@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?url';
 import Base from '../layouts/Base.astro';
 import { active, latest, roadmap as releases } from '../data/changelog';
+import { previewGuide } from '../data/install';
 import { statusLabels, type Status } from '../data/roadmap';
 import { href } from '../lib/url';
 import '../styles/roadmap.css';
@@ -66,7 +67,7 @@ const counts = {
 			<h1 class="h-xl" data-enter style="--i:1">The road to 1.0.</h1>
 			<p class="lede" data-enter style="--i:2">
 				<a href={href('/install/')}>Phyle {latest.version}</a> is the latest stable release.
-				{active && <> See what’s ready in Preview for {active.version} and what’s still planned.</>}
+				{active && <> See what’s ready in <a href={href(previewGuide)}>Preview</a> for {active.version} and what’s still planned.</>}
 			</p>
 			<ul class="legend" role="list" aria-label="What the marks mean" data-enter style="--i:3">
 				{
