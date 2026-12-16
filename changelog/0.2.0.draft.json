@@ -23,6 +23,11 @@
       "title": "Try or install Phyle Preview",
       "description": "Try Phyle Preview with separate settings, or install it for everyday use. The guide covers updates, opening folders by default and switching back to Stable.",
       "docs": "/docs/install/#try-preview"
+    },
+    {
+      "title": "License and notices in About",
+      "description": "Phyle now uses the GNU General Public License, version 3 only. Open Settings → About → License and notices to read the terms and attribution offline. Releases 0.1.0 and 0.1.1 keep their MIT license.",
+      "docs": "/docs/building-from-source/#license-and-notices"
     }
   ]
 }
