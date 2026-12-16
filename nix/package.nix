@@ -36,6 +36,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
   src = lib.fileset.toSource {
     inherit root;
     fileset = lib.fileset.unions [
+      ../LICENSE
+      ../NOTICE
       ../package.json
       ../package-lock.json
       ../vite.config.js
