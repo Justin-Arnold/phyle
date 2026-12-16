@@ -2,6 +2,7 @@
 import { href } from '../../lib/url';
 import { latest, releaseLink } from '../../data/changelog';
 import Default from '@astrojs/starlight/components/Footer.astro';
+import LicenseLink from '../LicenseLink.astro';
 import { SOURCE_URL } from '../../data/nav';
 import { docsVersion } from '../../lib/docs';
 const version = docsVersion(Astro.locals.starlightRoute.id) ?? latest.version;
@@ -12,7 +13,7 @@ const version = docsVersion(Astro.locals.starlightRoute.id) ?? latest.version;
 	<span>
 		{version === 'preview'
 			? <a href={href('/roadmap/')}>Phyle Preview</a>
-			: <a href={releaseLink(version)}>Phyle {version}</a>} · MIT License
+			: <a href={releaseLink(version)}>Phyle {version}</a>} · <LicenseLink version={version} />
 	</span>
 	<span class="docs-foot-links">
 		<a href={href('/install/')}>Install</a>

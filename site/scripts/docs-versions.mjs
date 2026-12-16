@@ -52,6 +52,8 @@ export function prepareDocs() {
 		// Keep the current site chrome, but use this release's text, shortcuts
 		// and install examples. Old pages must not read today's version number.
 		write('shortcuts.ts', read('site/src/data/shortcuts.ts'));
+		// Each release keeps the license it shipped under.
+		write('license.json', JSON.stringify({ license: JSON.parse(read('package.json')).license }) + '\n');
 		// Stable shares the site's up-to-date install commands.
 		write('install.ts', version === stable
 			? "export * from '../../../../../data/install';\n"

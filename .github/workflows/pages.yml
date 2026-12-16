@@ -3,6 +3,9 @@ name: Phyle site
 on:
   pull_request:
     paths:
+      - 'LICENSE'
+      - 'NOTICE'
+      - 'package.json'
       - 'site/**'
       - 'changelog/**'
       - 'scripts/changelog*.mjs'

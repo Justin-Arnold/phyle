@@ -3,6 +3,7 @@ import { active, latest, roadmap } from '../data/changelog';
 import Base from '../layouts/Base.astro';
 import Shot from '../components/Shot.astro';
 import Keys from '../components/Keys.astro';
+import LicenseLink from '../components/LicenseLink.astro';
 import CodeBlock from '../components/CodeBlock.astro';
 import { tour, kinds, addresses, extras } from '../data/home';
 import { cmd } from '../data/install';
@@ -193,7 +194,7 @@ const tourTint = ['frost', 'purple', 'green', 'yellow', 'frost'];
 				</p>
 			</div>
 			<dl class="facts" data-reveal>
-				<div><dt>Version</dt><dd>{latest.version}, MIT</dd></div>
+				<div><dt>Version</dt><dd>{latest.version}, <LicenseLink version={latest.version} /></dd></div>
 				<div><dt>Runs on</dt><dd>Linux, on Wayland and X11 through GTK</dd></div>
 				<div><dt>Built for</dt><dd>x86_64 and aarch64 in the Nix flake. Only x86_64 has been run</dd></div>
 				<div><dt>Installs with</dt><dd>Nix today. Packages for other distributions are planned for 1.0</dd></div>
