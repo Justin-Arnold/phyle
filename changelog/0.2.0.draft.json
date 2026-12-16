@@ -26,7 +26,7 @@
     },
     {
       "title": "License and notices in About",
-      "description": "Phyle now uses the GNU General Public License, version 3 only. Open Settings → About → License and notices to read the terms and attribution offline. Releases 0.1.0 and 0.1.1 keep their MIT license.",
+      "description": "Phyle now uses the GNU General Public License, version 3 only. Open Settings → About → License and notices to read the terms and attribution offline.",
       "docs": "/docs/building-from-source/#license-and-notices"
     }
   ]

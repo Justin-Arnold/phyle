@@ -77,7 +77,4 @@ identify your changes and their dates, and license the fork under GPLv3.
 When distributing binaries, make the corresponding source available to
 recipients under the terms of the GPL. Private changes can stay private.
 
-[Phyle 0.1.0](https://github.com/Justin-Arnold/phyle/blob/v0.1.0/LICENSE) and
-[0.1.1](https://github.com/Justin-Arnold/phyle/blob/v0.1.1/LICENSE) remain under
-their original MIT terms. See [NOTICE](NOTICE) for the attribution and the
-original MIT notice.
+See [NOTICE](NOTICE) for attribution and license notices.
