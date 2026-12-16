@@ -66,7 +66,7 @@ test('draft changes replace matching plans once and include new work with no pri
   assert.equal(ready.mark, 'ready');
   assert.deepEqual(ready.items.map(i => i.text), ['Button styles', 'Compact toolbar']);
   assert.equal(ready.label, 'Ready in Preview');
-  assert.equal(ready.items[0].href, '/docs/');
+  assert.equal(ready.items[0].href, '/docs/preview/');
   assert.equal(planned.mark, 'planned');
   assert.ok(!planned.items.some(i => i.id === 'window-buttons'));
   assert.ok(planned.items.some(i => i.id === 'open-with'));
@@ -84,5 +84,6 @@ test('published notes replace the draft without claiming unfinished plans shippe
   const everyday = roadmap.find(r => r.version === '0.2');
   assert.equal(everyday.status, 'released');
   assert.deepEqual(everyday.groups.map(g => g.mark), ['released']);
+  assert.equal(everyday.groups[0].items[0].href, '/docs/');
   assert.deepEqual(everyday.groups[0].items.map(i => i.text), ['Button styles', 'Compact toolbar']);
 });

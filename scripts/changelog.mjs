@@ -66,7 +66,16 @@ function main(command, arg) {
     return;
   }
   if (command === 'docs') {
-    checkDocs([...releases, ...drafts()], path => read('site/dist' + path + 'index.html'));
+    // Dated entries can still be awaiting publication. Match the actual
+    // changelog built by Pages when choosing which edition to check.
+    const changelog = read('site/dist/changelog/index.html');
+    for (const entry of [...releases, ...drafts()]) {
+      const published = changelog.includes('id="v' + entry.version + '"');
+      checkDocs([entry], path => {
+        const target = published ? path : path.replace(/^\/docs\//, '/docs/preview/');
+        return read('site/dist' + target + 'index.html');
+      });
+    }
     return;
   }
   const versions = [

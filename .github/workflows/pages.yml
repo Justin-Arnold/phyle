@@ -24,6 +24,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          # Build historical docs from the release tags.
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v5
         with:

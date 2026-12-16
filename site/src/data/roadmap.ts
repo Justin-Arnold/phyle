@@ -42,7 +42,10 @@ export function buildRoadmap(published: Release[], drafts: Notes[]) {
 			: release ? 'released' : draft ? 'in-progress' : 'planned';
 		const groups: ItemGroup[] = [];
 		const changes = (release ?? draft)?.groups.flatMap(g => g.items) ?? [];
-		const completed = changes.map(({ title, docs }) => ({ text: title, href: docs }));
+		const completed = changes.map(({ title, docs }) => ({
+			text: title,
+			href: release ? docs : docs?.replace(/^\/docs\//, '/docs/preview/'),
+		}));
 
 		if (status === 'later') {
 			groups.push({ label: 'Ideas, not scheduled', mark: 'later', items });

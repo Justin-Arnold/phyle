@@ -3,8 +3,8 @@ import { readDraft } from '../../../changelog/model';
 import { href } from '../lib/url';
 import { buildRoadmap } from './roadmap';
 
-// A release being prepared on dev may already have a date. Pages supplies
-// the published tag. Local builds can preview all dated notes offline.
+// A release being prepared on dev may already have a date. Use the same
+// published tag as the Stable docs.
 const stableTag = process.env.PHYLE_STABLE_TAG;
 const start = stableTag ? history.findIndex(r => 'v' + r.version === stableTag) : 0;
 if (start < 0) throw new Error('Missing release notes for ' + stableTag);

@@ -5,15 +5,16 @@ import { href } from '../lib/url';
 interface Props {
 	current?: NavKey;
 	showSource?: boolean;
+	docsHome?: string;
 }
-const { current, showSource = true } = Astro.props;
+const { current, showSource = true, docsHome } = Astro.props;
 ---
 
 <ul class="nav-links" role="list">
 	{
 		nav.map((item) => (
 			<li>
-				<a href={href(item.href)} class="nav-link" aria-current={current === item.key ? 'page' : undefined}>
+				<a href={item.key === 'docs' && docsHome ? docsHome : href(item.href)} class="nav-link" aria-current={current === item.key ? 'page' : undefined}>
 					{item.label}
 				</a>
 			</li>

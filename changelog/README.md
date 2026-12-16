@@ -4,6 +4,8 @@
 
 When a change is ready for Preview, add it to `changelog/MAJOR.MINOR.0.draft.json` without a release date. Each push to `dev` publishes the draft’s change titles and docs links on the roadmap. The first entry marks that milestone in progress. Keep unfinished work out of the draft.
 
+Use the normal `/docs/` path for each feature. The roadmap links to the same topic under `/docs/preview/` until the release is public.
+
 For a planned change, set `roadmap` to the corresponding item’s `id` in [roadmap.ts](../site/src/data/roadmap.ts), for example `"roadmap": "window-buttons"`. This moves the item from planned to ready. Omit the field for a new addition. Mark new features in the docs with their first version.
 
 ## At release

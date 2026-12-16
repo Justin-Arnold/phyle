@@ -3,6 +3,7 @@ import { href } from '../../lib/url';
 import Search from 'virtual:starlight/components/Search';
 import Logo from '../Logo.astro';
 import NavLinks from '../NavLinks.astro';
+import { docsLink, docsVersion } from '../../lib/docs';
 ---
 
 <div class="docs-header">
@@ -13,7 +14,7 @@ import NavLinks from '../NavLinks.astro';
 	</a>
 	<div class="docs-search print:hidden"><Search /></div>
 	<nav class="docs-nav" aria-label="Site">
-		<NavLinks current="docs" />
+		<NavLinks current="docs" docsHome={docsLink('docs', docsVersion(Astro.locals.starlightRoute.id))} />
 	</nav>
 </div>
 
