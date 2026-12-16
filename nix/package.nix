@@ -104,7 +104,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
   meta = {
     description = "A dual-pane file manager for Linux";
     homepage = "https://github.com/Justin-Arnold/phyle";
-    license = lib.licenses.mit;
+    license = lib.licenses.gpl3Only;
     mainProgram = "phyle";
     platforms = lib.platforms.linux;
   };
