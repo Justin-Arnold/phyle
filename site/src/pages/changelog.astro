@@ -2,7 +2,7 @@
 import Base from '../layouts/Base.astro';
 import { releases } from '../data/changelog';
 import { releaseDate } from '../../../changelog/model';
-import { SOURCE_URL } from '../data/nav';
+import { SOURCE_URL, releaseLicenseUrl } from '../data/nav';
 import { href } from '../lib/url';
 ---
 
@@ -24,6 +24,7 @@ import { href } from '../lib/url';
 					</a>
 					<time datetime={date}>{releaseDate(date)}</time>
 					<a class="github" href={SOURCE_URL + '/releases/tag/v' + version}>GitHub release ↗</a>
+					<a class="github" href={releaseLicenseUrl(version)} aria-label={'License for Phyle ' + version}>License</a>
 				</header>
 				<div>
 					<h2 class="h-m" id={'release-' + version}>{title}</h2>

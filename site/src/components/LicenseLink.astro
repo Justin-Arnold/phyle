@@ -1,6 +1,6 @@
 ---
 import { license as previewLicense } from '../../../package.json';
-import { SOURCE_URL } from '../data/nav';
+import { releaseLicenseUrl } from '../data/nav';
 import { href } from '../lib/url';
 
 interface Props {
@@ -15,8 +15,8 @@ const releases = import.meta.glob<string>('../content/docs/docs/versions/*/licen
 const preview = version === 'preview';
 const license = preview ? previewLicense : releases[`../content/docs/docs/versions/${version}/license.json`];
 if (!license) throw new Error('Missing license for ' + version);
-const label = license === 'GPL-3.0-only' ? 'GNU GPLv3 only' : license === 'MIT' ? 'MIT License' : license;
-const url = preview ? href('/license.txt') : `${SOURCE_URL}/blob/v${version}/LICENSE`;
+const label = license === 'GPL-3.0-only' ? 'GNU GPLv3 only' : 'License';
+const url = preview ? href('/license.txt') : releaseLicenseUrl(version);
 ---
 
 <a href={url}>{label}</a>
