@@ -60,7 +60,12 @@ export function prepareDocs() {
 		for (const file of files) {
 			const name = file.slice(docs.length + 1);
 			const slug = name === 'index.mdx' ? '' : '/' + name.slice(0, -4);
-			const page = read(file)
+			let source = read(file);
+			// The first published shortcut guide predates the shared caution.
+			if (version === stable && version === '0.1.1' && name === 'keyboard-shortcuts.mdx') {
+				source = source.replace('## Window', "import ShortcutNotice from '../../../components/ShortcutNotice.astro';\n\n<ShortcutNotice />\n\n## Window");
+			}
+			const page = source
 				.replaceAll('/docs/', `/${prefix}/`)
 				.replace(/^---\n/, `---\nslug: ${prefix}${slug}\n`)
 				.replaceAll("from '../../../data/", "from './")

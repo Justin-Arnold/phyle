@@ -1,0 +1,14 @@
+---
+import { Aside } from '@astrojs/starlight/components';
+import { latest } from '../data/changelog';
+import { docsVersion } from '../lib/docs';
+
+const version = docsVersion(Astro.locals.starlightRoute.id);
+const current = !version || version === 'preview';
+---
+
+{current && latest.version.startsWith('0.') && (
+	<Aside type="caution">
+		<p>Some default keyboard shortcuts will change before Phyle 1.0.</p>
+	</Aside>
+)}
