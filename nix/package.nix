@@ -40,7 +40,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
       ../package-lock.json
       ../vite.config.js
       ../scripts
-      ../changelog
+      # Roadmap-only changes should not rebuild the desktop app.
+      (lib.fileset.fileFilter (file: !(lib.hasSuffix ".draft.json" file.name)) ../changelog)
       ../site/site.config.mjs
       ../src-tauri
       # The interface: the build makes its page, and a Rust test compares its

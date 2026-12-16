@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
 import test from 'node:test';
-import { compareVersions, readRelease } from '../changelog/model.ts';
-import { checkDocs, checkTag, history, markdown } from './changelog.mjs';
+import { compareVersions, readDraft, readRelease } from '../changelog/model.ts';
+import { checkDocs, checkTag, drafts, history, markdown } from './changelog.mjs';
 
 const patch = { title: 'Update', date: '2026-12-14', fixes: [{title: 'Search', description: 'A fix.'}] };
 const release = readRelease('0.2.1', patch);
@@ -32,4 +33,24 @@ test('historical entries render separately with absolute links and no empty sect
   assert.doesNotMatch(markdown(releases.find(r => r.version === '0.1.1')), /## New features/);
   assert.throws(() => checkDocs(releases, () => ''), /Broken changelog link/);
   assert.throws(() => checkDocs(releases, () => '<html>'), /Broken changelog link/);
+});
+
+const notes = {
+  title: 'Everyday',
+  features: [{ title: 'Button styles', description: 'Choose a style.', docs: '/docs/' }],
+  improvements: [{ title: 'Compact toolbar', description: 'Save space.' }],
+};
+
+test('drafts are validated separately and never bundled as releases', () => {
+  assert.throws(() => readDraft('0.2.0', patch));
+  assert.throws(() => readDraft('0.2', notes));
+  assert.throws(() => readDraft('0.2.0', { ...notes, features: patch.fixes }));
+  assert.throws(() => readRelease('0.2.0', notes));
+  const published = history();
+  const pending = drafts();
+  const files = readdirSync(new URL('../changelog/', import.meta.url));
+  assert.deepEqual(pending.map(d => d.version + '.draft.json').sort(), files.filter(f => f.endsWith('.draft.json')).sort());
+  for (const draft of pending) {
+    assert.ok(!published.some(r => r.version === draft.version), 'Remove the draft for ' + draft.version);
+  }
 });

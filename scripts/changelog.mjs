@@ -1,18 +1,23 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compareVersions, isVersion, readRelease, releaseDate, siteUrl } from '../changelog/model.ts';
+import { compareVersions, isVersion, readDraft, readRelease, releaseDate, siteUrl } from '../changelog/model.ts';
 
 const root = new URL('../', import.meta.url);
 const read = path => readFileSync(new URL(path, root), 'utf8');
 const json = path => JSON.parse(read(path));
 
-export function history() {
+function notes(draft) {
+  const suffix = draft ? '.draft.json' : '.json';
+  const parse = draft ? readDraft : readRelease;
   return readdirSync(new URL('changelog/', root))
-    .filter(file => file.endsWith('.json'))
-    .map(file => readRelease(file.slice(0, -5), json('changelog/' + file)))
+    .filter(file => file.endsWith('.json') && file.endsWith('.draft.json') === draft)
+    .map(file => parse(file.slice(0, -suffix.length), json('changelog/' + file)))
     .sort((a, b) => compareVersions(b.version, a.version));
 }
+
+export const history = () => notes(false);
+export const drafts = () => notes(true);
 
 export function checkTag(tag, versions, releases) {
   const version = tag.slice(1);
@@ -61,7 +66,7 @@ function main(command, arg) {
     return;
   }
   if (command === 'docs') {
-    checkDocs(releases, path => read('site/dist' + path + 'index.html'));
+    checkDocs([...releases, ...drafts()], path => read('site/dist' + path + 'index.html'));
     return;
   }
   const versions = [

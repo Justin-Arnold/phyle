@@ -12,11 +12,14 @@ export interface Change {
   docs?: string;
 }
 
-export interface Release {
+export interface Notes {
   version: string;
-  date: string;
   title: string;
   groups: { label: string; items: Change[] }[];
+}
+
+export interface Release extends Notes {
+  date: string;
 }
 
 export function siteUrl(path: string): string {
@@ -47,16 +50,11 @@ function change(value: unknown, feature: boolean): value is Change {
   return text(value.docs) && /^\/(?:[a-z0-9-]+\/)*(?:#[a-z0-9-]+)?$/.test(value.docs);
 }
 
-export function readRelease(version: string, data: unknown): Release {
+export function readDraft(version: string, data: unknown): Notes {
   if (!isVersion(version) || !record(data) || !text(data.title)) {
     throw new Error('Invalid changelog filename or title: ' + version);
   }
-  const { date, title } = data;
-  if (!text(date) || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-      !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) {
-    throw new Error('Invalid release date for ' + version);
-  }
-  const groups: Release['groups'] = [];
+  const groups: Notes['groups'] = [];
   for (const [key, label] of Object.entries(sections)) {
     const items = data[key];
     if (items === undefined) continue;
@@ -65,10 +63,20 @@ export function readRelease(version: string, data: unknown): Release {
     }
     if (items.length) groups.push({ label, items });
   }
-  if (!groups.length || Object.keys(data).some(k => !['date', 'title', ...Object.keys(sections)].includes(k))) {
+  if (!groups.length || Object.keys(data).some(k => !['title', ...Object.keys(sections)].includes(k))) {
     throw new Error('Missing changes or unknown field in ' + version);
   }
-  return { version, title, date, groups };
+  return { version, title: data.title, groups };
+}
+
+export function readRelease(version: string, data: unknown): Release {
+  if (!record(data)) throw new Error('Invalid changelog entry: ' + version);
+  const { date, ...notes } = data;
+  if (!text(date) || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) {
+    throw new Error('Invalid release date for ' + version);
+  }
+  return { ...readDraft(version, notes), date };
 }
 
 export function releaseDate(date: string): string {
