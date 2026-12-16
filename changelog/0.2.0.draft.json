@@ -1,6 +1,11 @@
 {
-  "title": "Window controls and a compact toolbar",
+  "title": "Everyday improvements",
   "features": [
+    {
+      "title": "Changelog and What’s new",
+      "description": "Read the changelog offline in Settings → About. After a major or minor upgrade, open What’s new in the bottom bar to see what changed.",
+      "docs": "/docs/transfers-and-tools/#changelog"
+    },
     {
       "title": "Window button styles",
       "description": "Open Settings → Appearance → Window button style to preview and choose macOS, GNOME or Windows. Changing the style keeps the same buttons on the same side.",
@@ -9,7 +14,7 @@
   ],
   "improvements": [
     {
-      "title": "More room for the folder name",
+      "title": "Compact toolbar",
       "description": "When space is tight, open the Folder actions menu beside Search to switch views, change the sort order or add or remove a favourite. The Search field stays visible.",
       "docs": "/docs/panes-and-navigation/#compact-toolbar"
     }
