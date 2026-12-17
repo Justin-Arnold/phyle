@@ -606,6 +606,84 @@ describe('the log', () => {
 });
 
 describe('creation in a folder', () => {
+  const item = (label: string) => [...document.querySelectorAll<HTMLElement>('[role=menuitem]')]
+    .find((option) => option.textContent?.trim().startsWith(label));
+  const row = (path: string) => list('left')?.querySelector<HTMLElement>(`[data-path="${path}"]`);
+  const rightClick = async (element: HTMLElement | null | undefined) => {
+    if (!element) {
+      throw new Error('Missing menu target');
+    }
+    await userEvent.click(element, { button: 'right' });
+    await expect.poll(() => document.querySelector('[role=menu]')).not.toBeNull();
+  };
+  const choose = async (label: string) => {
+    await expect.poll(() => item(label)).toBeDefined();
+    await userEvent.click(item(label)!);
+    await expect.poll(dialogField).not.toBeNull();
+    await expect.poll(() => document.activeElement).toBe(dialogField());
+  };
+
+  it.each(['list', 'grid', 'columns'] as const)('creates inside a folder in %s without navigating and reveals in the original pane', async (view) => {
+    const left = usePane('left');
+    left.setView(view);
+    await focusLeft(`${HOME}/notes.txt`);
+    await rightClick(row(DOCS));
+    expect(item('New folder…')?.textContent?.trim()).toBe('New folder…');
+    await choose('New file…');
+    expect(dialog()?.textContent).toContain('New file in docs');
+    // A sibling of docs already has this name.
+    await userEvent.keyboard('notes.txt{Enter}');
+    await expect.poll(() => backend.has(`${DOCS}/notes.txt`)).toBe(true);
+    await expect.poll(() => usePane('right').paths).toContain(`${DOCS}/notes.txt`);
+    expect(left.location).toBe(HOME);
+    expect(left.showsFolder(DOCS)).toBe(false);
+    const reveal = () => buttonNamed('Show in Folder');
+    await expect.poll(reveal).not.toBeNull();
+    const currentTab = left.newTab({ path: HOME });
+    await expect.poll(() => left.location).toBe(HOME);
+    useWorkspace().focusPane('right');
+    await userEvent.click(reveal()!);
+    await expect.poll(() => left.focused?.path).toBe(`${DOCS}/notes.txt`);
+    expect(left.location).toBe(DOCS);
+    expect(useWorkspace().activePane).toBe('left');
+    expect(left.activeTabId).toBe(currentTab);
+    expect(left.tabList.map((tab) => tab.location)).toEqual([HOME, DOCS]);
+    expect(reveal()).toBeNull();
+  });
+
+  it('uses the expanded descendant and keeps the tree open', async () => {
+    const left = usePane('left');
+    const inner = `${DOCS}/inner`;
+    backend.add(inner, { kind: 'directory' });
+    await left.toggleExpanded(DOCS);
+    await left.toggleExpanded(inner);
+    await nextTick();
+    await rightClick(row(inner));
+    await choose('New folder…');
+    await userEvent.keyboard('sub{Enter}');
+    await expect.poll(() => left.paths).toContain(`${inner}/sub`);
+    expect(left.location).toBe(HOME);
+    expect(backend.has(`${DOCS}/sub`)).toBe(false);
+    await expect.poll(() => buttonNamed('Show in Folder')).not.toBeNull();
+    await userEvent.click(buttonNamed('Show in Folder')!);
+    await expect.poll(() => left.focused?.path).toBe(`${inner}/sub`);
+    expect(left.location).toBe(inner);
+  });
+
+  it('hides both commands on a file and a mixed selection', async () => {
+    await rightClick(row(`${HOME}/notes.txt`));
+    expect(item('New file…')).toBeUndefined();
+    expect(item('New folder…')).toBeUndefined();
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(() => document.querySelector('[role=menu]')).toBeNull();
+    await focusLeft(DOCS);
+    await userEvent.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(usePane('left').selectedPaths.length).toBeGreaterThan(1);
+    await rightClick(row(DOCS));
+    expect(item('New file…')).toBeUndefined();
+    expect(item('New folder…')).toBeUndefined();
+  });
+
   it('keeps Shift+F7 in the other pane and never overwrites typed input after a slow check', async () => {
     let finish!: (exists: boolean) => void;
     backend.pendingProbe = new Promise((resolve) => { finish = resolve; });

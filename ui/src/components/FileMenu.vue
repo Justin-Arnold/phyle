@@ -19,11 +19,13 @@ import { parseLocation } from '@/model/paths';
 import { ICONS } from '@/model/icons';
 import LucideIcon from './LucideIcon.vue';
 import { TAG_COLORS, tagFill } from '@/model/tags';
+import type { CreateKind } from '@/stores/creation';
 import { useSettings } from '@/stores/settings';
 
 const props = defineProps<{
   /** The menu for an item, or for the folder's empty space. */
   kind: 'entry' | 'background';
+  newItems: readonly CreateKind[];
   /** The item the menu is for. */
   entry: Entry | null;
   /** The selected items, which the custom tools must fit. */
@@ -82,17 +84,19 @@ const groups = computed<MenuItem[][]>(() => {
   const canBrowse = entry !== null && !isFolder && archiveRoot(entry.path) !== null;
   const extractable = entry !== null && !isFolder && canExtract(entry.path);
   const isOneFile = entry !== null && !isFolder && props.entries.length <= 1;
+  const create = props.newItems.map((kind) => `entry.new-${kind}`);
   const ids: (string | false)[][] =
     props.kind === 'entry'
       ? [
           ['entry.open', !isFolder && 'entry.open-with', 'entry.edit', isFolder && 'tab.focused-folder', isLocal && 'entry.reveal'],
+          create,
           ['clipboard.path', 'entry.rename', 'entry.batch-rename', 'entry.permissions', isOneFile && 'entry.checksum'],
           ['entry.copy-other', 'entry.move-other'],
           ['entry.create-archive', canBrowse && 'folder.open-focused', extractable && 'entry.extract'],
           ['entry.delete'],
         ]
       : [
-          ['entry.new-folder', 'entry.new-file'],
+          create,
           ['folder.refresh', 'tab.new', 'clipboard.folder-path', 'folder.terminal'],
           ['folders.compare'],
         ];
@@ -107,7 +111,8 @@ const groups = computed<MenuItem[][]>(() => {
           return {
             id,
             title: menuTitles.value[id] ?? paneCommandById.get(id)?.title ?? appCommandById.get(id)?.title ?? id,
-            keys: key ? formatChord(parseChord(key)) : '',
+            // F7 creates in the pane, even when the highlighted row is a folder.
+            keys: key && (props.kind === 'background' || !create.includes(id)) ? formatChord(parseChord(key)) : '',
           };
         })
         .filter((item) => wanted === '' || item.title.toLowerCase().includes(wanted)),

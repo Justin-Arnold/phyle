@@ -26,6 +26,7 @@ import { useArchives } from '@/stores/archives';
 import { useBatchRename } from '@/stores/batchRename';
 import { usePermissions } from '@/stores/permissions';
 import { useLayout } from '@/stores/layout';
+import { creationKinds } from '@/stores/creation';
 import { useOperations } from '@/stores/operations';
 import { useQuickLook } from '@/stores/quickLook';
 import { useTransfers } from '@/stores/transfers';
@@ -549,6 +550,9 @@ function onDoubleClick(event: MouseEvent): void {
 
 /** Which menu a right click opens: an item's, or the folder's for its empty space. */
 const menuKind = ref<'entry' | 'background'>('entry');
+// Capture the row itself. Focus can be elsewhere by the time the menu closes.
+const menuFolder = ref<string | null>(null);
+const newItems = computed(() => menuFolder.value ? creationKinds(menuFolder.value) : []);
 /** The command picked in the menu, run once the menu has closed. */
 const favoriteChange = computed(() => library.menuChange(
   menuKind.value === 'entry' ? selectedEntries.value : [{ path: pane.location, kind: 'directory' }],
@@ -557,13 +561,20 @@ const favoriteChange = computed(() => library.menuChange(
 let afterMenu: string | FavoriteChange | null = null;
 
 function onContextMenu(event: MouseEvent): void {
-  // The child columns of column view have no menu of their own yet.
-  if (event.target instanceof Element && event.target.closest('[data-child-columns]')) {
+  const target = event.target instanceof Element ? event.target : null;
+  const folder = target?.closest<HTMLElement>('[data-folder]')?.dataset.path;
+  menuFolder.value = null;
+  if (target?.closest('[data-child-columns]')) {
     event.preventDefault();
     event.stopPropagation();
     return;
   }
   menuKind.value = rowIndexAt(event.target) === null ? 'background' : 'entry';
+  if (menuKind.value === 'background') {
+    menuFolder.value = pane.location;
+  } else if (folder && pane.selectedPaths.length <= 1) {
+    menuFolder.value = folder;
+  }
 }
 
 // The menu holds focus while it's open, so focus returns to the list, and the
@@ -571,11 +582,16 @@ function onContextMenu(event: MouseEvent): void {
 function onMenuCloseAutoFocus(event: Event): void {
   event.preventDefault();
   const id = afterMenu;
+  const folder = menuKind.value === 'background' ? null : menuFolder.value;
   afterMenu = null;
   requestAnimationFrame(() => {
     scroller.value?.focus({ preventScroll: true });
     if (id && typeof id !== 'string') {
       void library.changeFavorites(id);
+      return;
+    }
+    if (folder && (id === 'entry.new-folder' || id === 'entry.new-file')) {
+      void operations.create(pane, id === 'entry.new-folder' ? 'folder' : 'file', { folder });
       return;
     }
     if (id?.startsWith('tool:')) {
@@ -798,6 +814,7 @@ onBeforeUnmount(() => {
     </ContextMenuTrigger>
     <FileMenu
       :kind="menuKind"
+      :new-items="newItems"
       :entry="menuKind === 'entry' ? pane.focused : null"
       :entries="menuKind === 'entry' ? selectedEntries : []"
       :favorite-action="favoriteChange?.action"
