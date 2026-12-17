@@ -8,8 +8,16 @@ use super::Mode;
 use crate::error::{Error, Result};
 use crate::{copier, paths};
 
+fn create_error(action: &str, path: &Path, error: std::io::Error) -> Error {
+    if error.kind() == std::io::ErrorKind::AlreadyExists {
+        paths::occupied(path)
+    } else {
+        Error::io(action, path, error)
+    }
+}
+
 pub(super) fn create_folder(path: &Path) -> Result<()> {
-    fs::create_dir(path).map_err(|error| Error::io("Unable to create directory", path, error))
+    fs::create_dir(path).map_err(|error| create_error("Unable to create directory", path, error))
 }
 
 /// Creates an empty file, refusing to touch anything already at `path`.
@@ -19,7 +27,7 @@ pub(super) fn create_file(path: &Path) -> Result<()> {
         .create_new(true)
         .open(path)
         .map(drop)
-        .map_err(|error| Error::io("Unable to create file", path, error))
+        .map_err(|error| create_error("Unable to create file", path, error))
 }
 
 /// Sets `mode` on `path`. With `recursive`, everything below a folder changes

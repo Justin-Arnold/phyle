@@ -27,7 +27,7 @@ fn a_new_file_is_empty_and_never_replaces_an_existing_one() {
     let error = LocalFs
         .create_file(&Scratch::text(&target))
         .expect_err("create should refuse an existing path");
-    assert_eq!(error.kind, ErrorKind::Io);
+    assert_eq!(error.kind, ErrorKind::Exists);
     assert_eq!(
         fs::read_to_string(&target).expect("read preserved file"),
         "keep me"
