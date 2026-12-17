@@ -604,3 +604,19 @@ describe('the log', () => {
     host.remove();
   });
 });
+
+describe('creation in a folder', () => {
+  it('keeps Shift+F7 in the other pane and never overwrites typed input after a slow check', async () => {
+    let finish!: (exists: boolean) => void;
+    backend.pendingProbe = new Promise((resolve) => { finish = resolve; });
+    await userEvent.keyboard('{Shift>}{F7}{/Shift}');
+    await expect.poll(() => dialog()?.textContent).toContain('New folder in docs');
+    await expect.poll(() => document.activeElement).toBe(dialogField());
+    await userEvent.keyboard('My folder');
+    finish(true);
+    await nextTick();
+    await userEvent.keyboard('{Enter}');
+    await expect.poll(() => backend.has(`${DOCS}/My folder`)).toBe(true);
+    expect(buttonNamed('Show in Folder')).toBeNull();
+  });
+});

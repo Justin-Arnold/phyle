@@ -1,7 +1,8 @@
 import { commands } from '@/api/bindings';
 import { call } from '@/api/call';
 import { trustingKeys } from '@/api/hostKey';
-import { parseLocation } from '@/model/paths';
+import { childPath, parseLocation } from '@/model/paths';
+import { uniqueChildName } from '@/model/transfer';
 import { useDrives } from './drives';
 
 export type CreateKind = 'folder' | 'file';
@@ -49,4 +50,21 @@ export async function destination(target: CreateTarget): Promise<string | null> 
     throw new Error('Couldn’t determine the starting folder.');
   }
   return target.useRemoteHome ? home : target.folder;
+}
+
+/** Check only the candidate names, never fetch a whole listing for a suggestion. */
+export async function suggestName(folder: string, base: string, taken: Set<string>, signal: AbortSignal): Promise<string | null> {
+  try {
+    while (!signal.aborted) {
+      const name = uniqueChildName(base, taken);
+      const path = childPath(folder, name);
+      if (!path || !(await call(commands.entryExists(path)))) {
+        return name;
+      }
+      taken.add(name);
+    }
+  } catch {
+    // A suggestion is optional. The create command checks again and reports errors.
+  }
+  return null;
 }

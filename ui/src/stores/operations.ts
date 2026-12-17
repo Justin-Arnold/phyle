@@ -23,12 +23,12 @@ import {
   type UndoHistory,
 } from '@/model/undo';
 import { SYNTHETIC_ROOT } from '@/sources';
-import { creationKinds, destination, type CreateKind } from './creation';
+import { creationKinds, destination, suggestName, type CreateKind } from './creation';
 import { useDialogs } from './dialogs';
 import { failureOf, useJobs, type JobEnding } from './jobs';
 import { useLibrary } from './library';
 import { useNotices } from './notices';
-import { reloadShowing, type PaneStore } from './pane';
+import { reloadShowing, usePane, type PaneStore } from './pane';
 import { useSettings } from './settings';
 
 /** Why a name can't be used for an item, or null when it can. */
@@ -223,39 +223,49 @@ export const useOperations = defineStore('operations', () => {
     if (!folder) {
       return;
     }
-    const taken = new Set(pane.entries.map((item) => item.name));
-    const suggested = uniqueChildName(kind === 'folder' ? 'New Folder' : 'New File', taken);
-    const typed = await dialogs.prompt({
-      title: kind === 'folder' ? 'New folder' : 'New file',
-      confirmLabel: 'Create',
-      value: suggested,
-      selection: [0, suggested.length],
-    });
-    if (typed === null) {
+    const base = kind === 'folder' ? 'New Folder' : 'New File';
+    const known = pane.entriesIn(folder) ?? usePane(pane.id === 'left' ? 'right' : 'left').entriesIn(folder);
+    const taken = new Set(known?.map((item) => item.name));
+    const title = `${kind === 'folder' ? 'New folder' : 'New file'} in ${nameOf(folder)}`;
+    let value = uniqueChildName(base, taken);
+    let problem: string | undefined;
+    for (;;) {
+      const typed = await dialogs.prompt({
+        title,
+        confirmLabel: 'Create',
+        value,
+        problem,
+        suggest: problem ? undefined : (signal) => suggestName(folder, base, taken, signal),
+      });
+      if (typed === null) {
+        return;
+      }
+      value = typed;
+      const invalid = nameProblem(typed);
+      const path = invalid ? null : childPath(folder, typed);
+      if (!path) {
+        problem = invalid ?? `“${typed}” can’t be used as a name.`;
+        continue;
+      }
+      try {
+        await withSudo([path], `Creating ${quoted(path)}`, (password) =>
+          call(kind === 'folder' ? commands.folderCreate(path, password) : commands.fileCreate(path, password)),
+        );
+      } catch (failure) {
+        if (failure instanceof PhyleError && failure.code === 'exists') {
+          problem = `An item with this name already exists in ${nameOf(folder)}.`;
+          continue;
+        }
+        notices.failed(`Couldn’t create ${quoted(path)}`, failure);
+        return;
+      }
+      jobs.log({ operation: `create-${kind}`, label: `Created ${quoted(path)}`, path });
+      await refreshShowing([folder]);
+      if (pane.location === folder) {
+        pane.focusPath(path);
+      }
       return;
     }
-    const problem = nameProblem(typed);
-    const path = problem ? null : childPath(folder, typed);
-    if (path === null) {
-      notices.show(problem ?? `“${typed}” can’t be used as a name.`, 'error');
-      return;
-    }
-    if (taken.has(typed)) {
-      notices.show(`“${typed}” already exists here.`, 'error');
-      return;
-    }
-    try {
-      await withSudo([path], `Creating ${quoted(path)}`, (password) =>
-        call(kind === 'folder' ? commands.folderCreate(path, password) : commands.fileCreate(path, password)),
-      );
-    } catch (failure) {
-      const exists = failure instanceof PhyleError && failure.code === 'exists';
-      notices.failed(`Couldn’t create ${quoted(path)}`, exists ? new Error('Something with that name already exists.') : failure);
-      return;
-    }
-    jobs.log({ operation: `create-${kind}`, label: `Created ${quoted(path)}`, path });
-    await refreshShowing([folder]);
-    pane.focusPath(path);
   }
 
   /**
