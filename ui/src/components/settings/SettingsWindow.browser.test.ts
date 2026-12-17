@@ -18,8 +18,15 @@ const dialog = () => page.getByRole('dialog', { name: 'Settings' });
 beforeEach(() => {
   calls = [];
   let saved: unknown = null;
+  let backups = { folder: null as string | null, keep: 3, localFolder: '/private/backups' };
   mockIPC((cmd, payload) => {
     calls.push(cmd);
+    if (cmd === 'backup_settings') return backups;
+    if (cmd === 'backup_folder_choose') return '/mnt/drive';
+    if (cmd === 'backup_settings_save') {
+      backups = { ...backups, ...payload };
+      return backups;
+    }
     if (cmd === 'prefs_save' && payload && 'value' in payload) {
       saved = payload.value;
     }
@@ -63,6 +70,21 @@ describe('the settings window', () => {
     await userEvent.keyboard('{Escape}');
     await expect.poll(() => useSettingsWindow().shown).toBe(false);
     await expect.element(dialog()).not.toBeInTheDocument();
+  });
+
+  it('changes the backup destination and retention independently of the database', async () => {
+    useSettingsWindow().open('safety');
+    await expect.element(page.getByText('/private/backups')).toBeVisible();
+    await page.getByRole('button', { name: 'Database backup folder' }).click();
+    await expect.element(page.getByText('/mnt/drive')).toBeVisible();
+    const limit = page.getByRole('combobox', { name: 'Migration backups to keep' });
+    await expect.poll(() => limit.element().textContent).toContain('Last 3');
+    await limit.click();
+    await page.getByRole('option', { name: 'Keep all' }).click();
+    await page.getByRole('button', { name: 'Use default' }).click();
+    await expect.element(page.getByText('/private/backups')).toBeVisible();
+    await expect.poll(() => limit.element().textContent).toContain('Keep all');
+    expect(calls.filter((cmd) => cmd === 'backup_settings_save')).toHaveLength(3);
   });
 
   it('keeps all three previews static and saves the style selected by click or keyboard', async () => {

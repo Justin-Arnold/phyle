@@ -1,6 +1,7 @@
 <script setup vapor lang="ts">
 import { computed } from 'vue';
 import { useSettings } from '@/stores/settings';
+import BackupSettings from './BackupSettings.vue';
 import ChoiceGroup from './ChoiceGroup.vue';
 import SettingRow from './SettingRow.vue';
 import ToggleSwitch from './ToggleSwitch.vue';
@@ -61,5 +62,6 @@ const deleteHint = computed(() =>
         @update:model-value="(value: boolean) => settings.update({ parallelTransfers: value ? 'auto' : 'off' })"
       />
     </SettingRow>
+    <BackupSettings />
   </div>
 </template>
