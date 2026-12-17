@@ -1,11 +1,12 @@
 //! Offline commands and native dialogs. No webview, jobs, saved connections
 //! or keyring are needed to list, verify or restore a backup.
 use std::ffi::OsString;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use gtk::{prelude::*, DialogFlags, MessageType, ResponseType as Response};
 
-use super::{backups, Choice, Prompts, Sql};
+use super::{backups, restore, Choice, Prompts, Sql};
 use crate::db::location;
 use crate::error::Result;
 
@@ -73,7 +74,34 @@ pub fn select_folder() -> Option<String> {
     .and_then(|p| p.into_os_string().into_string().ok())
 }
 
-fn terminal(path: &Path) -> Sql<()> {
+const RESTORE_NOTICE: &str =
+    "Changes since this backup will be absent. Transfers return as history only. \
+    You may need to sign in again. Phyle will preserve the current database before replacing it.";
+
+fn description(path: &Path, copy: &backups::Backup) -> String {
+    format!(
+        "{}\n\nRestore to {}\n\n{RESTORE_NOTICE}",
+        copy.label(),
+        path.display()
+    )
+}
+
+fn answer(prompt: &str) -> String {
+    eprint!("{prompt} ");
+    let _ = io::stderr().flush();
+    let mut reply = String::new();
+    if io::stdin().read_line(&mut reply).is_err() {
+        return String::new();
+    }
+    reply.trim().to_owned()
+}
+
+enum Action<'a> {
+    List,
+    Restore(Option<&'a OsString>),
+}
+
+fn terminal(path: &Path, action: Action<'_>) -> Sql<()> {
     let (copies, warnings) = backups::list(path);
     println!(
         "Database  {}\nBackups   {}",
@@ -89,6 +117,31 @@ fn terminal(path: &Path) -> Sql<()> {
     if copies.is_empty() {
         println!("No migration backups found.");
     }
+    let Action::Restore(argument) = action else {
+        return Ok(());
+    };
+    let selection = argument.cloned().unwrap_or_else(|| {
+        answer("Enter a backup number or path, or leave blank to cancel.").into()
+    });
+    if selection.is_empty() {
+        return Ok(());
+    }
+    let file = match selection.to_str().and_then(|s| s.parse::<usize>().ok()) {
+        Some(i) if i > 0 && i <= copies.len() => copies[i - 1].path.clone(),
+        Some(_) => return super::fail("Choose a listed backup number."),
+        None => PathBuf::from(selection),
+    };
+    let copy = restore::inspect(file)?;
+    println!("\n{}", description(path, &copy));
+    if answer("Type restore to continue.") != "restore" {
+        println!("Restore cancelled.");
+        return Ok(());
+    }
+    let kept = restore::install(path, &copy)?;
+    println!(
+        "Backup restored. Previous files are in {}. Reopen Phyle to continue.",
+        kept.display()
+    );
     Ok(())
 }
 
@@ -99,15 +152,16 @@ pub fn command(args: Vec<OsString>) -> Option<i32> {
         return None;
     }
     let sub = args[1].to_str()?;
-    if !matches!(sub, "backups" | "--help") {
+    if !matches!(sub, "backups" | "restore" | "--help") {
         return None;
     }
     let result: Result<i32> = (|| {
         let path = location::store_file()?;
         let result = match sub {
-            "backups" if args.len() == 2 => terminal(&path),
+            "backups" if args.len() == 2 => terminal(&path, Action::List),
+            "restore" if args.len() <= 3 => terminal(&path, Action::Restore(args.get(2))),
             _ => {
-                println!("phyle db backups");
+                println!("phyle db backups\nphyle db restore [NUMBER|PATH]");
                 return Ok(if sub == "--help" { 0 } else { 2 });
             }
         };

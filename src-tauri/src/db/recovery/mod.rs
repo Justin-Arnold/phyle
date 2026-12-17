@@ -2,17 +2,17 @@
 //! journal replay, keyring cleanup or remote connections.
 mod backups;
 mod files;
+mod restore;
 #[cfg(test)]
 mod tests;
 mod ui;
 
 use super::{
     migrate,
-    query::{Context, Fault, Sql},
+    query::{self, Context, Fault, Sql},
 };
 pub use backups::BackupSettings;
 use backups::Choice;
-#[cfg(test)]
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 pub use ui::{command, select_folder};
@@ -32,6 +32,11 @@ fn fail<T>(message: impl Into<String>) -> Sql<T> {
 }
 
 pub(super) fn before_open(path: &Path, ask: &Prompts) -> Sql<Option<PathBuf>> {
+    if restore::interrupted(path) {
+        return fail(
+            "A previous restore was interrupted. Open recovery to restore a verified backup.",
+        );
+    }
     if path.is_file() {
         let source = files::read_only(path)?;
         let version = migrate::version(&source)?;
@@ -54,6 +59,54 @@ pub(super) fn before_open(path: &Path, ask: &Prompts) -> Sql<Option<PathBuf>> {
         }
     }
     Ok(None)
+}
+
+/// Only consume database structures produced by the migrations we ship.
+/// A version number alone can't rule out a foreign database or extra triggers.
+fn check_schema(conn: &Connection, v: usize) -> Sql<()> {
+    if v > migrate::CURRENT {
+        return fail(format!("V{v} needs a newer version of Phyle."));
+    }
+    let objects = |c: &Connection| {
+        query::query_all::<(String, String, String), Vec<_>>(
+            c,
+            "SELECT type,name,sql FROM sqlite_schema
+             WHERE name NOT GLOB 'sqlite_*' AND sql IS NOT NULL ORDER BY type,name",
+            [],
+            |r| {
+                let name: String = r.get(1)?;
+                let mut sql: String = r.get(2)?;
+                // The early unversioned metadata table had different whitespace.
+                if name == "meta" {
+                    sql.retain(|c| !c.is_ascii_whitespace());
+                }
+                Ok((r.get(0)?, name, sql))
+            },
+        )
+        .ctx("Cannot read database structure")
+    };
+    let actual = objects(conn)?;
+    let expected = Connection::open_in_memory().ctx("Cannot check backup structure")?;
+    for sql in migrate::UPGRADES
+        .iter()
+        .copied()
+        .take(if v == 0 { migrate::CURRENT } else { v })
+    {
+        expected
+            .execute_batch(sql)
+            .ctx("Cannot reproduce the expected schema")?;
+        // V0 can hold just metadata, or a legacy schema with its version reset.
+        if v == 0 {
+            let known = objects(&expected)?;
+            if actual.iter().all(|entry| known.contains(entry)) {
+                return Ok(());
+            }
+        }
+    }
+    if actual != objects(&expected)? {
+        return fail("Unexpected tables, indexes or triggers in this backup.");
+    }
+    Ok(())
 }
 
 pub(super) fn reopen(path: &Path) -> Sql<()> {
