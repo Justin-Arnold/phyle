@@ -6,7 +6,7 @@ pub mod server;
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -15,12 +15,12 @@ use futures::{StreamExt, TryStreamExt};
 use super::Smb;
 use crate::error::{ErrorKind, Result};
 use crate::jobs::{JobCtx, Jobs};
-use crate::model::{Entry, EntryKind};
+use crate::model::{Entry, EntryDetails, EntryKind};
 use crate::provider::stage;
 use crate::provider::tests::{
     reads_walks_and_lookups, renames_only_onto_free_names, run, single_operations,
 };
-use crate::provider::{Provider, Role};
+use crate::provider::{Caps, Listing, Provider, Role, Stat};
 use crate::remote::RemoteConfig;
 use server::{Server, HIDDEN, PASSWORD, SHARES, USER};
 
@@ -719,121 +719,201 @@ fn uploads_downloads_and_copies_on_the_server_keep_their_modified_times() {
     );
 }
 
-/// How big a file the server copies for the progress tests: big enough to
-/// take a few of the test's ticks, kept sparse on disk.
-const BIG: u64 = 256 * 1024 * 1024;
+/// A fast server can finish even a huge sparse file between progress polls.
+/// Copy two ranges on the real share and let the test release the second.
+struct TwoPartCopy {
+    smb: Smb,
+    finish: tokio::sync::Notify,
+}
 
-/// Starts copying `film.mkv` to `copy.mkv` on the server, for the job
-/// `job`, through the stage `stage` when given.
-fn copy_big_file(
-    smb: &Smb,
-    job: &JobCtx,
+const CONTENTS: &[u8] = b"first last";
+const HALF: u64 = CONTENTS.len() as u64 / 2;
+
+#[async_trait::async_trait]
+impl Provider for TwoPartCopy {
+    fn uri(&self, inner: &str) -> String {
+        self.smb.uri(inner)
+    }
+    fn caps(&self) -> Caps {
+        self.smb.caps()
+    }
+    async fn list(&self, inner: &str) -> Result<Listing<'_>> {
+        self.smb.list(inner).await
+    }
+    async fn stat(&self, inner: &str) -> Result<Stat> {
+        self.smb.stat(inner).await
+    }
+    async fn lookup(&self, inner: &str) -> Result<Option<Stat>> {
+        self.smb.lookup(inner).await
+    }
+    async fn details(&self, inner: &str) -> Result<EntryDetails> {
+        self.smb.details(inner).await
+    }
+    async fn create_folder(&self, inner: &str) -> Result<()> {
+        self.smb.create_folder(inner).await
+    }
+    async fn create_file(&self, inner: &str) -> Result<()> {
+        self.smb.create_file(inner).await
+    }
+    async fn rename(&self, from: &str, to: &str) -> Result<()> {
+        self.smb.rename(from, to).await
+    }
+    async fn rename_if_absent(&self, from: &str, to: &str) -> Result<()> {
+        self.smb.rename_if_absent(from, to).await
+    }
+    async fn delete(&self, inner: &str) -> Result<()> {
+        self.smb.delete(inner).await
+    }
+
+    async fn copy_here(&self, from: &str, to: &str, if_absent: bool) -> Result<()> {
+        assert!(if_absent && self.smb.lookup(to).await?.is_none());
+        let (share, source) = self.smb.place_to_change(from)?;
+        let (dest_share, target) = self.smb.place_to_change(to)?;
+        assert_eq!(share, dest_share);
+        self.smb
+            .call(&share, false, |tree, mut connection| {
+                let source = source.clone();
+                let target = target.clone();
+                async move {
+                    for offset in [0, HALF] {
+                        if offset != 0 {
+                            self.finish.notified().await;
+                        }
+                        tree.server_side_copy_file_range(
+                            &mut connection,
+                            &source,
+                            offset,
+                            &target,
+                            offset,
+                            HALF,
+                        )
+                        .await?;
+                    }
+                    Ok(())
+                }
+            })
+            .await
+            .map_err(|failure| self.smb.fault(ErrorKind::RemoteFailed, from, failure))
+    }
+}
+
+/// Drive the transfer and the test together. A missing progress report, pause
+/// or cancellation must fail the test instead of holding the build open.
+fn copy_in_two(
+    server: &Server,
+    label: &str,
     stage: Option<&str>,
-) -> std::thread::JoinHandle<Result<()>> {
+    halfway: impl AsyncFnOnce(&JobCtx, &Jobs, &TwoPartCopy, &Path),
+) -> (JobCtx, std::path::PathBuf, Result<()>) {
     use crate::jobs::TransferControl;
     use crate::provider::transfer;
     use crate::remote::RemoteRef;
-    use std::sync::Arc;
+    use tokio::time::{sleep, timeout};
 
-    let smb = smb.clone();
-    let ctl = TransferControl::of(job).staged(stage.map(str::to_string));
-    std::thread::spawn(move || {
-        let at = |inner: &str| RemoteRef {
-            remote: "nas".to_string(),
-            inner: inner.to_string(),
-        };
-        let target = smb.clone();
-        run(transfer::copy_across(
-            &smb,
-            &at("film.mkv"),
-            &at("copy.mkv"),
-            || async move { Ok(Arc::new(target) as Arc<dyn Provider>) },
-            false,
-            &ctl,
-        ))
-    })
-}
-
-/// A share folder holding a sparse `film.mkv` of [`BIG`] bytes, its path on
-/// disk, and a job counted to copy it.
-fn big_file_and_job(server: &Server, label: &str) -> (Smb, PathBuf, Jobs, JobCtx) {
     let (smb, folder) = open_folder(server, label);
     let real = server.share("one").join(folder);
-    fs::File::create(real.join("film.mkv"))
-        .and_then(|file| file.set_len(BIG))
-        .unwrap();
+    fs::write(real.join("film.mkv"), CONTENTS).unwrap();
+    let source = TwoPartCopy {
+        smb: smb.for_role(Role::Transfer),
+        finish: Default::default(),
+    };
     let jobs = Jobs::default();
     let job = JobCtx::detached(jobs.clone(), Some(label.to_string()));
-    job.meter().counted(BIG, 1);
-    (smb.for_role(Role::Transfer), real, jobs, job)
+    job.meter().counted(CONTENTS.len() as u64, 1);
+    let ctl = TransferControl::of(&job).staged(stage.map(str::to_string));
+    let at = |inner: &str| RemoteRef {
+        remote: "nas".to_string(),
+        inner: inner.to_string(),
+    };
+    let from = at("film.mkv");
+    let to = at("copy.mkv");
+    let result = run(async {
+        timeout(Duration::from_secs(10), async {
+            let copy = transfer::copy_across(
+                &source,
+                &from,
+                &to,
+                || async { panic!("one share") },
+                false,
+                &ctl,
+            );
+            tokio::pin!(copy);
+            let check = async {
+                while job.meter().snapshot().processed_bytes == 0 {
+                    sleep(Duration::from_millis(1)).await;
+                }
+                assert_eq!(job.meter().snapshot().processed_bytes, HALF);
+                halfway(&job, &jobs, &source, &real).await;
+            };
+            tokio::select! {
+                result = &mut copy => panic!("copy ended before the halfway check: {result:?}"),
+                () = check => copy.await,
+            }
+        })
+        .await
+        .expect("server copy timed out")
+    });
+    (job, real, result)
 }
 
-// A big copy within one share sat at 0% until it was done.
 #[test]
 fn a_copy_on_the_server_shows_its_progress_as_it_goes() {
     let server = shared_server!();
-    let (smb, real, _jobs, job) = big_file_and_job(server, "copy-progress");
-
-    let copy = copy_big_file(&smb, &job, None);
-    let mut partway = 0;
-    while !copy.is_finished() {
-        let done = job.meter().snapshot().processed_bytes;
-        if done > 0 && done < BIG {
-            partway += 1;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    copy.join().unwrap().expect("copied on the server");
-
-    assert!(partway > 0, "the progress moved before the copy was done");
-    assert_eq!(job.meter().snapshot().processed_bytes, BIG);
-    assert_eq!(fs::metadata(real.join("copy.mkv")).unwrap().len(), BIG);
+    let (job, real, result) =
+        copy_in_two(server, "copy-progress", None, async |_, _, source, real| {
+            assert_eq!(fs::metadata(real.join("copy.mkv")).unwrap().len(), HALF);
+            source.finish.notify_one();
+        });
+    result.expect("copied on the server");
+    assert_eq!(
+        job.meter().snapshot().processed_bytes,
+        CONTENTS.len() as u64
+    );
+    assert_eq!(fs::read(real.join("copy.mkv")).unwrap(), CONTENTS);
 }
 
 #[test]
 fn a_cancel_stops_a_copy_on_the_server_and_leaves_no_stage() {
     let server = shared_server!();
-    let (smb, real, jobs, job) = big_file_and_job(server, "copy-cancel");
-
-    let copy = copy_big_file(&smb, &job, Some(".phyle-stage-cancel"));
-    while !copy.is_finished() && job.meter().snapshot().processed_bytes == 0 {
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    jobs.cancel("copy-cancel");
-    let error = copy.join().unwrap().expect_err("the copy was cancelled");
-
-    assert_eq!(error.kind, ErrorKind::Cancelled);
-    let left = || {
-        fs::read_dir(&real)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .collect::<Vec<_>>()
-    };
-    assert!(eventually(|| left() == ["film.mkv"]), "left: {:?}", left());
-    assert!(job.meter().snapshot().processed_bytes < BIG);
+    let stage = ".phyle-stage-cancel";
+    let (job, real, result) = copy_in_two(
+        server,
+        "copy-cancel",
+        Some(stage),
+        async |_, jobs, _, real| {
+            assert_eq!(fs::metadata(real.join(stage)).unwrap().len(), HALF);
+            jobs.cancel("copy-cancel");
+        },
+    );
+    assert_eq!(result.expect_err("cancelled").kind, ErrorKind::Cancelled);
+    assert!(eventually(|| !real.join(stage).exists()));
+    assert!(!real.join("copy.mkv").exists());
+    assert_eq!(fs::read(real.join("film.mkv")).unwrap(), CONTENTS);
+    assert_eq!(job.meter().snapshot().processed_bytes, 0);
 }
 
 #[test]
 fn a_paused_copy_on_the_server_holds_until_it_is_resumed() {
     let server = shared_server!();
-    let (smb, real, jobs, job) = big_file_and_job(server, "copy-pause");
-    let copied = || fs::metadata(real.join("copy.mkv")).map_or(0, |found| found.len());
-
-    let copy = copy_big_file(&smb, &job, None);
-    while !copy.is_finished() && job.meter().snapshot().processed_bytes == 0 {
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    jobs.pause("copy-pause");
-    // The chunk under way finishes, then nothing more is copied.
-    std::thread::sleep(Duration::from_millis(100));
-    let held = copied();
-    std::thread::sleep(Duration::from_millis(200));
-
-    assert_eq!(copied(), held);
-    assert!(held < BIG, "the copy was paused partway");
-    assert!(!copy.is_finished());
-    jobs.resume("copy-pause");
-    copy.join().unwrap().expect("copied once resumed");
-    assert_eq!(copied(), BIG);
-    assert_eq!(job.meter().snapshot().processed_bytes, BIG);
+    let (job, real, result) = copy_in_two(
+        server,
+        "copy-pause",
+        None,
+        async |job, jobs, source, real| {
+            let mut seen = job.control().unwrap().watch();
+            jobs.pause("copy-pause");
+            seen.wait_for(|state| state.parked).await.unwrap();
+            source.finish.notify_one();
+            tokio::task::yield_now().await;
+            assert_eq!(fs::metadata(real.join("copy.mkv")).unwrap().len(), HALF);
+            assert!(job.control().unwrap().is_parked());
+            jobs.resume("copy-pause");
+        },
+    );
+    result.expect("copied once resumed");
+    assert_eq!(fs::read(real.join("copy.mkv")).unwrap(), CONTENTS);
+    assert_eq!(
+        job.meter().snapshot().processed_bytes,
+        CONTENTS.len() as u64
+    );
 }

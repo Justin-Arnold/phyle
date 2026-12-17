@@ -127,19 +127,16 @@ fn a_cancel_leaves_nothing_behind() {
             } else {
                 fs::write(&src, "x".repeat(100_000)).expect("source");
             }
-            let checks = AtomicUsize::new(0);
+            let name = ".phyle-copy-1-0.tmp";
+            let stage = root.join(name);
 
-            let error = copy_with(
-                parallel,
-                &[named(&src, &dst, ".phyle-copy-1-0.tmp")],
-                |_| {
-                    if checks.fetch_add(1, Ordering::Relaxed) >= 3 {
-                        Err(cancelled_at(&src))
-                    } else {
-                        Ok(())
-                    }
-                },
-            )
+            let error = copy_with(parallel, &[named(&src, &dst, name)], |_| {
+                if stage.exists() {
+                    Err(cancelled_at(&src))
+                } else {
+                    Ok(())
+                }
+            })
             .expect_err("cancelled");
 
             assert_eq!(error.kind, ErrorKind::Cancelled);
