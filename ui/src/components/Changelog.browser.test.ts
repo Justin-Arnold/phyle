@@ -14,8 +14,8 @@ vi.mock('../../../changelog', async (original) => {
   const entries = ['0.3.1', '0.3.0', '0.2.0'].map(version => ({
     version, date: '2026-12-15', title: 'Test ' + version, groups: [],
   }));
-  // Keep this upgrade scenario fixed when the real 0.2 and 0.3 entries land.
-  return { releases: [...entries, ...releases.filter(r => r.version.startsWith('0.1.'))] };
+  // Keep this upgrade scenario fixed as more patch releases ship.
+  return { releases: [...entries, ...releases.filter(r => ['0.1.2', '0.1.1', '0.1.0'].includes(r.version))] };
 });
 
 const link = () => page.getByRole('button', { name: 'What’s new in 0.3' });
@@ -61,7 +61,7 @@ it('restores one pending notice, yields to errors and opens all missed versions'
   await link().click();
   await expect.element(page.getByText('What’s new since 0.1.1')).toBeVisible();
   expect(Array.from(document.querySelectorAll('details[open] summary span'), n => n.textContent))
-    .toEqual(['0.3.1', '0.3.0', '0.2.0']);
+    .toEqual(['0.3.1', '0.3.0', '0.2.0', '0.1.2']);
   await expect.poll(() => saved).toEqual({ highest: '0.3.1', since: null });
   await expect.element(link()).not.toBeInTheDocument();
 });
