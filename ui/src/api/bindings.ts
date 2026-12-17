@@ -75,6 +75,9 @@ export const commands = {
 	journalList: (limit: number, options?: InvokeOptions) => typedError<JournalEntry_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("journal_list", { limit }, options)),
 	/**  Logs something done at once rather than as a job, such as a rename. */
 	journalLog: (line: LogLine_Deserialize, options?: InvokeOptions) => typedError<JournalEntry_Serialize, CommandError_Serialize>(__TAURI_INVOKE("journal_log", { line }, options)),
+	backupSettings: (options?: InvokeOptions) => typedError<BackupSettings_Serialize, CommandError_Serialize>(__TAURI_INVOKE("backup_settings", undefined, options)),
+	backupSettingsSave: (folder: string | null, keep: number, options?: InvokeOptions) => typedError<BackupSettings_Serialize, CommandError_Serialize>(__TAURI_INVOKE("backup_settings_save", { folder, keep }, options)),
+	backupFolderChoose: (options?: InvokeOptions) => typedError<string | null, CommandError_Serialize>(__TAURI_INVOKE("backup_folder_choose", undefined, options)),
 	/**  The JSON saved under `key`, or `null` if nothing was saved there. */
 	prefsLoad: (key: PrefKey, options?: InvokeOptions) => typedError<Value | null, CommandError_Serialize>(__TAURI_INVOKE("prefs_load", { key }, options)),
 	/**  Replaces what is saved under `key` with `value`. */
@@ -244,6 +247,22 @@ export type Archive_Serialize = {
 	destination: string,
 	options: PackOptions_Serialize | null,
 	overwrite: boolean,
+};
+
+export type BackupSettings = BackupSettings_Serialize | BackupSettings_Deserialize;
+
+export type BackupSettings_Deserialize = {
+	folder?: string | null,
+	localFolder: string,
+	/**  Zero means keep all. */
+	keep: number,
+};
+
+export type BackupSettings_Serialize = {
+	folder: string | null,
+	localFolder: string,
+	/**  Zero means keep all. */
+	keep: number,
 };
 
 /**  One item of a copy or move batch, as the UI sends it. */

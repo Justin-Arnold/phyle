@@ -162,3 +162,35 @@ pub async fn prefs_save(key: PrefKey, value: Value, store: State<'_, Db>) -> Res
         .in_background(move |db| db.save_pref(key, value))
         .await
 }
+
+#[tauri::command]
+#[specta::specta]
+pub async fn backup_settings(store: State<'_, Db>) -> Result<crate::db::BackupSettings> {
+    store.in_background(Db::backup_settings).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn backup_settings_save(
+    folder: Option<String>,
+    keep: u32,
+    store: State<'_, Db>,
+) -> Result<crate::db::BackupSettings> {
+    store
+        .in_background(move |db| db.set_backup_settings(folder, keep))
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn backup_folder_choose(app: tauri::AppHandle) -> Result<Option<String>> {
+    use crate::error::{Error, ErrorKind};
+    let (send, receive) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let _ = send.send(crate::db::recovery::select_folder());
+    })
+    .map_err(|e| Error::new(ErrorKind::Io, e.to_string()))?;
+    receive
+        .await
+        .map_err(|e| Error::new(ErrorKind::Io, e.to_string()))
+}

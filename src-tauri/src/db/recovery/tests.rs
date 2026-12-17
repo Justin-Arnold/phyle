@@ -28,9 +28,33 @@ impl Drop for Profile {
 }
 
 #[test]
+fn disconnected_destination_does_not_recreate_the_folder() {
+    let p = Profile::new();
+    let db = p.open();
+    let drive = p.dir().join("drive");
+    fs::create_dir(&drive).unwrap();
+    db.set_backup_settings(Some(drive.display().to_string()), 5)
+        .unwrap();
+    let dest = backups::folder(&p.0);
+    fs::rename(&drive, p.dir().join("unmounted")).unwrap();
+    drop(db);
+    let owner = p.open();
+    let source = p.raw();
+    assert!(backups::before(&p.0, &source).is_err());
+    assert!(!drive.exists());
+    assert_eq!(owner.backup_settings().unwrap().keep, 5);
+    assert_eq!(backups::folder(&p.0), dest);
+    fs::rename(p.dir().join("unmounted"), drive).unwrap();
+    let backup = backups::before(&p.0, &source).unwrap();
+    assert!(backup.starts_with(dest));
+    assert_eq!(backups::list(&p.0).0.len(), 1);
+}
+
+#[test]
 fn retention_only_removes_own_verified_files_after_success() {
     let p = Profile::new();
-    let _db = p.open();
+    let db = p.open();
+    db.set_backup_settings(None, 1).unwrap();
     let source = p.raw();
     let first = backups::before(&p.0, &source).unwrap();
     let other = first.with_file_name("manual.db");
@@ -38,12 +62,13 @@ fn retention_only_removes_own_verified_files_after_success() {
     source.execute("DELETE FROM bookmarks", []).unwrap();
     let next = backups::before(&p.0, &source).unwrap();
     assert!(first.exists());
-    backups::prune(&p.0, &next, 1);
+    backups::prune(&p.0, &next);
     assert!(!first.exists());
     assert!(other.exists() && next.exists());
+    db.set_backup_settings(None, 0).unwrap();
     source.execute("DELETE FROM bookmark_groups", []).unwrap();
     let last = backups::before(&p.0, &source).unwrap();
-    backups::prune(&p.0, &last, 0);
+    backups::prune(&p.0, &last);
     assert!(next.exists());
 }
 

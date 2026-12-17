@@ -1,6 +1,6 @@
 //! Private files, consistent SQLite snapshots and atomic publication.
 use std::fs::{self, File, OpenOptions};
-use std::io;
+use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -89,6 +89,17 @@ impl Drop for Temp {
             let _ = fs::remove_file(sidecar);
         }
     }
+}
+
+pub(super) fn json(path: &Path, value: &impl serde::Serialize) -> Sql<()> {
+    let temp = Temp::new(path.parent().unwrap())?;
+    let mut f = OpenOptions::new()
+        .write(true)
+        .open(&temp.0)
+        .ctx("Cannot open metadata")?;
+    serde_json::to_writer_pretty(&mut f, value).ctx("Cannot write metadata")?;
+    f.write_all(b"\n").ctx("Cannot finish metadata")?;
+    temp.publish(path)
 }
 
 pub(super) fn sidecars(path: &Path) -> [PathBuf; 3] {

@@ -1,12 +1,120 @@
-//! Private backups before changing the database version.
-use super::{fail, files, Context, Sql};
-use crate::db::{migrate, now_millis};
-use rusqlite::Connection;
+//! Backup destinations and retention are available before opening SQLite.
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+
+use super::{fail, files, Context, Sql};
+use crate::db::{migrate, now_millis, Db};
+use crate::error::{Error, Result};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Preferences {
+    folder: Option<PathBuf>,
+    keep: u32,
+    profile: String,
+}
+
+#[derive(Clone, Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupSettings {
+    pub folder: Option<String>,
+    pub local_folder: String,
+    /// Zero means keep all.
+    pub keep: u32,
+}
+
+fn settings_file(path: &Path) -> PathBuf {
+    path.with_file_name("backups.json")
+}
 pub(super) fn local(path: &Path) -> PathBuf {
     path.with_file_name("backups")
+}
+
+impl Preferences {
+    fn load(path: &Path) -> Sql<Self> {
+        let bytes = match fs::read(settings_file(path)) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Ok(Self {
+                    folder: None,
+                    keep: 3,
+                    profile: files::id(),
+                })
+            }
+            Err(e) => return fail(format!("Cannot read backup settings. {e}")),
+        };
+        let prefs: Self = serde_json::from_slice(&bytes).ctx("Cannot parse backup settings")?;
+        if prefs.profile.len() != 32
+            || !prefs.profile.bytes().all(|c| c.is_ascii_hexdigit())
+            || prefs.folder.as_ref().is_some_and(|p| !p.is_absolute())
+        {
+            return fail("Invalid backup settings.");
+        }
+        Ok(prefs)
+    }
+
+    fn view(&self, path: &Path) -> BackupSettings {
+        BackupSettings {
+            folder: self
+                .folder
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
+            local_folder: local(path).to_string_lossy().into_owned(),
+            keep: self.keep,
+        }
+    }
+
+    /// Only create the unique subfolder at selection time. Recreating a missing
+    /// mount point on the host disk during an upgrade would hide a missing drive.
+    fn destination(&self, path: &Path) -> PathBuf {
+        self.folder.as_ref().map_or_else(
+            || local(path),
+            |dir| dir.join(format!("phyle-{}", self.profile)),
+        )
+    }
+
+    fn save(&self, path: &Path) -> Sql<()> {
+        files::json(&settings_file(path), self)
+    }
+}
+
+impl Db {
+    pub fn backup_settings(&self) -> Result<BackupSettings> {
+        Preferences::load(&self.path)
+            .map(|p| p.view(&self.path))
+            .map_err(|f| f.at(&self.path))
+    }
+
+    pub fn set_backup_settings(&self, folder: Option<String>, keep: u32) -> Result<BackupSettings> {
+        if !self.owns_store() {
+            return Err(Error::new(
+                crate::error::ErrorKind::Db,
+                "Another Phyle owns this database.",
+            ));
+        }
+        self.run(|_| {
+            let mut prefs = Preferences::load(&self.path)?;
+            let next = folder.map(PathBuf::from);
+            if next != prefs.folder {
+                if let Some(dir) = &next {
+                    if !dir.is_absolute() || !dir.is_dir() {
+                        return fail("Choose an existing folder on a mounted drive.");
+                    }
+                    prefs.folder = Some(dir.canonicalize().ctx("Cannot resolve backup folder")?);
+                    files::directory(&prefs.destination(&self.path), true)?;
+                } else {
+                    prefs.folder = None;
+                }
+            }
+            prefs.keep = keep;
+            prefs.save(&self.path)?;
+            Ok(prefs.view(&self.path))
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -41,9 +149,22 @@ impl Backup {
     }
 }
 
+#[cfg(test)]
+pub(super) fn folder(path: &Path) -> PathBuf {
+    Preferences::load(path)
+        .map(|p| p.destination(path))
+        .unwrap_or_else(|_| local(path))
+}
+
+/// Find one-time local copies even if the preferred drive is disconnected.
 pub(super) fn list(path: &Path) -> (Vec<Backup>, Vec<String>) {
-    let folders = [local(path)];
+    let mut folders = vec![local(path)];
     let mut warnings = Vec::new();
+    match Preferences::load(path) {
+        Ok(prefs) if prefs.folder.is_some() => folders.push(prefs.destination(path)),
+        Err(f) => warnings.push(f.at(path).message),
+        _ => {}
+    }
     let mut copies = vec![];
     for dir in folders {
         if dir == local(path) && !dir.exists() {
@@ -80,19 +201,23 @@ fn take(source: &Connection, dir: &Path, create: bool) -> Sql<PathBuf> {
 }
 
 pub(super) fn before(path: &Path, source: &Connection) -> Sql<PathBuf> {
-    take(source, &local(path), true)
+    let p = Preferences::load(path)?;
+    take(source, &p.destination(path), p.folder.is_none())
 }
 
 /// Only prune completed, unmodified snapshots in the active managed folders.
-pub(super) fn prune(path: &Path, latest: &Path, limit: u32) {
-    if limit == 0 {
+pub(super) fn prune(path: &Path, latest: &Path) {
+    let Ok(prefs) = Preferences::load(path) else {
+        return;
+    };
+    if prefs.keep == 0 {
         return;
     }
     let (copies, warnings) = list(path);
     if !warnings.is_empty() {
         return;
     }
-    let mut keep = limit - 1;
+    let mut keep = prefs.keep - 1;
     for copy in copies {
         if copy.path == latest {
             continue;

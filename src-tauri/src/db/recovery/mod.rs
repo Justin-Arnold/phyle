@@ -4,14 +4,18 @@ mod backups;
 mod files;
 #[cfg(test)]
 mod tests;
+mod ui;
 
 use super::{
     migrate,
     query::{Context, Fault, Sql},
 };
+pub use backups::BackupSettings;
 #[cfg(test)]
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
+pub use ui::select_folder;
+
 fn fail<T>(message: impl Into<String>) -> Sql<T> {
     Err(Fault::Store(message.into()))
 }
@@ -47,6 +51,6 @@ pub(super) fn reopen(path: &Path) -> Sql<()> {
 
 pub(super) fn after_open(path: &Path, backup: Option<&Path>) {
     if let Some(saved) = backup {
-        backups::prune(path, saved, 3);
+        backups::prune(path, saved);
     }
 }

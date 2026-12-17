@@ -12,6 +12,7 @@ mod query;
 mod recents;
 pub(crate) mod recovery;
 mod remotes;
+pub use recovery::BackupSettings;
 mod secrets;
 mod tags;
 
