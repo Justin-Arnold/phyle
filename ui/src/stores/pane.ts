@@ -684,6 +684,21 @@ function definePane(id: PaneId) {
       }
     }
 
+    // Child columns own their listings for as long as column view is mounted.
+    interface ColumnListings {
+      entriesIn(folder: string): readonly Entry[] | undefined;
+      refresh(folders: readonly string[]): Promise<void>;
+    }
+    let columns: ColumnListings | undefined;
+    function registerColumns(listings: ColumnListings): () => void {
+      columns = listings;
+      return () => {
+        if (columns === listings) {
+          columns = undefined;
+        }
+      };
+    }
+
     /** Whether the active tab shows `folder`'s items: it's the tab's folder, or open in place. */
     const showsFolder = (folder: string) => state.value.location === folder || state.value.expanded.has(folder);
 
@@ -695,12 +710,12 @@ function definePane(id: PaneId) {
       return state.value.expanded.has(folder) ? loadFolder(active.value, folder, { quiet: true }) : Promise.resolve();
     }
 
-    /** The items the active tab knows in `folder`: its own folder's, or an open folder's; null otherwise. */
+    /** Items already listed in the pane, an expanded folder or a child column. */
     function entriesIn(folder: string): readonly Entry[] | null {
       if (folder === state.value.location) {
         return state.value.entries;
       }
-      return state.value.expanded.get(folder) ?? null;
+      return state.value.expanded.get(folder) ?? columns?.entriesIn(folder) ?? null;
     }
 
     function goParent(): Promise<boolean> {
@@ -1036,6 +1051,8 @@ function definePane(id: PaneId) {
       collapseFocused,
       showsFolder,
       reloadFolder,
+      registerColumns,
+      refreshColumns: (folders: readonly string[]) => columns?.refresh(folders),
       remoteChanged,
       entriesIn,
       typeToSelect,
@@ -1072,9 +1089,10 @@ export function usePane(id: PaneId) {
 export async function reloadShowing(folders: readonly (string | null)[]): Promise<void> {
   const wanted = [...new Set(folders.filter((folder): folder is string => folder !== null))];
   await Promise.all(
-    [usePane('left'), usePane('right')].flatMap((pane) =>
-      wanted.filter((folder) => pane.showsFolder(folder)).map((folder) => pane.reloadFolder(folder)),
-    ),
+    [usePane('left'), usePane('right')].flatMap((pane) => [
+      ...wanted.filter((folder) => pane.showsFolder(folder)).map((folder) => pane.reloadFolder(folder)),
+      pane.refreshColumns(wanted),
+    ]),
   );
 }
 
