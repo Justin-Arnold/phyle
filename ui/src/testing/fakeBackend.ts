@@ -112,7 +112,7 @@ export class FakeBackend {
   readonly deniedFolders = new Set<string>();
   readonly sudoPassword = 'secret';
   readonly groups = [{ id: 'favorites', name: 'Favorites', sortOrder: 0, createdAt: 0, updatedAt: 0 }];
-  favorites: { id: string; groupId: string; name: string; path: string; icon: string; color: string | null; sortOrder: number; createdAt: number; updatedAt: number }[] = [];
+  favorites: { isFile: boolean; id: string; groupId: string; name: string; path: string; icon: string; color: string | null; sortOrder: number; createdAt: number; updatedAt: number }[] = [];
   recents: { path: string; name: string; visitedAt: number }[] = [];
   readonly tags = new Map<string, string>();
   drives: FakeDrive[] = [];
@@ -313,11 +313,11 @@ export class FakeBackend {
   }
 
   /** Adds a favourite to a group, at its end. */
-  favorite(path: string, groupId = 'favorites'): string {
+  favorite(path: string, groupId = 'favorites', isFile = false): string {
     this.ids += 1;
     const id = `fav-${this.ids}`;
     const sortOrder = this.favorites.filter((each) => each.groupId === groupId).length;
-    this.favorites.push({ id, groupId, name: nameOf(path), path, icon: 'folder', color: null, sortOrder, createdAt: 0, updatedAt: 0 });
+    this.favorites.push({ id, groupId, name: nameOf(path), path, isFile, icon: isFile ? 'file' : 'folder', color: null, sortOrder, createdAt: 0, updatedAt: 0 });
     return id;
   }
 

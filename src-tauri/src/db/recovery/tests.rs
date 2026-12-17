@@ -104,6 +104,23 @@ fn unversioned_settings_are_backed_up() {
     );
 }
 #[test]
+fn v2_upgrade_creates_a_standalone_backup_before_changing_anything() {
+    let p = Profile::new();
+    let source = p.raw();
+    for sql in &migrate::UPGRADES[..2] {
+        source.execute_batch(sql).unwrap();
+    }
+    source
+        .execute_batch("PRAGMA user_version=2; INSERT INTO meta VALUES ('a','b');")
+        .unwrap();
+    drop(source);
+    drop(p.open());
+    let copy = backups::list(&p.0).0.pop().unwrap();
+    files::verify(&files::read_only(&copy.path).unwrap(), 2).unwrap();
+    assert_eq!(migrate::version(&p.raw()).unwrap(), 3);
+}
+
+#[test]
 fn retry_uses_the_original_destination_when_it_returns() {
     let p = Profile::new();
     let db = p.open();

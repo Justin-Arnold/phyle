@@ -5,6 +5,7 @@ use rusqlite::Connection;
 pub(super) const UPGRADES: &[&str] = &[
     include_str!("migrations/001_initial.up.sql"),
     include_str!("migrations/002_journal.up.sql"),
+    include_str!("migrations/003_file_favourites.up.sql"),
 ];
 const ACTION: &str = "Unable to migrate app store";
 pub(super) const CURRENT: usize = UPGRADES.len();
@@ -77,8 +78,15 @@ pub(super) fn upgrade(conn: &Connection) -> Sql<()> {
 }
 
 /// Whether upgrade `index` was already made to a file whose version says
-/// otherwise. The journal rebuild removed the payload column.
+/// otherwise. Check the columns changed by the journal rebuild and file favourites.
 fn already_made(conn: &Connection, index: usize) -> Sql<bool> {
+    if index == 2 {
+        return conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bookmarks') WHERE name = 'is_file')",
+            [],
+            |row| row.get(0),
+        ).ctx(ACTION);
+    }
     if index != 1 {
         return Ok(false);
     }

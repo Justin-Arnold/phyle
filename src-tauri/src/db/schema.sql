@@ -15,7 +15,7 @@ CREATE TABLE bookmarks (
   position INTEGER NOT NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
-);
+, is_file INTEGER NOT NULL DEFAULT 0 CHECK (is_file IN (0, 1)));
 
 CREATE TABLE bookmark_groups (
   id TEXT PRIMARY KEY,

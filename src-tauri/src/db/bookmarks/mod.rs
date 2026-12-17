@@ -1,4 +1,4 @@
-//! Bookmarks: the folders pinned in the sidebar, each in a group and at a
+//! Bookmarks: the files and folders pinned in the sidebar, each in a group and at a
 //! position within it. Positions in a group always run 0, 1, 2, … after a
 //! change.
 
@@ -30,6 +30,7 @@ pub struct Bookmark {
     pub group_id: String,
     pub name: String,
     pub path: String,
+    pub is_file: bool,
     pub icon: String,
     pub color: Option<String>,
     #[serde(rename = "sortOrder")]
@@ -54,7 +55,7 @@ pub struct NewBookmark {
 impl Record for Bookmark {
     const TABLE: &'static str = "bookmarks";
     const COLUMNS: &'static str =
-        "id, group_id, name, path, icon, color, position, created_at, updated_at";
+        "id, group_id, name, path, icon, color, position, created_at, updated_at, is_file";
 
     fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
@@ -67,6 +68,7 @@ impl Record for Bookmark {
             position: row.get(6)?,
             created_at: row.get(7)?,
             updated_at: row.get(8)?,
+            is_file: row.get(9)?,
         })
     }
 }
@@ -127,7 +129,8 @@ impl Bookmark {
                 self.color,
                 self.position,
                 self.created_at,
-                self.updated_at
+                self.updated_at,
+                self.is_file
             ],
         )
     }
@@ -158,6 +161,7 @@ impl Db {
                 id: fresh_id::<Bookmark>(conn, "bookmark")?,
                 group_id,
                 name: filled(new.name).unwrap_or_else(|| name_for(&path)),
+                is_file: false,
                 icon: filled(new.icon).unwrap_or_else(|| DEFAULT_ICON.to_string()),
                 color: filled(new.color),
                 path,

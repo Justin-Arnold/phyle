@@ -114,8 +114,8 @@ fn a_new_file_is_brought_to_the_latest_version() {
     let scratch = Scratch::new("migrate-fresh");
     let store = fresh(&scratch);
 
-    assert_eq!(UPGRADES.len(), 2);
-    assert_eq!(user_version(&store), 2);
+    assert_eq!(UPGRADES.len(), 3);
+    assert_eq!(user_version(&store), 3);
 
     let mut tables = raw(&store)
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -142,6 +142,79 @@ fn a_new_file_is_brought_to_the_latest_version() {
 }
 
 #[test]
+fn version_two_favourites_keep_their_ids_groups_labels_and_order() {
+    let scratch = Scratch::new("bookmarks-v2");
+    fs::create_dir_all(&scratch.folder).unwrap();
+    let backup = scratch.folder.join("stable.db");
+    {
+        let conn = Connection::open(&backup).unwrap();
+        for sql in &UPGRADES[..2] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch(
+            "PRAGMA user_version = 2;
+          INSERT INTO meta VALUES ('bookmarks:seeded','1');
+          INSERT INTO bookmark_groups VALUES ('work','Work',1,1,1);
+          INSERT INTO bookmarks VALUES
+          ('z','work','First','~/Documents','folder',NULL,0,1,1),
+          ('a','work','Second','remote://nas/docs','folder',NULL,1,1,1);",
+        )
+        .unwrap();
+    }
+    fs::copy(&backup, &scratch.file).unwrap();
+    for _ in 0..2 {
+        let store = reopen(&scratch);
+        assert_eq!(user_version(&store), 3);
+        let listed = store.bookmarks().unwrap();
+        assert_eq!(listed.len(), 2);
+        for (index, (id, name, path)) in [
+            ("z", "First", "~/Documents"),
+            ("a", "Second", "remote://nas/docs"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let row = &listed[index];
+            assert_eq!(
+                (
+                    &*row.id,
+                    &*row.name,
+                    &*row.path,
+                    &*row.group_id,
+                    row.position,
+                    row.is_file
+                ),
+                (id, name, path, "work", index as i64, false)
+            );
+        }
+    }
+    let old = Connection::open(backup).unwrap();
+    assert_eq!(
+        old.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        old.query_row("SELECT COUNT(*) FROM bookmarks", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+}
+
+#[test]
+fn a_failed_favourites_upgrade_keeps_the_old_version() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("PRAGMA user_version = 2; CREATE VIEW bookmarks AS SELECT 1 AS id;")
+        .unwrap();
+    assert!(crate::db::migrate::upgrade(&conn).is_err());
+    assert_eq!(
+        conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+}
+
+#[test]
 fn reopening_never_runs_an_upgrade_twice() {
     let scratch = Scratch::new("migrate-reopen");
 
@@ -153,7 +226,7 @@ fn reopening_never_runs_an_upgrade_twice() {
     }
 
     let reopened = fresh(&scratch);
-    assert_eq!(user_version(&reopened), 2);
+    assert_eq!(user_version(&reopened), 3);
     let error = reopened
         .default_app("ext:txt")
         .expect_err("the dropped table should stay dropped");
@@ -167,7 +240,7 @@ fn a_file_from_a_newer_phyle_is_refused_untouched() {
     {
         let store = fresh(&scratch);
         raw(&store)
-            .pragma_update(None, "user_version", 3_i64)
+            .pragma_update(None, "user_version", 4_i64)
             .expect("bump user_version");
     }
 
@@ -189,7 +262,7 @@ fn a_file_from_a_newer_phyle_is_refused_untouched() {
     let version: i64 = untouched
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .expect("read user_version");
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
 }
 
 #[test]
@@ -207,7 +280,7 @@ fn a_negative_version_counts_as_no_upgrades_applied() {
     }
 
     let reopened = fresh(&scratch);
-    assert_eq!(user_version(&reopened), 2);
+    assert_eq!(user_version(&reopened), 3);
     assert_eq!(
         reopened.pref(PrefKey::UiSettings).expect("read settings"),
         Some(serde_json::json!({ "kept": true }))
@@ -246,7 +319,7 @@ fn a_file_from_before_phyles_schema_is_kept_aside_and_a_new_one_started() {
     let store = fresh(&scratch);
     let kept = scratch.folder.join("phyle.db.old");
 
-    assert_eq!(user_version(&store), 2);
+    assert_eq!(user_version(&store), 3);
     assert_eq!(count_rows(&store, "bookmarks"), 4, "the starter bookmarks");
     assert!(
         has_table(&kept, "settings_kv"),

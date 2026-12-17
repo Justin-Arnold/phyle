@@ -82,6 +82,7 @@ pub(in crate::db) fn seed_bookmarks(conn: &Connection) -> Sql<()> {
                     group_id: DEFAULT_GROUP.to_string(),
                     name: name.to_string(),
                     path: path.to_string(),
+                    is_file: false,
                     icon: icon.to_string(),
                     color: Some(color.to_string()),
                     position: position as i64,
