@@ -57,34 +57,52 @@ pub struct Db {
     owner: Option<Arc<File>>,
 }
 
+pub(crate) enum Startup {
+    Owner(Db),
+    Handoff(PathBuf),
+}
+
 impl Db {
-    /// Opens the database in Phyle's data folder, creating or upgrading it.
-    pub fn open() -> Result<Self> {
-        Self::open_at(location::store_file()?)
+    /// A second desktop instance hands off without opening SQLite.
+    pub(crate) fn start() -> Result<Startup> {
+        let path = location::store_file()?;
+        let Some(owner) = location::claim(&path)? else {
+            return Ok(Startup::Handoff(location::handoff_socket(&path)));
+        };
+        Self::claimed(path, Arc::new(SystemKeyring), Some(Arc::new(owner))).map(Startup::Owner)
     }
 
+    #[cfg(test)]
     /// Opens the database file at `path`, with secrets in the system keyring.
     fn open_at(path: PathBuf) -> Result<Self> {
         Self::open_with(path, Arc::new(SystemKeyring))
     }
 
-    /// Opens the database file at `path`, keeping secrets in `keyring`.
-    ///
-    /// Opening brings the schema up to date and adds the starter bookmarks
-    /// once. The Phyle that owns the store also marks the jobs a restart cut
-    /// short as interrupted and retries any keyring cleanup an earlier
-    /// session left queued; another one leaves those to the owner.
+    #[cfg(test)]
     fn open_with(path: PathBuf, keyring: Arc<dyn SecretStore>) -> Result<Self> {
         let owner = location::claim(&path)?.map(Arc::new);
+        Self::claimed(path, keyring, owner)
+    }
+
+    fn claimed(
+        path: PathBuf,
+        keyring: Arc<dyn SecretStore>,
+        owner: Option<Arc<File>>,
+    ) -> Result<Self> {
         if owner.is_some() {
             Self::set_aside_earlier(&path)?;
+            location::prepare(&path)?;
         }
-        location::prepare(&path)?;
         let conn = Connection::open(&path)
             .ctx("Unable to open app store")
             .map_err(|fault| fault.at(&path))?;
-        let tags = Self::ready(&conn, owner.is_some()).map_err(|fault| fault.at(&path))?;
-        location::lock_down(&path)?;
+        let tags = if owner.is_some() {
+            let tags = Self::ready(&conn).map_err(|fault| fault.at(&path))?;
+            location::lock_down(&path)?;
+            tags
+        } else {
+            tags::load(&conn).map_err(|f| f.at(&path))?
+        };
 
         let db = Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -149,7 +167,7 @@ impl Db {
 
     /// Readies a freshly opened connection and returns the saved tags. The
     /// store's `owner` reconciles the journal.
-    fn ready(conn: &Connection, owner: bool) -> Sql<HashMap<String, String>> {
+    fn ready(conn: &Connection) -> Sql<HashMap<String, String>> {
         configure(conn)?;
         // Checkpoints run when Phyle asks for them, off the main connection,
         // so a command never waits on one.
@@ -161,9 +179,7 @@ impl Db {
             migrate::upgrade(conn)?;
         }
         bookmarks::seed_group(conn)?;
-        if owner {
-            journal::reconcile(conn)?;
-        }
+        journal::reconcile(conn)?;
         bookmarks::seed_bookmarks(conn)?;
         tags::drop_blank(conn)?;
         tags::load(conn)

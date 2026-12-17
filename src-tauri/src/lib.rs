@@ -87,11 +87,12 @@ pub fn run() {
         .invoke_handler(ipc.invoke_handler())
         .setup(move |app| {
             ipc.mount_events(app);
-            let db = Db::open().map_err(|error| std::io::Error::other(error.message))?;
             let given = desktop::shows::given_paths(std::env::args_os().skip(1));
-            if !db.owns_store() {
-                hand_off(&db, &given);
-            }
+            let db = match Db::start() {
+                Ok(db::Startup::Owner(store)) => store,
+                Ok(db::Startup::Handoff(socket)) => hand_off(&socket, &given),
+                Err(error) => return Err(std::io::Error::other(error.message).into()),
+            };
             app.state::<desktop::Shows>()
                 .add(given.iter().filter_map(|path| desktop::Show::given(path)));
             std::thread::Builder::new()
@@ -185,8 +186,8 @@ const JOURNAL_FLUSH: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Ends this Phyle, which another one already running on the same data
 /// folder owns, after asking that one to come forward and show `given`.
-fn hand_off(db: &Db, given: &[std::path::PathBuf]) -> ! {
-    match desktop::instance::hand_off(&db.handoff_socket(), given) {
+fn hand_off(socket: &std::path::Path, given: &[std::path::PathBuf]) -> ! {
+    match desktop::instance::hand_off(socket, given) {
         Ok(()) => std::process::exit(0),
         Err(error) => {
             eprintln!("Phyle is already running on this data folder, but didn't answer: {error}");
