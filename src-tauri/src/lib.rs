@@ -94,10 +94,7 @@ pub fn run() {
             let db = match Db::start() {
                 Ok(db::Startup::Owner(store)) => store,
                 Ok(db::Startup::Handoff(socket)) => hand_off(&socket, &given),
-                Err(error) if error.kind == crate::error::ErrorKind::Cancelled => {
-                    std::process::exit(0)
-                }
-                Err(error) => return Err(std::io::Error::other(error.message).into()),
+                Err(error) => db::recovery::opening_failed(error),
             };
             app.state::<desktop::Shows>()
                 .add(given.iter().filter_map(|path| desktop::Show::given(path)));
