@@ -75,7 +75,7 @@ To search by name or by contents beyond the folder you're in, see [Search](../tr
 | Locations | The whole file system. |
 | Network | SMB and SSH servers found on the local network. See [network discovery](../remotes/#network-discovery). |
 | Devices | Removable and mounted drives. Mount, unlock encrypted (LUKS) drives and eject. |
-| Favourites | Your folders, in named groups. |
+| Favourites | Your files and folders, in named groups. |
 | Recent | The last folders you opened. |
 | Remote Storage | Your saved connections, each with its status. See [Remotes](../remotes/). |
 | Workspaces | Optional. Both panes' tabs, saved under a name. |
@@ -86,8 +86,20 @@ To search by name or by contents beyond the folder you're in, see [Search](../tr
 
 Favourites live in named groups that you make and reorder. New installs start with Home, Desktop, Documents and Downloads.
 
-- The star on the toolbar adds or removes the open folder.
-- Folders can be dropped onto a group.
+The toolbar star adds or removes the open folder.
+
+<PreviewTag version="0.2.0" /> Right-click a file or folder and choose the star beside the tag colours. Right-click empty space to add or remove the open folder. Removing a favourite leaves the original item in place.
+
+- If any selected items are missing from favourites, **Add to Favorites** adds just those items. Existing favourites stay in their groups.
+- If every selected item is a favourite, **Remove from Favorites** removes all those shortcuts. If any part of a bulk change fails, your favourites stay as they were.
+
+You can favourite local files and files on saved remote connections. You can also favourite an archive such as a ZIP file. Extract a file inside the archive before adding it.
+
+Click a file favourite to show it selected in its folder. Right-click it to open it in the default application. In **Settings → Files**, you can change what a click does and hide the **File** label.
+
+Drag files and folders from Phyle or another app onto a group heading or between favourites to add shortcuts. Dropping a saved item into a different group moves its shortcut there.
+
+Watch which target lights up before you release the mouse. Dropping on the centre of a folder copies or moves items into it. The centre of a file favourite ignores drops.
 
 ### Workspaces
 

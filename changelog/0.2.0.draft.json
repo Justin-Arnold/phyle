@@ -2,6 +2,12 @@
   "title": "Everyday improvements",
   "features": [
     {
+      "title": "File and folder favourites",
+      "roadmap": "right-click-favourites",
+      "description": "Right-click a selection to add or remove favourites, or drag items onto a sidebar group. Click a file favourite to select it in its folder. Settings → Files lets you change the click action and hide the File label.",
+      "docs": "/docs/panes-and-navigation/#favourites-and-groups"
+    },
+    {
       "title": "Database backups and recovery",
       "description": "Phyle saves a backup before changing the database version. Choose the folder and how many backups to keep in Settings → Safety. Quit Phyle and run phyle db recover to restore a backup.",
       "docs": "/docs/transfers-and-tools/#database-backups-and-recovery"
