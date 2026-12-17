@@ -61,7 +61,7 @@ base64 = "0.22"
 rand = "0.9"
 regex = "1.12"
 quick-xml = "0.39"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
 sha2 = "0.10"
 url = "2"
 keyring = { version = "3.6.3", default-features = false, features = ["linux-native-sync-persistent", "crypto-rust", "vendored"] }

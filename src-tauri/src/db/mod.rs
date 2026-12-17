@@ -10,6 +10,7 @@ mod migrate;
 mod prefs;
 mod query;
 mod recents;
+pub(crate) mod recovery;
 mod remotes;
 mod secrets;
 mod tags;
@@ -20,7 +21,7 @@ mod tests;
 use std::collections::HashMap;
 use std::fs::File;
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -89,8 +90,9 @@ impl Db {
         keyring: Arc<dyn SecretStore>,
         owner: Option<Arc<File>>,
     ) -> Result<Self> {
+        let mut backup = None;
         if owner.is_some() {
-            Self::set_aside_earlier(&path)?;
+            backup = recovery::before_open(&path).map_err(|f| f.at(&path))?;
             location::prepare(&path)?;
         }
         let conn = Connection::open(&path)
@@ -99,6 +101,10 @@ impl Db {
         let tags = if owner.is_some() {
             let tags = Self::ready(&conn).map_err(|fault| fault.at(&path))?;
             location::lock_down(&path)?;
+            if backup.is_some() {
+                let check = recovery::reopen(&path);
+                check.map_err(|f| f.at(&path))?;
+            }
             tags
         } else {
             tags::load(&conn).map_err(|f| f.at(&path))?
@@ -145,24 +151,6 @@ impl Db {
     /// Where the Phyle that owns the store listens for another one starting.
     pub fn handoff_socket(&self) -> PathBuf {
         location::handoff_socket(&self.path)
-    }
-
-    /// Keeps a file from before Phyle's own schema as `phyle.db.old`, so a new
-    /// file starts in its place. Its tables have other names, and their rows
-    /// are not carried over.
-    fn set_aside_earlier(path: &Path) -> Result<()> {
-        if !path.is_file() {
-            return Ok(());
-        }
-
-        let earlier = Connection::open(path)
-            .ctx("Unable to open app store")
-            .and_then(|conn| migrate::predates_schema(&conn))
-            .map_err(|fault| fault.at(path))?;
-        if earlier {
-            location::keep_aside(path)?;
-        }
-        Ok(())
     }
 
     /// Readies a freshly opened connection and returns the saved tags. The
