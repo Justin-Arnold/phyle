@@ -308,3 +308,28 @@ fn a_recursive_chmod_as_root_follows_the_x_rule_like_the_local_one() {
         .expect("plain chmod");
     assert_eq!(mode(&shared), 0o755);
 }
+
+#[test]
+fn manual_creation_as_root_never_replaces_an_item() {
+    let folder = Scratch::new("sudo-new-item");
+    let sudo = Sudo::new("right".to_string()).through(stand_in(&folder, None));
+    let file = folder.join("new file");
+    sudo.create_file(&path(&file)).unwrap();
+    fs::write(&file, b"original").unwrap();
+    let sub = folder.join("sub");
+    sudo.create_folder(&path(&sub)).unwrap();
+    let link = folder.join("dangling");
+    std::os::unix::fs::symlink("missing", &link).unwrap();
+    for item in [&file, &sub, &link] {
+        assert_eq!(
+            sudo.create_file(&path(item)).unwrap_err().kind,
+            ErrorKind::Exists
+        );
+        assert_eq!(
+            sudo.create_folder(&path(item)).unwrap_err().kind,
+            ErrorKind::Exists
+        );
+    }
+    assert_eq!(fs::read(file).unwrap(), b"original");
+    assert!(!folder.join("missing").exists());
+}
