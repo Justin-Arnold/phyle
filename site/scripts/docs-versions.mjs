@@ -64,13 +64,14 @@ export function prepareDocs() {
 			const slug = name === 'index.mdx' ? '' : '/' + name.slice(0, -4);
 			let source = read(file);
 			// The footer already links to this edition's license.
-			if (version === '0.1.1') {
+			const earlyDocs = version === '0.1.1' || version === '0.1.2';
+			if (earlyDocs) {
 				source = source
 					.replace('Phyle is MIT licensed, and its source is at', "Phyle's source is at")
 					.replace(', under the MIT licence.', '.');
 			}
-			// The first published shortcut guide predates the shared caution.
-			if (version === stable && version === '0.1.1' && name === 'keyboard-shortcuts.mdx') {
+			// These shortcut guides predate the shared caution.
+			if (version === stable && earlyDocs && name === 'keyboard-shortcuts.mdx') {
 				source = source.replace('## Window', "import ShortcutNotice from '../../../components/ShortcutNotice.astro';\n\n<ShortcutNotice />\n\n## Window");
 			}
 			const page = source

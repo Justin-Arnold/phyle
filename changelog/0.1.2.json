@@ -1,0 +1,14 @@
+{
+  "date": "2026-12-16",
+  "title": "Copy cancellation and reliable Nix builds",
+  "fixes": [
+    {
+      "title": "Pause or cancel parallel copies",
+      "description": "Phyle now checks for pause and cancel requests between files even when the filesystem can clone each file in a single step, as on Btrfs."
+    },
+    {
+      "title": "Nix builds on fast filesystems",
+      "description": "Five copy tests could fail during a rebuild when files copied faster than the tests expected. The tests now check progress, pause and cancellation at predictable points."
+    }
+  ]
+}
