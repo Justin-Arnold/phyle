@@ -670,6 +670,24 @@ describe('creation in a folder', () => {
     expect(left.location).toBe(inner);
   });
 
+  it('refreshes a visible later column without moving the first column', async () => {
+    const left = usePane('left');
+    const inner = `${DOCS}/inner`;
+    backend.add(inner, { kind: 'directory' });
+    left.setView('columns');
+    left.focusPath(DOCS);
+    const child = () => document.querySelector<HTMLElement>(`[data-column-pane=left] [data-path="${inner}"]`);
+    await expect.poll(child).not.toBeNull();
+    await userEvent.click(child()!);
+    await expect.poll(() => document.querySelector(`[data-column-folder="${inner}"]`)).not.toBeNull();
+    await rightClick(child());
+    await choose('New file…');
+    await userEvent.keyboard('fresh{Enter}');
+    await expect.poll(() => document.querySelector(`[data-column-folder="${inner}"] [data-path="${inner}/fresh"]`)).not.toBeNull();
+    expect(left.location).toBe(HOME);
+    expect(left.focused?.path).toBe(DOCS);
+  });
+
   it('hides both commands on a file and a mixed selection', async () => {
     await rightClick(row(`${HOME}/notes.txt`));
     expect(item('New file…')).toBeUndefined();

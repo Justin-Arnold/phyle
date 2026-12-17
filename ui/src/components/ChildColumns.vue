@@ -192,6 +192,7 @@ const dropFolder = computed(() => {
       :aria-label="nameOf(column.folder) || column.folder"
       :data-column-pane="paneId"
       :data-column-folder="column.folder"
+      :data-multiple="column.selection.picked.size > 1 ? '' : undefined"
       class="flex w-60 shrink-0 flex-col overflow-y-auto border-l border-line"
       :class="dropFolder === column.folder ? 'bg-bg-subtle' : ''"
     >

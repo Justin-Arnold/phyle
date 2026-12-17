@@ -24,7 +24,7 @@ import { useSettings } from '@/stores/settings';
 
 const props = defineProps<{
   /** The menu for an item, or for the folder's empty space. */
-  kind: 'entry' | 'background';
+  kind: 'entry' | 'background' | 'column';
   newItems: readonly CreateKind[];
   /** The item the menu is for. */
   entry: Entry | null;
@@ -86,7 +86,7 @@ const groups = computed<MenuItem[][]>(() => {
   const isOneFile = entry !== null && !isFolder && props.entries.length <= 1;
   const create = props.newItems.map((kind) => `entry.new-${kind}`);
   const ids: (string | false)[][] =
-    props.kind === 'entry'
+    props.kind === 'column' ? [create] : props.kind === 'entry'
       ? [
           ['entry.open', !isFolder && 'entry.open-with', 'entry.edit', isFolder && 'tab.focused-folder', isLocal && 'entry.reveal'],
           create,

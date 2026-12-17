@@ -549,7 +549,7 @@ function onDoubleClick(event: MouseEvent): void {
 }
 
 /** Which menu a right click opens: an item's, or the folder's for its empty space. */
-const menuKind = ref<'entry' | 'background'>('entry');
+const menuKind = ref<'entry' | 'background' | 'column'>('entry');
 // Capture the row itself. Focus can be elsewhere by the time the menu closes.
 const menuFolder = ref<string | null>(null);
 const newItems = computed(() => menuFolder.value ? creationKinds(menuFolder.value) : []);
@@ -565,8 +565,15 @@ function onContextMenu(event: MouseEvent): void {
   const folder = target?.closest<HTMLElement>('[data-folder]')?.dataset.path;
   menuFolder.value = null;
   if (target?.closest('[data-child-columns]')) {
-    event.preventDefault();
-    event.stopPropagation();
+    // Child columns have independent selections and no pane commands.
+    const multiple = target.closest('[data-multiple] [aria-selected=true]');
+    if (!folder || multiple || !creationKinds(folder).length) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    menuKind.value = 'column';
+    menuFolder.value = folder;
     return;
   }
   menuKind.value = rowIndexAt(event.target) === null ? 'background' : 'entry';
