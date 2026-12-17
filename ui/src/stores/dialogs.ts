@@ -22,6 +22,9 @@ export interface PromptRequest {
   readonly value: string;
   /** The part of `value` selected when the dialog opens, such as a name without its extension. */
   readonly selection?: readonly [number, number];
+  /** A name check can finish while the user is typing. */
+  readonly suggest?: (signal: AbortSignal) => Promise<string | null>;
+  readonly problem?: string;
 }
 
 export interface ChoiceRequest {

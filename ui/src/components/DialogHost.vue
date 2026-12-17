@@ -1,5 +1,5 @@
 <script setup vapor lang="ts">
-import { computed, ref, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 import {
   DialogContent,
   DialogDescription,
@@ -15,6 +15,13 @@ import OpenWithView from './OpenWithView.vue';
 
 const dialogs = useDialogs();
 const text = ref('');
+const promptProblem = ref<string>();
+let suggestion: AbortController | undefined;
+
+function onEdit(): void {
+  suggestion?.abort();
+  promptProblem.value = undefined;
+}
 const field = useTemplateRef<HTMLInputElement>('field');
 /** What's typed into each of a server's questions, in order. */
 const replies = ref<string[]>([]);
@@ -59,9 +66,25 @@ const words = computed(() => {
 
 // A prompt starts with its value, and that's what's typed over. A password
 // field always starts empty, and what was typed goes once it's answered.
-watch(request, (next) => {
+watch(request, (next, _previous, cleanup) => {
+  promptProblem.value = next?.kind === 'prompt' ? next.problem : undefined;
   text.value = next?.kind === 'prompt' ? next.value : '';
   replies.value = next?.kind === 'sign-in' ? next.prompts.map(() => '') : [];
+  if (next?.kind === 'prompt' && next.suggest) {
+    const check = new AbortController();
+    suggestion = check;
+    cleanup(() => check.abort());
+    void next.suggest(check.signal).then(async (name) => {
+      if (!name || check.signal.aborted || request.value !== next || text.value === name) {
+        return;
+      }
+      text.value = name;
+      await nextTick();
+      if (!check.signal.aborted && request.value === next) {
+        field.value?.select();
+      }
+    });
+  }
 });
 
 function onOpenChange(next: boolean): void {
@@ -101,7 +124,7 @@ function onOpenAutoFocus(event: Event): void {
   if (input) {
     input.focus();
     if (current.kind === 'prompt') {
-      const [start, end] = current.selection ?? [0, current.value.length];
+      const [start, end] = current.selection ?? [0, text.value.length];
       input.setSelectionRange(start, end);
     }
   }
@@ -169,7 +192,7 @@ const primary =
           ref="form"
           @submit.prevent="submit"
         >
-          <DialogTitle class="text-md font-semibold text-fg">
+          <DialogTitle class="text-md font-semibold wrap-anywhere text-fg">
             {{ words.title }}
           </DialogTitle>
           <DialogDescription
@@ -212,6 +235,10 @@ const primary =
             v-model="text"
             class="mt-3 h-8 w-full rounded-sm border border-line bg-bg px-2 text-base text-fg outline-none focus:border-accent"
             :aria-label="request.title"
+            :aria-invalid="promptProblem ? 'true' : undefined"
+            :aria-describedby="promptProblem ? 'dialog-problem' : undefined"
+            @input="onEdit"
+            @compositionstart="onEdit"
           >
           <template v-else-if="request.kind === 'password'">
             <input
@@ -232,6 +259,14 @@ const primary =
               {{ request.problem }}
             </p>
           </template>
+          <p
+            v-if="promptProblem"
+            id="dialog-problem"
+            class="mt-2 text-sm wrap-anywhere text-danger"
+            role="alert"
+          >
+            {{ promptProblem }}
+          </p>
           <div class="mt-4 flex justify-end gap-2">
             <template v-if="request.kind === 'choice'">
               <button
