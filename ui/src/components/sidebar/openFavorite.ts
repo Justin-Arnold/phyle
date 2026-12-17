@@ -26,9 +26,9 @@ export function openFavorite(favorite: Bookmark_Serialize, action: 'show' | 'ope
   }
   const pane = usePane(workspace.activePane);
   if (choice === 'new-tab') {
-    pane.newTab({ path: folder }, { revealFile: path });
+    pane.newTab({ path: folder }, { reveal: { path, kind: 'file' } });
   } else {
-    void pane.open(folder, { revealFile: path });
+    void pane.open(folder, { reveal: { path, kind: 'file' } });
   }
   workspace.focusPane(workspace.activePane);
 }

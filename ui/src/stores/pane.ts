@@ -74,8 +74,8 @@ export interface OpenOptions {
   record?: boolean;
   /** The path to put the cursor on, such as the folder just left. */
   focus?: string;
-  /** Reveal this exact file. Never substitute the first row when the file is absent. */
-  revealFile?: string;
+  /** Reveal this exact item. Never substitute the first row if it is absent. */
+  reveal?: { path: string; kind: 'file' | 'directory' };
 }
 
 /** What a tab starts from: a new tab, one restored from the session, or one moved from the other pane. */
@@ -125,8 +125,8 @@ interface Tab {
   readonly levels: ComputedRef<readonly number[]>;
   readonly paths: ComputedRef<readonly string[]>;
   latestRequest: number;
-  /** The file to reveal when retrying a listing after an access prompt. */
-  retryFile?: string;
+  /** The item to reveal when retrying a listing after an access prompt. */
+  retryReveal?: OpenOptions['reveal'];
   /** The latest listing asked for each open folder, so an older answer is dropped. */
   folderRequests: Map<string, number>;
   /** The listing of the tab's folder under way, stopped when the tab moves on. */
@@ -320,7 +320,7 @@ function definePane(id: PaneId) {
       mountTried = false,
     ): Promise<boolean> {
       const request = ++tab.latestRequest;
-      tab.retryFile = undefined;
+      tab.retryReveal = undefined;
       tab.listing?.stop();
       tab.listing = null;
       const s = tab.state;
@@ -335,12 +335,12 @@ function definePane(id: PaneId) {
       if (request !== tab.latestRequest) {
         return false;
       }
-      const reload = !options.revealFile && path === s.location && s.entries.length > 0;
+      const reload = !options.reveal && path === s.location && s.entries.length > 0;
       const gathered: Entry[] = [];
       let switched = false;
       let arrived = performance.now();
       // The item the cursor goes to once it arrives, and the items picked again, for a let-go tab.
-      let want = options.revealFile ?? options.focus;
+      let want = options.reveal?.path ?? options.focus;
       let repick: readonly string[] = [];
       // The selection set while placing the cursor is still ours: you haven't moved it since.
       let placed: Selection | null = null;
@@ -348,9 +348,9 @@ function definePane(id: PaneId) {
       const place = () => {
         const paths = tab.paths.value;
         const selection = createSelection(paths, want);
-        if (options.revealFile) {
+        if (options.reveal) {
           const row = tab.visible.value[selection.cursor];
-          placed = row?.path === options.revealFile && row.kind === 'file' ? selection : createSelection([]);
+          placed = row?.path === options.reveal.path && row.kind === options.reveal.kind ? selection : createSelection([]);
           s.selection = placed;
           return;
         }
@@ -364,7 +364,7 @@ function definePane(id: PaneId) {
       const switchTo = (first: readonly Entry[]) => {
         const restore = tab.dropped;
         tab.dropped = null;
-        if (path === s.location && restore && !options.revealFile) {
+        if (path === s.location && restore && !options.reveal) {
           // A tab whose listing was let go gets its selection back.
           s.entries = first;
           want = restore.focus ?? undefined;
@@ -440,10 +440,13 @@ function definePane(id: PaneId) {
           // The approved limit is for a 50,000-item folder; smaller ones are recorded apart.
           void measureSpan(s.entries.length >= BIG_FOLDER ? 'open-folder' : 'open-small-folder', arrived);
         }
-        if (options.revealFile && s.selection.cursor < 0 && s.selection === placed) {
-          const entry = s.entries.find((item) => item.path === options.revealFile);
-          const reason = entry?.isHidden ? 'is hidden. Turn on Show hidden files to see it.' : 'is no longer available as a file.';
-          useNotices().show(`“${nameOf(options.revealFile)}” ${reason}`, 'error');
+        if (options.reveal && s.selection.cursor < 0 && s.selection === placed) {
+          const { path: target, kind } = options.reveal;
+          const entry = s.entries.find((item) => item.path === target);
+          const reason = entry?.isHidden
+            ? 'is hidden. Turn on Show hidden files to see it.'
+            : `is no longer available as a ${kind === 'file' ? 'file' : 'folder'}.`;
+          useNotices().show(`“${nameOf(target)}” ${reason}`, 'error');
         }
         s.listed += 1;
         if (sudoPassword !== null) {
@@ -477,7 +480,7 @@ function definePane(id: PaneId) {
           s.untrusted = code === 'remote_host_key_unknown';
           s.signInNeeded = code === 'remote_sign_in_needed';
           if (s.denied || s.untrusted || s.signInNeeded) {
-            tab.retryFile = options.revealFile;
+            tab.retryReveal = options.reveal;
           }
           if (path !== s.location) {
             // A folder that wouldn't open still becomes the tab's place, so the error shows where it belongs.
@@ -515,7 +518,7 @@ function definePane(id: PaneId) {
       const refusal = new PhyleError('denied', tab.state.error ?? 'Access was denied.', path);
       try {
         return await withPassword(`Opening “${nameOf(path) || path}”`, refusal, (password) =>
-          openIn(tab, path, { record: false, revealFile: tab.retryFile }, password),
+          openIn(tab, path, { record: false, reveal: tab.retryReveal }, password),
         );
       } catch {
         // Cancelled, or the password was refused twice: the refusal stays shown.
@@ -546,7 +549,7 @@ function definePane(id: PaneId) {
         if (tab.state.location !== path || tab.state.loading) {
           return false;
         }
-        const listed = await openIn(tab, path, { record: false, revealFile: tab.retryFile });
+        const listed = await openIn(tab, path, { record: false, reveal: tab.retryReveal });
         if (listed || !tab.state.untrusted || tab.state.location !== path) {
           return listed;
         }
@@ -564,7 +567,7 @@ function definePane(id: PaneId) {
       if (tab.state.location !== path || tab.state.loading) {
         return false;
       }
-      return openIn(tab, path, { record: false, revealFile: tab.retryFile });
+      return openIn(tab, path, { record: false, reveal: tab.retryReveal });
     }
     const refresh = () => (state.value.location ? open(state.value.location) : Promise.resolve(false));
 
@@ -859,7 +862,7 @@ function definePane(id: PaneId) {
      */
     function newTab(
       seed: Partial<TabSeed> = {},
-      options: { show?: boolean; at?: number; focus?: string; revealFile?: string } = {},
+      options: { show?: boolean; at?: number; focus?: string; reveal?: OpenOptions['reveal'] } = {},
     ): string | null {
       if (!canAddTab(order.value)) {
         return null;
@@ -880,7 +883,7 @@ function definePane(id: PaneId) {
       }
       order.value = addTab(order.value, tab.id, { activate: show, at: options.at });
       if (path) {
-        void openIn(tab, path, { record: !seed.history, focus: options.focus, revealFile: options.revealFile });
+        void openIn(tab, path, { record: !seed.history, focus: options.focus, reveal: options.reveal });
         if (seed.history) {
           tab.state.history = seed.history;
         }
