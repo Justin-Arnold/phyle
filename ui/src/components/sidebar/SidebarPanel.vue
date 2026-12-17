@@ -12,6 +12,7 @@ import { useWorkspace } from '@/stores/workspace';
 import { TOOLTIP_DELAY_MS } from '../tooltips';
 import WorkspaceMenu from '../WorkspaceMenu.vue';
 import DevicesSection from './DevicesSection.vue';
+import { openFavorite } from './openFavorite';
 import FavoritesSection from './FavoritesSection.vue';
 import NetworkSection from './NetworkSection.vue';
 import type { MenuTarget, SidebarItemKind } from './kinds';
@@ -136,9 +137,15 @@ async function run(action: string, chosen: MenuTarget): Promise<void> {
   const device = drives.devices.find((drive) => (drive.devicePath ?? drive.path) === chosen.id);
   const path = pathOf(chosen);
   switch (action) {
+    case 'show':
     case 'open':
     case 'new-tab':
-      if (chosen.kind === 'device' && device) {
+      if (chosen.kind === 'favorite') {
+        const favorite = library.favorites.find((item) => item.id === chosen.id);
+        if (favorite) {
+          openFavorite(favorite, action);
+        }
+      } else if (chosen.kind === 'device' && device) {
         await drives.open(device, action === 'new-tab');
       } else if (chosen.kind === 'network') {
         await network.connect(chosen.id, null, action === 'new-tab');

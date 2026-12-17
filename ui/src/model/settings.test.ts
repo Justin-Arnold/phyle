@@ -8,6 +8,14 @@ describe('readSettings', () => {
     expect(readSettings([])).toEqual(defaultSettings);
   });
 
+  it('defaults to revealing files with a label and remembers the two preferences independently', () => {
+    expect(readSettings({})).toMatchObject({ favoriteFileAction: 'show', showFavoriteFileLabel: true });
+    expect(readSettings({ favoriteFileAction: 'bad', showFavoriteFileLabel: false }))
+      .toMatchObject({ favoriteFileAction: 'show', showFavoriteFileLabel: false });
+    const saved = { favoriteFileAction: 'open', showFavoriteFileLabel: true };
+    expect(readSettings(saved)).toMatchObject(saved);
+  });
+
   it('keeps valid values and replaces invalid ones with defaults', () => {
     const settings = readSettings({
       deleteMode: 'permanent',

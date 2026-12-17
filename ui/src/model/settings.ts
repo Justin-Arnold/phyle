@@ -29,6 +29,8 @@ export interface Settings {
   readonly defaultView: 'list' | 'grid' | 'columns';
   readonly dateFormat: 'system' | 'iso' | 'european' | 'us' | 'long';
   readonly showHidden: boolean;
+  readonly showFavoriteFileLabel: boolean;
+  readonly favoriteFileAction: 'show' | 'open';
   readonly alternateRows: boolean;
   readonly restoreSession: boolean;
   readonly confirmDelete: boolean;
@@ -63,6 +65,8 @@ export const defaultSettings: Settings = {
   defaultView: 'list',
   dateFormat: 'system',
   showHidden: false,
+  showFavoriteFileLabel: true,
+  favoriteFileAction: 'show',
   // Off: the list reads cleaner without stripes; Settings > Files turns them on.
   alternateRows: false,
   restoreSession: true,
@@ -151,6 +155,8 @@ export function readSettings(saved: unknown): Settings {
     defaultView: oneOf(fields.defaultView, ['list', 'grid', 'columns'], defaultSettings.defaultView),
     dateFormat: oneOf(fields.dateFormat, ['system', 'iso', 'european', 'us', 'long'], defaultSettings.dateFormat),
     showHidden: flag(fields.showHidden, defaultSettings.showHidden),
+    showFavoriteFileLabel: flag(fields.showFavoriteFileLabel, defaultSettings.showFavoriteFileLabel),
+    favoriteFileAction: oneOf(fields.favoriteFileAction, ['show', 'open'], defaultSettings.favoriteFileAction),
     alternateRows: flag(fields.alternateRows, defaultSettings.alternateRows),
     restoreSession: flag(fields.restoreSession, defaultSettings.restoreSession),
     confirmDelete: flag(fields.confirmDelete, defaultSettings.confirmDelete),

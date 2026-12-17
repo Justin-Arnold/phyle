@@ -49,6 +49,13 @@ const groups = computed<Item[][]>(() => {
       return [open, more].filter((group) => group.length > 0);
     }
     case 'favorite':
+      if (library.favorites.find((item) => item.id === target.id)?.isFile) {
+        return [
+          [{ action: 'show', label: 'Show in containing folder' }, { action: 'open', label: 'Open in default application' }],
+          [copy],
+          [{ action: 'remove-favorite', label: 'Remove from favourites' }],
+        ];
+      }
       return [open, [copy], [{ action: 'remove-favorite', label: 'Remove from favourites' }]];
     case 'group':
       return [

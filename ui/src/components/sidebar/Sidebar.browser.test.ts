@@ -7,6 +7,7 @@ import { activeDrag, dropTargetAt, groupTargetAt } from '@/interaction/drag';
 import { goingWith, newerHealth, useDrives } from '@/stores/drives';
 import { useLibrary } from '@/stores/library';
 import { LOOKING_MS, useNetwork } from '@/stores/network';
+import { useNotices } from '@/stores/notices';
 import { usePane } from '@/stores/pane';
 import { useRemoteDialog } from '@/stores/remoteDialog';
 import { useSettings } from '@/stores/settings';
@@ -363,6 +364,71 @@ describe('workspaces', () => {
     await pick('Workspace 1');
     await expect.poll(() => usePane('left').location).toBe(`${HOME}/docs`);
     expect(useSession().activeWorkspace).toEqual(expect.stringContaining('workspace-'));
+  });
+});
+
+describe('file and folder favourites', () => {
+  const todo = `${HOME}/todo.txt`;
+
+  it('reveals the file in a filtered pane, supports both actions and hides only the label', async () => {
+    backend.favorite(todo, 'favorites', true);
+    await useLibrary().load();
+    const button = () => rowButton('Favorites', 'todo.txt');
+    await expect.poll(() => button()?.textContent).toContain('File');
+    expect(rowIcon('Favorites', 'todo.txt')?.dataset.icon).toBe('file-text');
+    const pane = usePane('left');
+    pane.setQuery('music');
+    button()?.click();
+    await expect.poll(() => pane.selectedPaths).toEqual([todo]);
+    expect(pane.query).toBe('');
+    expect(backend.callsOf('launch_default')).toHaveLength(0);
+    useSettings().update({ favoriteFileAction: 'open', showFavoriteFileLabel: false });
+    await expect.poll(() => button()?.textContent?.trim()).toBe('todo.txt');
+    expect(button()?.getAttribute('aria-description')).toBe('File');
+    button()?.click();
+    await expect.poll(() => backend.callsOf('launch_default')).toEqual([{ path: todo }]);
+    await pane.open(`${HOME}/music`);
+    openMenu(button());
+    await expect.poll(() => menuItem('Show in containing folder')).not.toBeNull();
+    expect(menuItem('Open in default application')).not.toBeNull();
+    menuItem('Show in containing folder')?.click();
+    await expect.poll(() => pane.selectedPaths).toEqual([todo]);
+    expect(backend.callsOf('launch_default')).toHaveLength(1);
+  });
+
+  it('keeps the exact remote target through sign-in and a streamed listing', async () => {
+    const folder = 'remote://nas/docs';
+    const path = `${folder}/z.md`;
+    backend.remotes = [{ id: 'nas', name: 'NAS', status: 'authRequired', code: '123456' }];
+    backend.add(folder, { kind: 'directory' });
+    backend.add(`${folder}/a.md`);
+    backend.add(path);
+    backend.listingBatch = 1;
+    await useDrives().refresh();
+    await useLibrary().dropFavorites([{ path, kind: 'file' }], 'favorites');
+    await nextTick();
+    const pane = usePane('left');
+    rowButton('Favorites', 'z.md')?.click();
+    await expect.poll(() => pane.signInNeeded).toBe(true);
+    const login = pane.signIn();
+    await expect.poll(() => dialog()?.querySelector('[data-sign-in-question] input')).toBeTruthy();
+    await userEvent.keyboard('123456{Enter}');
+    await login;
+    await expect.poll(() => pane.selectedPaths).toEqual([path]);
+    expect(backend.callsOf('launch_default')).toHaveLength(0);
+  });
+
+  it('reports a missing or hidden favourite instead of selecting the first row', async () => {
+    backend.add(`${HOME}/.hidden`);
+    for (const name of ['gone.txt', '.hidden']) {
+      backend.favorite(`${HOME}/${name}`, 'favorites', true);
+      await useLibrary().load();
+      await nextTick();
+      rowButton('Favorites', name)?.click();
+      await expect.poll(() => useNotices().current?.text).toContain(name);
+      expect(usePane('left').selectedPaths).toEqual([]);
+      expect(rowButton('Favorites', name)).not.toBeNull();
+    }
   });
 });
 

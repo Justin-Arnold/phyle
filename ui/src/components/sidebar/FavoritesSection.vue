@@ -3,19 +3,22 @@ import { computed, onBeforeUnmount, shallowRef } from 'vue';
 import type { Bookmark_Serialize } from '@/api/bindings';
 import { activeDrag, holdTextSelection } from '@/interaction/drag';
 import { passedDragThreshold } from '@/model/drop';
-import { ICONS, placeIcon } from '@/model/icons';
-import { fullLocation } from '@/model/paths';
+import { entryIcon, ICONS, placeIcon } from '@/model/icons';
+import { fullLocation, nameOf } from '@/model/paths';
 import { tagText } from '@/model/tags';
 import { useLibrary } from '@/stores/library';
 import { usePane } from '@/stores/pane';
 import { useWorkspace } from '@/stores/workspace';
+import { useSettings } from '@/stores/settings';
+import { openFavorite } from './openFavorite';
 import IconButton from '../IconButton.vue';
 import SidebarRow from './SidebarRow.vue';
 
 const library = useLibrary();
+const settings = useSettings();
 const workspace = useWorkspace();
 const here = computed(() => usePane(workspace.activePane).location);
-/** The group a drag from a pane would add its folders to. */
+/** The group a drag from a pane would add its items to. */
 const dropGroup = computed(() => activeDrag.value?.group?.id ?? null);
 
 /** Where a dragged favourite would go: before `beforeId` in a group, or at its end. */
@@ -104,7 +107,7 @@ window.addEventListener('keydown', onKeydown);
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 
 function open(favorite: Bookmark_Serialize, inNewTab: boolean): void {
-  workspace.openHere(favorite.path, inNewTab);
+  openFavorite(favorite, inNewTab ? 'new-tab' : 'default');
 }
 
 /** Whether the insertion line shows above a favourite, or at the end of a group (`beforeId` null). */
@@ -167,11 +170,13 @@ function markerAt(groupId: string, beforeId: string | null): boolean {
           :item-id="favorite.id"
           :data-favorite-id="favorite.id"
           :label="favorite.name || favorite.path"
-          :icon="placeIcon(favorite.path, workspace.home)"
+          :icon="favorite.isFile ? entryIcon({ name: nameOf(favorite.path), kind: 'file' }) : placeIcon(favorite.path, workspace.home)"
+          :detail="favorite.isFile && settings.settings.showFavoriteFileLabel ? 'File' : undefined"
+          :status="favorite.isFile && !settings.settings.showFavoriteFileLabel ? 'File' : undefined"
           :tone="tagText(library.tagOf(fullLocation(favorite.path, workspace.home))) ?? undefined"
-          :current="here === fullLocation(favorite.path, workspace.home)"
+          :current="!favorite.isFile && here === fullLocation(favorite.path, workspace.home)"
           :hint="favorite.path"
-          :drop-folder="fullLocation(favorite.path, workspace.home)"
+          :drop-folder="favorite.isFile ? undefined : fullLocation(favorite.path, workspace.home)"
           :class="reorder?.dragging && reorder.id === favorite.id ? 'opacity-50' : ''"
           @pointerdown="(event: PointerEvent) => onPointerDown(event, favorite)"
           @activate="(inNewTab: boolean) => open(favorite, inNewTab)"

@@ -62,7 +62,7 @@ export const useLaunching = defineStore('launching', () => {
   }
 
   /** Opens a file in its default app, or asks which app when it has none. */
-  async function open(entry: Entry): Promise<void> {
+  async function open(entry: Pick<Entry, 'name' | 'kind' | 'path'>): Promise<void> {
     if (!canChange(entry.path)) {
       return;
     }
@@ -79,7 +79,7 @@ export const useLaunching = defineStore('launching', () => {
   }
 
   /** Asks which app to open a file with, and opens it. */
-  async function openWith(entry: Entry, options: { noDefault?: boolean } = {}): Promise<void> {
+  async function openWith(entry: Pick<Entry, 'name' | 'kind' | 'path'>, options: { noDefault?: boolean } = {}): Promise<void> {
     if (!canChange(entry.path) || entry.kind === 'directory') {
       return;
     }
@@ -126,7 +126,7 @@ export const useLaunching = defineStore('launching', () => {
   }
 
   /** Shows a local item in the desktop's file manager. */
-  async function reveal(entry: Entry): Promise<void> {
+  async function reveal(entry: Pick<Entry, 'path'>): Promise<void> {
     if (!canChange(entry.path)) {
       return;
     }
