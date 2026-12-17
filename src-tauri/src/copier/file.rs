@@ -96,6 +96,9 @@ where
         to: &Path,
         len: u64,
     ) -> Result<()> {
+        // A reflink finishes in one call. Check before it so parallel
+        // workers can pause or cancel between files even on a cloned tree.
+        self.check(from)?;
         if reflink(reader, writer) {
             self.tally.advance(len);
             self.emit(Some(from), true);
@@ -117,8 +120,6 @@ where
         let mut first = true;
 
         loop {
-            self.check(from)?;
-
             // SAFETY: both descriptors are open for the call; null offsets
             // advance the files' own positions.
             let copied = unsafe {
@@ -155,6 +156,7 @@ where
             self.tally.advance(copied as u64);
             self.emit(Some(from), false);
             first = false;
+            self.check(from)?;
         }
     }
 

@@ -1,11 +1,10 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::{assert_good_files_copied, item, plain, tree_with_a_broken_link};
+use super::{assert_good_files_copied, cancelled_at, item, plain, stages, tree_with_a_broken_link};
 use crate::backend::scratch::Scratch;
 use crate::copier::{copy_parallel, Symlinks};
-use crate::error::{Error, ErrorKind};
+use crate::error::ErrorKind;
 
 #[test]
 fn a_parallel_copy_reproduces_a_nested_tree_exactly() {
@@ -102,30 +101,26 @@ fn a_parallel_copy_stops_on_a_cancel_and_keeps_the_path_it_stopped_at() {
         fs::write(src.join(format!("f{index}.txt")), "data").expect("write");
     }
 
-    let calls = AtomicUsize::new(0);
-    let result = copy_parallel(
+    // Stop at a worker's file, even when the whole tree can be reflinked.
+    let stop = src.join("f12.txt");
+    let error = copy_parallel(
         &[plain(&src, &dst)],
         4,
-        |_progress| {},
+        |_| {},
         |path| {
-            if calls.fetch_add(1, Ordering::Relaxed) > 2 {
-                Err(Error::new(ErrorKind::Cancelled, "cancelled")
-                    .with_path(path.map(|path| path.to_string_lossy().into_owned())))
+            if path == Some(stop.as_path()) {
+                Err(cancelled_at(&stop))
             } else {
                 Ok(())
             }
         },
-    );
+    )
+    .expect_err("cancelled copy should error");
 
-    let error = result.expect_err("cancelled copy should error");
     assert_eq!(error.kind, ErrorKind::Cancelled);
-    assert!(
-        error
-            .path
-            .as_deref()
-            .is_some_and(|path| path.contains("parallel-cancel")),
-        "{error:?}"
-    );
+    assert_eq!(error.path, Some(Scratch::text(&stop)));
+    assert!(!dst.exists());
+    assert!(stages(&root).is_empty());
 }
 
 #[test]
