@@ -31,6 +31,16 @@ Each tab has its own view:
 
 In list view, a folder opens in place, with its chevron or the arrow keys: <kbd>→</kbd> expands it and <kbd>←</kbd> collapses it. That way you can see inside several folders at once.
 
+## Create inside a folder
+
+<PreviewTag version="0.2.0" /> Right-click a single folder in the sidebar or in any pane view and choose **New file…** or **New folder…**. For example, right-click **Projects** in Documents to create `Projects/notes.md` while you stay in Documents. Choose **Show in Folder** in the bottom bar to select the new item in the original pane’s current tab.
+
+The dialog title names the destination. Phyle checks the suggested name in the background and keeps what you type. If the name is taken, edit it in the same dialog and try again.
+
+A saved connection uses the folder it normally opens. Sign in first if prompted. A whole SMB server lists its shares, so choose a folder or a share inside it. On services that cannot reserve a name when writing, another user could create the same file between Phyle’s last check and the write.
+
+To create something in the folder you’re viewing, right-click empty space. <kbd>F7</kbd> creates a folder in the current pane and <kbd>Shift</kbd>+<kbd>F7</kbd> creates one in the other pane.
+
 ## The path bar
 
 The path bar shows where you are as breadcrumbs.

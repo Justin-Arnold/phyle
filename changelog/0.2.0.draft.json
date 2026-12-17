@@ -2,6 +2,12 @@
   "title": "Everyday improvements",
   "features": [
     {
+      "title": "Create inside a folder",
+      "roadmap": "new-file-folder",
+      "description": "Right-click a folder in either pane or the sidebar to create a file or subfolder without leaving your current view. Choose Show in Folder to select the new item. If a name is taken, correct it in the dialog.",
+      "docs": "/docs/panes-and-navigation/#create-inside-a-folder"
+    },
+    {
       "title": "File and folder favourites",
       "roadmap": "right-click-favourites",
       "description": "Right-click a selection to add or remove favourites, or drag items onto a sidebar group. Click a file favourite to select it in its folder. Settings → Files lets you change the click action and hide the File label.",
