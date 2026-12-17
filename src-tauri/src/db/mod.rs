@@ -6,11 +6,11 @@ mod credentials;
 mod default_apps;
 mod journal;
 mod location;
+mod migrate;
 mod prefs;
 mod query;
 mod recents;
 mod remotes;
-mod schema;
 mod secrets;
 mod tags;
 
@@ -139,7 +139,7 @@ impl Db {
 
         let earlier = Connection::open(path)
             .ctx("Unable to open app store")
-            .and_then(|conn| schema::predates_schema(&conn))
+            .and_then(|conn| migrate::predates_schema(&conn))
             .map_err(|fault| fault.at(path))?;
         if earlier {
             location::keep_aside(path)?;
@@ -155,7 +155,11 @@ impl Db {
         // so a command never waits on one.
         conn.pragma_update(None, "wal_autocheckpoint", 0)
             .ctx("Unable to configure the app store")?;
-        schema::upgrade(conn)?;
+        if migrate::fresh(conn)? {
+            migrate::create(conn)?;
+        } else {
+            migrate::upgrade(conn)?;
+        }
         bookmarks::seed_group(conn)?;
         if owner {
             journal::reconcile(conn)?;

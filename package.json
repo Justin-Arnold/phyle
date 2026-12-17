@@ -11,6 +11,7 @@
     "url": "https://github.com/Justin-Arnold/phyle.git"
   },
   "scripts": {
+    "db:generate": "cd src-tauri && cargo test --lib db::migrate::tests::generate_schema -- --ignored --exact",
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
     "preview": "vite preview",

@@ -1,0 +1,164 @@
+//! SQLite's user_version counts the ordered migrations. Never edit a shipped migration.
+use super::query::{self, with_tx, Context, Fault, Sql};
+use rusqlite::Connection;
+
+pub(super) const UPGRADES: &[&str] = &[
+    include_str!("migrations/001_initial.up.sql"),
+    include_str!("migrations/002_journal.up.sql"),
+];
+const ACTION: &str = "Unable to migrate app store";
+pub(super) const CURRENT: usize = UPGRADES.len();
+
+pub(super) fn version(conn: &Connection) -> Sql<usize> {
+    conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+        .map(|v| v.max(0) as usize)
+        .ctx(ACTION)
+}
+
+pub(super) fn fresh(conn: &Connection) -> Sql<bool> {
+    conn.query_row(
+        "SELECT (SELECT user_version FROM pragma_user_version) = 0
+        AND NOT EXISTS (SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*')",
+        [],
+        |r| r.get(0),
+    )
+    .ctx(ACTION)
+}
+
+pub(super) fn has_table(conn: &Connection, name: &str) -> Sql<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
+        [name],
+        |r| r.get(0),
+    )
+    .ctx(ACTION)
+}
+
+/// Only a recognised pre-Phyle store may be moved aside. Never replace an
+/// unknown or damaged database just because its meta table is missing.
+pub(super) fn predates_schema(conn: &Connection) -> Sql<bool> {
+    Ok(version(conn)? == 1 && !has_table(conn, "meta")? && has_table(conn, "settings_kv")?)
+}
+
+pub(super) fn create(conn: &Connection) -> Sql<()> {
+    with_tx(conn, ACTION, |tx| {
+        tx.execute_batch(include_str!("schema.sql")).ctx(ACTION)?;
+        tx.pragma_update(None, "user_version", CURRENT as i64)
+            .ctx(ACTION)?;
+        query::put_json(
+            tx,
+            &super::PrefKey::UiChangelog.slot(),
+            &serde_json::json!({ "highest": env!("CARGO_PKG_VERSION"), "since": null }),
+        )
+    })
+}
+
+pub(super) fn upgrade(conn: &Connection) -> Sql<()> {
+    let from = version(conn)?;
+    let to = CURRENT;
+    if from > to {
+        return Err(Fault::Store(
+            "The app store was written by a newer version of Phyle.".into(),
+        ));
+    }
+    if from == to {
+        return Ok(());
+    }
+    with_tx(conn, ACTION, |tx| {
+        for (index, sql) in UPGRADES.iter().enumerate().skip(from) {
+            if !already_made(tx, index)? {
+                tx.execute_batch(sql).ctx(ACTION)?;
+            }
+            tx.pragma_update(None, "user_version", (index + 1) as i64)
+                .ctx(ACTION)?;
+        }
+        Ok(())
+    })
+}
+
+/// Whether upgrade `index` was already made to a file whose version says
+/// otherwise. The journal rebuild removed the payload column.
+fn already_made(conn: &Connection, index: usize) -> Sql<bool> {
+    if index != 1 {
+        return Ok(false);
+    }
+    let has_payload: bool = conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('journal') WHERE name = 'payload')",
+            [],
+            |row| row.get(0),
+        )
+        .ctx(ACTION)?;
+    Ok(!has_payload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn generated() -> String {
+        let conn = Connection::open_in_memory().unwrap();
+        upgrade(&conn).unwrap();
+        let objects = query::query_all::<String, Vec<_>>(
+            &conn,
+            "SELECT sql FROM sqlite_schema
+             WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*' ORDER BY rowid",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+        format!(
+            "-- Generated from migrations by npm run db:generate. Do not edit by hand.\n\n{};\n",
+            objects.join(";\n\n")
+        )
+    }
+
+    #[test]
+    #[ignore = "use npm run db:generate to update the checked-in file"]
+    fn generate_schema() {
+        std::fs::write(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/src/db/schema.sql"),
+            generated(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn every_migration_is_registered() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/db/migrations");
+        let mut paths: Vec<_> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        paths.sort();
+        assert_eq!(paths.len(), CURRENT);
+        for (index, (path, up)) in paths.iter().zip(UPGRADES).enumerate() {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            assert!(name.starts_with(&format!("{:03}_", index + 1)) && name.ends_with(".up.sql"));
+            assert_eq!(std::fs::read_to_string(path).unwrap(), *up);
+        }
+    }
+
+    #[test]
+    fn schema_is_current() {
+        assert_eq!(
+            generated(),
+            include_str!("schema.sql"),
+            "Run npm run db:generate and commit schema.sql"
+        );
+        let direct = Connection::open_in_memory().unwrap();
+        create(&direct).unwrap();
+        let replay = Connection::open_in_memory().unwrap();
+        upgrade(&replay).unwrap();
+        let objects = |db: &Connection| {
+            query::query_all::<(String, String, Option<String>), Vec<_>>(
+                db,
+                "SELECT type,name,sql FROM sqlite_schema ORDER BY type,name",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(objects(&direct), objects(&replay));
+        assert_eq!(version(&direct).unwrap(), version(&replay).unwrap());
+    }
+}

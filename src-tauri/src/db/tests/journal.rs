@@ -8,7 +8,7 @@ use rusqlite::Connection;
 
 use super::{count_rows, fresh, job, raw, reopen, status_of, user_version, write_job, Scratch};
 use crate::db::journal::KEPT_FINISHED;
-use crate::db::schema::UPGRADES;
+use crate::db::migrate::UPGRADES;
 use crate::db::{Db, ItemPhase, ItemRow, JournalKind, LogLine};
 use crate::error::{Error, ErrorKind};
 

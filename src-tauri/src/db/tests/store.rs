@@ -16,7 +16,7 @@ use super::{
     count_rows, fresh, open, raw, reopen, status_of, user_version, write_job, MemoryKeyring,
     Scratch,
 };
-use crate::db::schema::UPGRADES;
+use crate::db::migrate::UPGRADES;
 use crate::db::{Db, PrefKey};
 use crate::error::ErrorKind;
 use crate::remote::RemoteConfig;
