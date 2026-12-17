@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{fail, files, Sql};
+use super::{backups, fail, files, Context, Fault, Prompts, Sql};
 use crate::db::{checkpoint_truncate, migrate, Db};
 
 #[derive(Serialize, Deserialize)]
@@ -72,4 +72,61 @@ pub(super) fn prepare(db: &Connection, path: &Path, pairs: &[migrate::Pair]) -> 
             losses,
         },
     )
+}
+
+impl Manifest {
+    fn check(&self, path: &Path, copy: &Path) -> Sql<()> {
+        files::standalone(path)?;
+        files::standalone(copy)?;
+        if files::digest(path)? != self.source_hash || files::digest(copy)? != self.copy_hash {
+            return fail(
+                "The rollback copy is out of date. Reopen the newer Phyle and quit cleanly.",
+            );
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn activate(path: &Path, db: Connection, source: usize, ask: &Prompts) -> Sql<PathBuf> {
+    if !manifest(path).exists() {
+        return fail("The app store was written by a newer version of Phyle.");
+    }
+    let plan: Manifest =
+        serde_json::from_slice(&fs::read(manifest(path)).ctx("Cannot read rollback details")?)
+            .ctx("Invalid rollback details")?;
+    if plan.source != source || plan.target != migrate::CURRENT {
+        return fail(format!(
+            "This copy restores V{} from V{}. It cannot restore V{}.",
+            plan.target,
+            plan.source,
+            migrate::CURRENT
+        ));
+    }
+    let copy = candidate(path);
+    plan.check(path, &copy)?;
+    {
+        let checked = files::read_only(&copy)?;
+        files::verify(&checked, plan.target)?;
+        super::check_schema(&checked, plan.target)?;
+    }
+    let backup = backups::before(path, &db, ask.fallback)?;
+    if !plan.losses.is_empty()
+        && !(ask.downgrade)(&format!(
+            "Downgrade V{source} to V{}?\n\n{}\n\nFull backup saved at\n{}",
+            plan.target,
+            plan.losses.join("\n"),
+            backup.display()
+        ))
+    {
+        return Err(Fault::Other(crate::error::Error::new(
+            crate::error::ErrorKind::Cancelled,
+            "Downgrade cancelled.",
+        )));
+    }
+    drop(db);
+    plan.check(path, &copy)?;
+    invalidate(path)?;
+    fs::rename(copy, path).ctx("Cannot install rollback copy")?;
+    files::sync_dir(path.parent().unwrap())?;
+    Ok(backup)
 }

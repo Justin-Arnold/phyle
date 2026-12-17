@@ -47,6 +47,13 @@ pub(in crate::db) const DESKTOP: Prompts = Prompts {
             _ => Choice::Cancel,
         }
     },
+    downgrade: |detail| {
+        message(
+            "This downgrade will discard data",
+            detail,
+            &[("Cancel", Response::Cancel), ("Downgrade", Response::Yes)],
+        ) == Response::Yes
+    },
 };
 
 fn choose(title: &str, kind: gtk::FileChooserAction) -> Option<PathBuf> {

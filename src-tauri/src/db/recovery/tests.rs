@@ -42,6 +42,30 @@ const V5: Pair = Pair {
     down: "DROP TABLE color;",
     losses: None,
 };
+const YES: Prompts = Prompts {
+    fallback: |_| panic!("unexpected failure"),
+    downgrade: |message| {
+        assert!(message.contains("1 notes"));
+        true
+    },
+};
+
+fn future(profile: &Profile, loss: bool) {
+    let db = profile.open();
+    let conn = db.conn.lock().unwrap();
+    migrate::apply(&conn, &[V4, V5]).unwrap();
+    migrate::apply(&conn, &[V4, V5]).unwrap();
+    assert_eq!(migrate::target(&conn).unwrap(), Some(3));
+    conn.execute("INSERT INTO tags VALUES ('/latest','blue',99)", [])
+        .unwrap();
+    if loss {
+        conn.execute("INSERT INTO notes VALUES ('new')", [])
+            .unwrap();
+    }
+    rollback::prepare(&conn, &profile.0, &[V4, V5]).unwrap();
+    assert_eq!(migrate::version(&conn).unwrap(), 5);
+}
+
 #[test]
 fn new_install_has_no_copy_or_backup() {
     let p = Profile::new();
@@ -50,6 +74,58 @@ fn new_install_has_no_copy_or_backup() {
     assert!(!p.dir().join("rollback.db").exists());
     assert!(backups::list(&p.0).0.is_empty());
     assert_eq!(db.backup_settings().unwrap().keep, 3);
+}
+
+#[test]
+fn skipped_versions_preserve_recent_changes_and_original_target() {
+    let p = Profile::new();
+    future(&p, false);
+    let db = p.open();
+    assert_eq!(db.tags().get("/latest").unwrap(), "blue");
+    assert_eq!(migrate::target(&db.conn.lock().unwrap()).unwrap(), None);
+    let copies = backups::list(&p.0).0;
+    assert_eq!(copies.len(), 1);
+    assert_eq!(copies[0].version, 5);
+    assert!(!p.dir().join("rollback.json").exists());
+}
+
+#[test]
+fn cancelling_a_lossy_rollback_preserves_the_source_and_can_be_retried() {
+    let p = Profile::new();
+    future(&p, true);
+    let hash = files::digest(&p.0).unwrap();
+    assert!(before_open(&p.0, &SILENT).is_err());
+    assert_eq!(files::digest(&p.0).unwrap(), hash);
+    assert!(before_open(&p.0, &YES).unwrap().is_some());
+    assert_eq!(migrate::version(&p.raw()).unwrap(), 3);
+}
+
+#[test]
+fn changed_source_or_candidate_invalidates_rollback() {
+    for candidate in [true, false] {
+        let p = Profile::new();
+        future(&p, false);
+        let file = if candidate {
+            p.dir().join("rollback.db")
+        } else {
+            p.0.clone()
+        };
+        Connection::open(file)
+            .unwrap()
+            .execute("DELETE FROM tags", [])
+            .unwrap();
+        assert!(before_open(&p.0, &YES).is_err());
+        assert_eq!(migrate::version(&p.raw()).unwrap(), 5);
+    }
+}
+
+#[test]
+fn an_unfinished_session_never_reuses_the_last_copy() {
+    let p = Profile::new();
+    future(&p, false);
+    rollback::invalidate(&p.0).unwrap();
+    assert!(before_open(&p.0, &YES).is_err());
+    assert_eq!(migrate::version(&p.raw()).unwrap(), 5);
 }
 
 #[test]
@@ -85,10 +161,7 @@ fn advancing_again_targets_the_last_successful_upgrade() {
     assert_eq!(migrate::target(&db).unwrap(), Some(4));
     rollback::prepare(&db, &p.0, &[V4, V5]).unwrap();
     drop(db);
-    assert_eq!(
-        migrate::version(&files::read_only(&p.dir().join("rollback.db")).unwrap()).unwrap(),
-        4
-    );
+    assert!(before_open(&p.0, &YES).is_err(), "V3 cannot use a V4 copy");
 }
 
 #[test]

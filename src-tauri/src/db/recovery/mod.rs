@@ -20,11 +20,13 @@ pub use ui::{command, opening_failed, select_folder};
 
 pub(super) struct Prompts {
     fallback: fn(&str) -> Choice,
+    downgrade: fn(&str) -> bool,
 }
 
 #[cfg(test)]
 pub(super) const SILENT: Prompts = Prompts {
     fallback: |_| Choice::Cancel,
+    downgrade: |_| false,
 };
 pub(super) use ui::DESKTOP;
 
@@ -42,7 +44,7 @@ pub(super) fn before_open(path: &Path, ask: &Prompts) -> Sql<Option<PathBuf>> {
         let source = files::read_only(path)?;
         let version = migrate::version(&source)?;
         if version > migrate::CURRENT {
-            return fail("The app store was written by a newer version of Phyle.");
+            return rollback::activate(path, source, version, ask).map(Some);
         }
         // Keep the pre-Phyle store as phyle.db.old. Never replace an
         // unknown database just because it lacks the metadata table.
