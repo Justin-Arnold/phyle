@@ -1,6 +1,6 @@
 //! Explicit recovery from a historical backup. Never replay an old job or
 //! keyring cleanup against today's files. The original backup stays read-only.
-use super::{backups::Backup, check_schema, fail, files, Context, Sql};
+use super::{backups::Backup, check_schema, fail, files, rollback, Context, Sql};
 use crate::db::{location, migrate, query::with_tx};
 use rusqlite::Connection;
 use std::fs::{self, File};
@@ -24,7 +24,7 @@ fn history_only(db: &Connection) -> Sql<()> {
             WHERE kind='job';",
         )
         .ctx("Cannot disable old jobs")?;
-        Ok(())
+        migrate::clear_target(tx)
     })
 }
 
@@ -99,6 +99,7 @@ pub(super) fn install(path: &Path, backup: &Backup) -> Sql<PathBuf> {
         files::id()
     ));
     preserve(path, &kept)?;
+    rollback::invalidate(path)?;
     let pending = path.with_file_name("restore.pending");
     files::json(&pending, &kept)?;
     for side in files::sidecars(path) {

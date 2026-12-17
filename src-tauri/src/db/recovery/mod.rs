@@ -3,6 +3,7 @@
 mod backups;
 mod files;
 mod restore;
+mod rollback;
 #[cfg(test)]
 mod tests;
 mod ui;
@@ -54,10 +55,12 @@ pub(super) fn before_open(path: &Path, ask: &Prompts) -> Sql<Option<PathBuf>> {
             }
             if version < migrate::CURRENT {
                 let backup = backups::before(path, &source, ask.fallback)?;
+                rollback::invalidate(path)?;
                 return Ok(Some(backup));
             }
         }
     }
+    rollback::invalidate(path)?;
     Ok(None)
 }
 
@@ -90,7 +93,8 @@ fn check_schema(conn: &Connection, v: usize) -> Sql<()> {
     for sql in migrate::UPGRADES
         .iter()
         .copied()
-        .take(if v == 0 { migrate::CURRENT } else { v })
+        .chain(migrate::PAIRS.iter().map(|p| p.up))
+        .take(if v == 0 { migrate::BASE } else { v })
     {
         expected
             .execute_batch(sql)

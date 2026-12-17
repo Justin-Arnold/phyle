@@ -1,4 +1,5 @@
 //! SQLite's user_version counts the ordered migrations. Never edit a shipped migration.
+//! New versions after V3 must register both directions together.
 use super::query::{self, with_tx, Context, Fault, Sql};
 use rusqlite::Connection;
 
@@ -7,8 +8,21 @@ pub(super) const UPGRADES: &[&str] = &[
     include_str!("migrations/002_journal.up.sql"),
     include_str!("migrations/003_file_favourites.up.sql"),
 ];
+pub(super) const BASE: usize = UPGRADES.len();
 const ACTION: &str = "Unable to migrate app store";
-pub(super) const CURRENT: usize = UPGRADES.len();
+const TARGET: &str = "migration:previous";
+
+type LossCheck = fn(&Connection) -> Sql<Option<String>>;
+
+pub(super) struct Pair {
+    pub up: &'static str,
+    pub down: &'static str,
+    /// Check the data on the working copy before each down step. None means lossless.
+    pub losses: Option<LossCheck>,
+}
+
+pub(super) const PAIRS: &[Pair] = &[];
+pub(super) const CURRENT: usize = BASE + PAIRS.len();
 
 pub(super) fn version(conn: &Connection) -> Sql<usize> {
     conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
@@ -55,8 +69,13 @@ pub(super) fn create(conn: &Connection) -> Sql<()> {
 }
 
 pub(super) fn upgrade(conn: &Connection) -> Sql<()> {
+    apply(conn, PAIRS)
+}
+
+/// One transaction covers the entire jump, including its original version.
+pub(super) fn apply(conn: &Connection, pairs: &[Pair]) -> Sql<()> {
     let from = version(conn)?;
-    let to = CURRENT;
+    let to = BASE + pairs.len();
     if from > to {
         return Err(Fault::Store(
             "The app store was written by a newer version of Phyle.".into(),
@@ -66,17 +85,64 @@ pub(super) fn upgrade(conn: &Connection) -> Sql<()> {
         return Ok(());
     }
     with_tx(conn, ACTION, |tx| {
-        for (index, sql) in UPGRADES.iter().enumerate().skip(from) {
+        for (index, sql) in UPGRADES
+            .iter()
+            .copied()
+            .chain(pairs.iter().map(|p| p.up))
+            .enumerate()
+            .skip(from)
+        {
             if !already_made(tx, index)? {
                 tx.execute_batch(sql).ctx(ACTION)?;
             }
             tx.pragma_update(None, "user_version", (index + 1) as i64)
                 .ctx(ACTION)?;
         }
+        clear_target(tx)?;
+        if from >= BASE {
+            query::meta_put(tx, TARGET, &from.to_string()).ctx(ACTION)?;
+        }
         Ok(())
     })
 }
 
+pub(super) fn target(conn: &Connection) -> Sql<Option<usize>> {
+    Ok(query::meta_get(conn, TARGET)
+        .ctx(ACTION)?
+        .and_then(|v| v.parse().ok()))
+}
+
+pub(super) fn clear_target(conn: &Connection) -> Sql<()> {
+    conn.execute("DELETE FROM meta WHERE key=?1", [TARGET])
+        .ctx(ACTION)?;
+    Ok(())
+}
+
+/// Run only on a separate copy. The older build never executes supplied SQL.
+pub(super) fn reverse(copy: &Connection, to: usize, pairs: &[Pair]) -> Sql<Vec<String>> {
+    let from = version(copy)?;
+    if from != BASE + pairs.len() || !(BASE..from).contains(&to) {
+        return Err(Fault::Store(
+            "No downgrade path to that database version.".into(),
+        ));
+    }
+    with_tx(copy, ACTION, |tx| {
+        let mut losses = Vec::new();
+        for v in (to..from).rev() {
+            let step = &pairs[v - BASE];
+            if let Some(check) = step.losses {
+                if let Some(reason) = check(tx)? {
+                    losses.push(reason);
+                }
+            }
+            tx.execute_batch(step.down).ctx(ACTION)?;
+            tx.pragma_update(None, "user_version", v as i64)
+                .ctx(ACTION)?;
+        }
+        clear_target(tx)?;
+        Ok(losses)
+    })
+}
 /// Whether upgrade `index` was already made to a file whose version says
 /// otherwise. Check the columns changed by the journal rebuild and file favourites.
 fn already_made(conn: &Connection, index: usize) -> Sql<bool> {
@@ -138,12 +204,30 @@ mod tests {
             .map(|entry| entry.unwrap().path())
             .collect();
         paths.sort();
-        assert_eq!(paths.len(), CURRENT);
-        for (index, (path, up)) in paths.iter().zip(UPGRADES).enumerate() {
+        let mut files = paths.into_iter();
+        for (index, up) in UPGRADES
+            .iter()
+            .copied()
+            .chain(PAIRS.iter().map(|p| p.up))
+            .enumerate()
+        {
+            let down = (index >= BASE).then(|| files.next().expect("Missing down migration"));
+            let path = files.next().expect("Missing up migration");
             let name = path.file_name().unwrap().to_str().unwrap();
             assert!(name.starts_with(&format!("{:03}_", index + 1)) && name.ends_with(".up.sql"));
-            assert_eq!(std::fs::read_to_string(path).unwrap(), *up);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), up);
+            if let Some(down) = down {
+                assert_eq!(
+                    down,
+                    path.with_file_name(name.replace(".up.sql", ".down.sql"))
+                );
+                assert_eq!(
+                    std::fs::read_to_string(down).unwrap(),
+                    PAIRS[index - BASE].down
+                );
+            }
         }
+        assert!(files.next().is_none(), "Unregistered migration");
     }
 
     #[test]

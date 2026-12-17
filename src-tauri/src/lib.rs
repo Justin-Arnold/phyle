@@ -173,11 +173,18 @@ pub fn run() {
             tauri::RunEvent::Exit => {
                 // Exiting skips destructors, so what the journal holds and
                 // the log are written into the file here.
-                if let Some(queue) = app.try_state::<Queue>() {
-                    let _ = queue.finish_journal(JOURNAL_FLUSH);
-                }
+                let clean = app
+                    .try_state::<Queue>()
+                    .is_some_and(|queue| queue.finish_journal(JOURNAL_FLUSH));
                 if let Some(db) = app.try_state::<Db>() {
-                    let _ = db.checkpoint();
+                    let result = if clean {
+                        db.prepare_rollback()
+                    } else {
+                        db.checkpoint()
+                    };
+                    if let Err(error) = result {
+                        eprintln!("phyle: unable to finish database shutdown: {error}");
+                    }
                 }
             }
             _ => {}

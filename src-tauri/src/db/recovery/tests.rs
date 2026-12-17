@@ -1,6 +1,6 @@
-//! Backup and recovery tests use a private data folder per test.
+//! Simulate future builds with extra steps so a real database stays at V3.
 use super::*;
-use crate::db::{location, Db};
+use crate::db::{location, migrate::Pair, Db};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
@@ -25,6 +25,70 @@ impl Drop for Profile {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(self.dir());
     }
+}
+
+const V4: Pair = Pair {
+    up: "CREATE TABLE notes (note TEXT);",
+    down: "DROP TABLE notes;",
+    losses: Some(|db| {
+        let count: i64 = db
+            .query_row("SELECT count(*) FROM notes", [], |r| r.get(0))
+            .unwrap();
+        Ok((count > 0).then(|| format!("{count} notes will be removed.")))
+    }),
+};
+const V5: Pair = Pair {
+    up: "CREATE TABLE color (id TEXT);",
+    down: "DROP TABLE color;",
+    losses: None,
+};
+#[test]
+fn new_install_has_no_copy_or_backup() {
+    let p = Profile::new();
+    let db = p.open();
+    db.prepare_rollback().unwrap();
+    assert!(!p.dir().join("rollback.db").exists());
+    assert!(backups::list(&p.0).0.is_empty());
+    assert_eq!(db.backup_settings().unwrap().keep, 3);
+}
+
+#[test]
+fn failing_a_jump_rolls_back_all_steps_and_target() {
+    let p = Profile::new();
+    drop(p.open());
+    let db = p.raw();
+    let failed = Pair {
+        up: "INSERT INTO missing VALUES(1)",
+        ..V5
+    };
+    assert!(migrate::apply(&db, &[V4, failed]).is_err());
+    assert_eq!(migrate::version(&db).unwrap(), 3);
+    assert_eq!(migrate::target(&db).unwrap(), None);
+    assert!(!migrate::has_table(&db, "notes").unwrap());
+    let bad = Pair {
+        down: "DELETE FROM missing",
+        ..V4
+    };
+    migrate::apply(&db, &[V4, V5]).unwrap();
+    assert!(rollback::prepare(&db, &p.0, &[bad, V5]).is_err());
+    assert!(!p.dir().join("rollback.json").exists());
+    assert!(migrate::has_table(&db, "color").unwrap());
+}
+
+#[test]
+fn advancing_again_targets_the_last_successful_upgrade() {
+    let p = Profile::new();
+    drop(p.open());
+    let db = p.raw();
+    migrate::apply(&db, &[V4]).unwrap();
+    migrate::apply(&db, &[V4, V5]).unwrap();
+    assert_eq!(migrate::target(&db).unwrap(), Some(4));
+    rollback::prepare(&db, &p.0, &[V4, V5]).unwrap();
+    drop(db);
+    assert_eq!(
+        migrate::version(&files::read_only(&p.dir().join("rollback.db")).unwrap()).unwrap(),
+        4
+    );
 }
 
 #[test]
@@ -150,6 +214,20 @@ fn v2_upgrade_creates_a_standalone_backup_before_changing_anything() {
     fs::write(&copy.path, b"bad").unwrap();
     assert!(restore::install(&p.0, &copy).is_err());
     assert!(location::claim(&p.0).unwrap().is_some());
+}
+
+#[test]
+fn all_supported_targets_match_the_schema_that_will_open_them() {
+    for target in migrate::BASE..=migrate::CURRENT {
+        let copy = Connection::open_in_memory().unwrap();
+        migrate::create(&copy).unwrap();
+        if target != migrate::CURRENT {
+            migrate::reverse(&copy, target, migrate::PAIRS).unwrap();
+        }
+        check_schema(&copy, target).unwrap();
+        migrate::upgrade(&copy).unwrap();
+        check_schema(&copy, migrate::CURRENT).unwrap();
+    }
 }
 
 #[test]
