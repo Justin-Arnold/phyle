@@ -41,14 +41,25 @@ pub(crate) fn single_operations(
     root: &Path,
     path: impl Fn(&str) -> String,
 ) {
-    run(provider.create_folder(&path("Folder"))).expect("create a folder");
+    run(provider.create_new_folder(&path("Folder"))).expect("create a folder");
+    if provider.uri(&path("Folder")).starts_with("remote://") {
+        run(provider.create_folder(&path("Folder"))).expect("a copy can reuse the folder");
+    }
     run(provider.create_file(&path("Folder/a.txt"))).expect("create a file");
     assert!(root.join("Folder/a.txt").is_file());
 
-    assert!(
-        run(provider.create_file(&path("Folder/a.txt"))).is_err(),
-        "a new file never replaces one"
-    );
+    for name in ["Folder", "Folder/a.txt"] {
+        let item = path(name);
+        assert_eq!(
+            run(provider.create_file(&item)).unwrap_err().kind,
+            ErrorKind::Exists
+        );
+        assert_eq!(
+            run(provider.create_new_folder(&item)).unwrap_err().kind,
+            ErrorKind::Exists
+        );
+    }
+    assert!(root.join("Folder/a.txt").is_file());
 
     let listed: Vec<Entry> = run(async {
         provider
