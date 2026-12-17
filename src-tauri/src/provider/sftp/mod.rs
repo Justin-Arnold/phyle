@@ -93,6 +93,31 @@ enum Failure {
 }
 
 impl Sftp {
+    /// Copies may reuse a directory, manual creation always needs a free name.
+    async fn make_folder(&self, inner: &str, reuse: bool) -> Result<()> {
+        let path = self.path(inner)?;
+        let made = self
+            .call(false, |channel| {
+                let path = path.clone();
+                async move {
+                    channel
+                        .raw
+                        .mkdir(path, FileAttributes::empty())
+                        .await
+                        .map(|_| ())
+                }
+            })
+            .await;
+        match made {
+            Ok(()) => Ok(()),
+            Err(failure) => match self.lstat(inner).await {
+                Ok(attrs) if reuse && is_dir(&attrs) => Ok(()),
+                Ok(_) => Err(occupied(self.uri(inner))),
+                _ => Err(self.fault(ErrorKind::RemoteFailed, inner, failure)),
+            },
+        }
+    }
+
     /// Connects to the remote `config` describes, reading the user's SSH
     /// settings with `ssh -G`. What the server asks at a login goes to
     /// `asker`, unless the work is quiet.
@@ -781,27 +806,11 @@ impl Provider for Sftp {
     }
 
     async fn create_folder(&self, inner: &str) -> Result<()> {
-        let path = self.path(inner)?;
-        let made = self
-            .call(false, |channel| {
-                let path = path.clone();
-                async move {
-                    channel
-                        .raw
-                        .mkdir(path, FileAttributes::empty())
-                        .await
-                        .map(|_| ())
-                }
-            })
-            .await;
-        match made {
-            Ok(()) => Ok(()),
-            // A folder that's already there is made, as on other remotes.
-            Err(failure) => match self.lstat(inner).await {
-                Ok(attrs) if is_dir(&attrs) => Ok(()),
-                _ => Err(self.fault(ErrorKind::RemoteFailed, inner, failure)),
-            },
-        }
+        self.make_folder(inner, true).await
+    }
+
+    async fn create_new_folder(&self, inner: &str) -> Result<()> {
+        self.make_folder(inner, false).await
     }
 
     async fn create_file(&self, inner: &str) -> Result<()> {
@@ -827,11 +836,7 @@ impl Provider for Sftp {
             Ok(()) => Ok(()),
             Err(failure) => {
                 if self.lstat(inner).await.is_ok() {
-                    return Err(Error::new(
-                        ErrorKind::RemoteFailed,
-                        "A file with that name already exists.",
-                    )
-                    .at(self.uri(inner)));
+                    return Err(occupied(self.uri(inner)));
                 }
                 Err(self.fault(ErrorKind::RemoteFailed, inner, failure))
             }
