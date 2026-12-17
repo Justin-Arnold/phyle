@@ -23,7 +23,8 @@ import {
   type UndoHistory,
 } from '@/model/undo';
 import { SYNTHETIC_ROOT } from '@/sources';
-import { creationKinds, destination, suggestName, type CreateKind } from './creation';
+import { creationKinds, destination, suggestName, type CreateKind, type CreateTarget } from './creation';
+import { useWorkspace } from './workspace';
 import { useDialogs } from './dialogs';
 import { failureOf, useJobs, type JobEnding } from './jobs';
 import { useLibrary } from './library';
@@ -203,9 +204,9 @@ export const useOperations = defineStore('operations', () => {
     pane.focusPath(to);
   }
 
-  /** Makes a new folder or empty file in the folder `pane` shows, asking for its name. */
-  async function create(pane: PaneStore, kind: CreateKind): Promise<void> {
-    const asked = { folder: pane.location };
+  /** A folder menu supplies its own target. Commands without one keep using the pane. */
+  async function create(pane: PaneStore, kind: CreateKind, target?: CreateTarget): Promise<void> {
+    const asked = target ?? { folder: pane.location };
     if (!canChange(asked.folder) || refuseInArchive(asked.folder, 'added')) {
       return;
     }
@@ -261,7 +262,15 @@ export const useOperations = defineStore('operations', () => {
       }
       jobs.log({ operation: `create-${kind}`, label: `Created ${quoted(path)}`, path });
       await refreshShowing([folder]);
-      if (pane.location === folder) {
+      if (target) {
+        notices.show(`Created ${quoted(path)} in ${quoted(folder)}`, 'info', {
+          label: 'Show in Folder',
+          run: () => {
+            void pane.open(folder, { reveal: { path, kind: kind === 'file' ? 'file' : 'directory' } });
+            useWorkspace().focusPane(pane.id);
+          },
+        });
+      } else if (pane.location === folder) {
         pane.focusPath(path);
       }
       return;
