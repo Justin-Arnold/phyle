@@ -235,7 +235,7 @@ impl<'a> At<'a> {
     }
 
     pub async fn create_folder(&self) -> Result<()> {
-        self.provider.create_folder(&self.inner).await?;
+        self.provider.create_new_folder(&self.inner).await?;
         self.forget();
         Ok(())
     }

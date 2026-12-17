@@ -107,6 +107,10 @@ impl Provider for Recorded {
         self.note(self.inner.create_folder(inner).await)
     }
 
+    async fn create_new_folder(&self, inner: &str) -> Result<()> {
+        self.note(self.inner.create_new_folder(inner).await)
+    }
+
     async fn create_file(&self, inner: &str) -> Result<()> {
         self.note(self.inner.create_file(inner).await)
     }
