@@ -2,8 +2,6 @@
 import { onBeforeUnmount, onMounted, watch } from 'vue';
 import { applyAppearance } from '@/theme/appearance';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import { commands } from '@/api/bindings';
-import { call } from '@/api/call';
 import { inDesktopApp } from '@/api/window';
 import { probePort, runProbe } from '@/diagnostics/probe';
 import TimingOverlay from '@/diagnostics/TimingOverlay.vue';
@@ -83,7 +81,7 @@ async function acceptDropsFromOtherApps(): Promise<void> {
     if (payload.type === 'drop') {
       activeDrag.value = null;
       if (group) {
-        void addFolders(paths, group.id);
+        void useLibrary().dropExternalFavorites(paths, group.id);
         return;
       }
       // Files from other apps are copied, never moved out from under them.
@@ -96,17 +94,6 @@ async function acceptDropsFromOtherApps(): Promise<void> {
     }
     activeDrag.value = { paths, source: 'outside', x, y, target, group, mode: 'copy' };
   });
-}
-
-/** Adds the folders among files dropped from another app to a favourites group. */
-async function addFolders(paths: readonly string[], groupId: string): Promise<void> {
-  const details = await Promise.all(paths.map((path) => call(commands.entryDetails(path, null)).catch(() => null)));
-  const folders = details.filter((found) => found?.kind === 'directory').map((found) => found?.path ?? '');
-  if (folders.length === 0) {
-    notices.show('Only folders can be added to favourites.');
-    return;
-  }
-  await useLibrary().addFavorites(folders, groupId);
 }
 
 const settings = useSettings();

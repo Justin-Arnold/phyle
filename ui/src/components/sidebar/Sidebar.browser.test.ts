@@ -529,6 +529,18 @@ describe('file and folder favourites', () => {
     expect(backend.has(todo) && backend.has(docs)).toBe(true);
     expect(backend.callsOf('favorites_change')).toHaveLength(1);
   });
+
+  it('checks every external item before adding a mixed drop once', async () => {
+    const library = useLibrary();
+    backend.add(`${HOME}/photos`, { kind: 'directory' });
+    await library.dropExternalFavorites([todo, '/missing'], 'favorites');
+    expect(useNotices().current?.tone).toBe('error');
+    expect(backend.callsOf('favorites_change')).toHaveLength(0);
+    await library.dropExternalFavorites([todo, `${HOME}/photos`], 'favorites');
+    expect(backend.callsOf('favorites_change')).toHaveLength(1);
+    expect(backend.favoriteNames()).toEqual(['docs', 'music', 'notes', 'todo.txt', 'photos']);
+    expect(library.menuChange([{ path: 'archive:///tmp/test.zip!/todo.txt', kind: 'file' }], HOME)).toBeNull();
+  });
 });
 
 describe('tags', () => {

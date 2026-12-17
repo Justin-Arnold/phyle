@@ -126,8 +126,14 @@ export const useLibrary = defineStore('library', () => {
     await changeFavorites({ action: 'drop', group, items: entries.map(favoriteItem) });
   }
 
-  function addFavorites(paths: readonly string[], group: string): Promise<void> {
-    return dropFavorites(paths.map((path) => ({ path, kind: 'directory' })), group);
+  /** Tauri supplies paths only. Check every item before submitting the group drop. */
+  async function dropExternalFavorites(paths: readonly string[], group: string): Promise<void> {
+    try {
+      const entries = await Promise.all(paths.map((path) => call(commands.entryDetails(path, null))));
+      await dropFavorites(entries, group);
+    } catch (failure) {
+      notices.failed('Couldn’t add the dropped items to favourites', failure);
+    }
   }
 
   function removeFavorite(id: string): Promise<void> {
@@ -253,7 +259,7 @@ export const useLibrary = defineStore('library', () => {
     menuChange,
     changeFavorites,
     dropFavorites,
-    addFavorites,
+    dropExternalFavorites,
     removeFavorite,
     favoriteAt,
     toggleFavorite,
