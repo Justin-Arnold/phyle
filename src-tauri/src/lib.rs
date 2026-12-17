@@ -69,6 +69,9 @@ use remote::Remotes;
 use search::NameIndex;
 
 pub fn run() {
+    if let Some(status) = db::recovery::command(std::env::args_os().skip(1).collect()) {
+        std::process::exit(status);
+    }
     let ipc = ipc::builder();
 
     tauri::Builder::default()

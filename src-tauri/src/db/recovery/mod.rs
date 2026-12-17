@@ -15,7 +15,7 @@ use backups::Choice;
 #[cfg(test)]
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
-pub use ui::select_folder;
+pub use ui::{command, select_folder};
 
 pub(super) struct Prompts {
     fallback: fn(&str) -> Choice,

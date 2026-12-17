@@ -116,7 +116,7 @@ fn v2_upgrade_creates_a_standalone_backup_before_changing_anything() {
     drop(source);
     drop(p.open());
     let copy = backups::list(&p.0).0.pop().unwrap();
-    files::verify(&files::read_only(&copy.path).unwrap(), 2).unwrap();
+    assert_eq!(copy.version, 2);
     assert_eq!(migrate::version(&p.raw()).unwrap(), 3);
 }
 

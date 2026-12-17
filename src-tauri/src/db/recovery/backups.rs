@@ -120,11 +120,24 @@ impl Db {
 #[derive(Debug, Clone)]
 pub(super) struct Backup {
     pub path: PathBuf,
+    pub version: usize,
     pub created: i64,
     pub hash: String,
 }
 
 impl Backup {
+    pub fn label(&self) -> String {
+        let time = gtk::glib::DateTime::from_unix_local(self.created / 1000)
+            .and_then(|d| d.format("%Y-%m-%d %H:%M:%S"))
+            .map(|s| s.to_string())
+            .unwrap_or_else(|_| self.created.to_string());
+        format!(
+            "{time}   ·   V{}   ·   {}",
+            self.version,
+            self.path.parent().unwrap().display()
+        )
+    }
+
     pub(super) fn parse(path: PathBuf) -> Option<Self> {
         let stem = path
             .file_name()?
@@ -133,7 +146,7 @@ impl Backup {
             .strip_suffix(".db")?;
         let mut parts = stem.split('-');
         let created = parts.next()?.parse().ok()?;
-        parts.next()?.strip_prefix('v')?.parse::<usize>().ok()?;
+        let version = parts.next()?.strip_prefix('v')?.parse().ok()?;
         let hash = parts.next()?.to_owned();
         if parts.next().is_some()
             || hash.len() != 64
@@ -144,12 +157,12 @@ impl Backup {
         Some(Self {
             path,
             created,
+            version,
             hash,
         })
     }
 }
 
-#[cfg(test)]
 pub(super) fn folder(path: &Path) -> PathBuf {
     Preferences::load(path)
         .map(|p| p.destination(path))
