@@ -40,6 +40,7 @@ pub fn builder() -> Builder<Wry> {
             api::preview::checksum_file,
             api::preview::checksum_compare,
             api::library::favorites_list,
+            api::library::favorites_change,
             api::library::favorite_add,
             api::library::favorite_remove,
             api::library::favorite_move,

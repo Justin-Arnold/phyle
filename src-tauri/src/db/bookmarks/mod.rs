@@ -2,6 +2,7 @@
 //! position within it. Positions in a group always run 0, 1, 2, … after a
 //! change.
 
+mod batch;
 mod groups;
 mod seed;
 
@@ -13,6 +14,7 @@ use super::{now_secs, Db};
 use crate::error::{Error, ErrorKind, Result};
 use crate::paths;
 
+pub use batch::FavoriteChange;
 pub use groups::BookmarkGroup;
 #[cfg(test)]
 pub(super) use seed::SEEDED;

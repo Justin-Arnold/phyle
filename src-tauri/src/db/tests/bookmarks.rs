@@ -3,7 +3,7 @@
 
 use super::{fresh, raw, read_meta, Scratch};
 use crate::db::bookmarks::{clean_path, name_for, Bookmark, SEEDED};
-use crate::db::{Db, NewBookmark};
+use crate::db::{Db, FavoriteChange, NewBookmark};
 use crate::error::ErrorKind;
 
 /// A bookmark for `path` with every other value left to its default.
@@ -453,4 +453,125 @@ fn listing_one_group_returns_only_its_bookmarks_in_order() {
 
     assert_eq!(in_work, numbered(&["beta", "Alpha"]));
     assert!(in_missing.is_empty());
+}
+
+fn change(value: serde_json::Value) -> FavoriteChange {
+    serde_json::from_value(value).expect("a change from the sidebar")
+}
+
+#[test]
+fn mixed_menu_add_matches_home_and_keeps_groups_while_a_drop_moves_shortcuts() {
+    use serde_json::json;
+    let scratch = Scratch::new("mixed-favourites");
+    let store = fresh(&scratch);
+    let work = store.add_group("Work".into()).unwrap().id;
+    let home = crate::paths::home().unwrap();
+    let docs = json!({"name":"Documents", "path":home.join("Documents"),"isFile":false});
+    let file = json!({"name":"notes ", "path":"/tmp/notes ","isFile":true});
+    let remote = json!({"name":"notes", "path":"remote://nas/docs/notes","isFile":true});
+    let saved = store
+        .change_favorites(change(
+            json!({"action":"drop","group":work,"items":[docs,file]}),
+        ))
+        .unwrap();
+    assert_eq!(saved.len(), 5);
+    assert_eq!(
+        positions_in(&store, &work),
+        numbered(&["Documents", "notes "])
+    );
+    let listed = store
+        .change_favorites(change(
+            json!({"action":"add","items":[docs,file,remote,remote]}),
+        ))
+        .unwrap();
+    assert_eq!(listed.len(), 6);
+    assert_eq!(
+        positions_in(&store, &work),
+        numbered(&["Documents", "notes "])
+    );
+    assert!(listed.iter().any(|b| b.path == "/tmp/notes " && b.is_file));
+    assert!(listed
+        .iter()
+        .any(|b| b.path == "remote://nas/docs/notes" && b.is_file));
+    let ids = listed
+        .into_iter()
+        .filter(|b| b.is_file)
+        .map(|b| b.id)
+        .collect();
+    let left = store
+        .change_favorites(FavoriteChange::Remove { ids })
+        .unwrap();
+    assert_eq!(left.len(), 4);
+    assert_eq!(positions_in(&store, &work), numbered(&["Documents"]));
+}
+
+#[test]
+fn failed_add_drop_and_remove_leave_all_groups_unchanged_after_reopening() {
+    use serde_json::json;
+    let scratch = Scratch::new("rollback-favourites");
+    let store = fresh(&scratch);
+    let work = store.add_group("Work".into()).unwrap().id;
+    let first = store.add_bookmark(new_bookmark("/a")).unwrap();
+    let second = store
+        .add_bookmark(new_bookmark_in("/b", "b", &work))
+        .unwrap();
+    let before = serde_json::to_value(store.bookmarks().unwrap()).unwrap();
+    raw(&store)
+        .execute_batch(
+            "
+        CREATE TEMP TRIGGER fail_add BEFORE INSERT ON bookmarks WHEN NEW.path='/bad'
+        BEGIN SELECT RAISE(ABORT, 'add failed'); END;
+        CREATE TEMP TRIGGER fail_remove BEFORE DELETE ON bookmarks WHEN OLD.path='/b'
+        BEGIN SELECT RAISE(ABORT, 'remove failed'); END;",
+        )
+        .unwrap();
+    let bad = json!({"name":"bad","path":"/bad","isFile":true});
+    let new = json!({"name":"new","path":"/new","isFile":true});
+    let folder = json!({"name":"a","path":"/a","isFile":false});
+    for request in [
+        json!({"action":"add","items":[new,bad]}),
+        json!({"action":"drop","group":work,"items":[folder,bad]}),
+        json!({"action":"remove","ids":[first.id,second.id]}),
+        json!({"action":"add","items":[new,{"name":"a","path":"archive:///tmp/x.zip!/a","isFile":true}]}),
+    ] {
+        assert!(store.change_favorites(change(request)).is_err());
+        assert_eq!(
+            serde_json::to_value(store.bookmarks().unwrap()).unwrap(),
+            before
+        );
+    }
+    drop(store);
+    let store = super::reopen(&scratch);
+    assert_eq!(
+        serde_json::to_value(store.bookmarks().unwrap()).unwrap(),
+        before
+    );
+    assert_eq!(
+        store
+            .change_favorites(FavoriteChange::Remove {
+                ids: vec![first.id, second.id]
+            })
+            .unwrap()
+            .len(),
+        4
+    );
+}
+
+#[test]
+fn a_temporary_copy_rejects_the_entire_group_drop() {
+    use crate::opened;
+    use serde_json::json;
+    let scratch = Scratch::new("temporary-favourite");
+    let store = fresh(&scratch);
+    let copy = opened::new_folder(opened::Kind::Remote, None)
+        .unwrap()
+        .join("notes.md");
+    let request = change(json!({"action":"drop","group":"favorites","items":[
+        {"path":"/tmp/ordinary.txt","name":"ordinary.txt","isFile":true},
+        {"path":copy,"name":"notes.md","isFile":true}
+    ]}));
+    let result = store.change_favorites(request);
+    opened::discard(&copy);
+    assert_eq!(result.unwrap_err().kind, ErrorKind::InvalidInput);
+    assert_eq!(store.bookmarks().unwrap().len(), 4);
 }

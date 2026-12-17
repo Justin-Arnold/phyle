@@ -11,6 +11,7 @@ import type {
   BatchReport_Serialize,
   Disposal,
   ErrorKind,
+  FavoriteChange,
   HostKey,
   Identities_Serialize,
   ItemReport_Serialize,
@@ -26,7 +27,7 @@ import type {
   RemoteSettings_Serialize,
   RemoteStatus,
 } from '@/api/bindings';
-import { nameOf, parentOf } from '@/model/paths';
+import { fullLocation, nameOf, parentOf } from '@/model/paths';
 import { FakeJobs, type Worked } from './jobs';
 import type { ListingChannel } from './listing';
 
@@ -110,6 +111,7 @@ export class FakeBackend {
   readonly calls: FakeCall[] = [];
   /** Folders a change inside needs sudo for. */
   readonly deniedFolders = new Set<string>();
+  failFavoriteChange = false;
   readonly sudoPassword = 'secret';
   readonly groups = [{ id: 'favorites', name: 'Favorites', sortOrder: 0, createdAt: 0, updatedAt: 0 }];
   favorites: { isFile: boolean; id: string; groupId: string; name: string; path: string; icon: string; color: string | null; sortOrder: number; createdAt: number; updatedAt: number }[] = [];
@@ -655,6 +657,30 @@ export class FakeBackend {
       // same array would never see it change.
       case 'favorites_list':
         return this.favorites.map((each) => ({ ...each }));
+      case 'favorites_change': {
+        if (this.failFavoriteChange) {
+          return fail('db', 'Couldn’t save favourites');
+        }
+        const change = args.change as FavoriteChange;
+        if (change.action === 'remove') {
+          this.favorites = this.favorites.filter((each) => !change.ids.includes(each.id));
+        } else {
+          const group = change.action === 'drop' ? change.group : 'favorites';
+          for (const item of change.items) {
+            const saved = this.favorites.find((each) => fullLocation(each.path, this.home) === item.path);
+            if (!saved) {
+              this.favorite(item.path, group, item.isFile);
+            } else if (change.action === 'drop' && saved.groupId !== group) {
+              saved.sortOrder = this.favorites.filter((each) => each.groupId === group).length;
+              saved.groupId = group;
+            }
+          }
+        }
+        for (const group of this.groups) {
+          this.renumber(group.id, this.favorites.filter((each) => each.groupId === group.id).sort((a, b) => a.sortOrder - b.sortOrder));
+        }
+        return this.favorites.map((each) => ({ ...each }));
+      }
       case 'favorite_add': {
         // As the backend does, a path already saved comes back as it is, in its own group.
         const added = args.favorite as { path: string; groupId?: string };

@@ -13,7 +13,8 @@ use serde_json::Value;
 use tauri::State;
 
 use crate::db::{
-    Bookmark, BookmarkGroup, Db, JournalEntry, LogLine, NewBookmark, PrefKey, Recent, TagShift,
+    Bookmark, BookmarkGroup, Db, FavoriteChange, JournalEntry, LogLine, NewBookmark, PrefKey,
+    Recent, TagShift,
 };
 use crate::error::Result;
 
@@ -21,6 +22,17 @@ use crate::error::Result;
 #[specta::specta]
 pub async fn favorites_list(store: State<'_, Db>) -> Result<Vec<Bookmark>> {
     store.in_background(Db::bookmarks).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn favorites_change(
+    change: FavoriteChange,
+    store: State<'_, Db>,
+) -> Result<Vec<Bookmark>> {
+    store
+        .in_background(move |db| db.change_favorites(change))
+        .await
 }
 
 #[tauri::command]

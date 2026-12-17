@@ -53,6 +53,7 @@ export const commands = {
 	checksumFile: (path: string, options?: InvokeOptions) => typedError<Checksum, CommandError_Serialize>(__TAURI_INVOKE("checksum_file", { path }, options)),
 	checksumCompare: (leftPath: string, rightPath: string, options?: InvokeOptions) => typedError<ChecksumPair, CommandError_Serialize>(__TAURI_INVOKE("checksum_compare", { leftPath, rightPath }, options)),
 	favoritesList: (options?: InvokeOptions) => typedError<Bookmark_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("favorites_list", undefined, options)),
+	favoritesChange: (change: FavoriteChange, options?: InvokeOptions) => typedError<Bookmark_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("favorites_change", { change }, options)),
 	favoriteAdd: (favorite: NewBookmark_Deserialize, options?: InvokeOptions) => typedError<Bookmark_Serialize, CommandError_Serialize>(__TAURI_INVOKE("favorite_add", { favorite }, options)),
 	favoriteRemove: (id: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("favorite_remove", { id }, options)),
 	favoriteMove: (id: string, targetGroupId: string | null, targetIndex: number, options?: InvokeOptions) => typedError<Bookmark_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("favorite_move", { id, targetGroupId, targetIndex }, options)),
@@ -814,6 +815,15 @@ export type Extract = {
 export type FailedItem = {
 	path: string,
 	reason: string,
+};
+
+/**  A menu add keeps existing groups. Only an explicit drop moves a saved shortcut. */
+export type FavoriteChange = { action: "add"; items: FavoriteItem[] } | { action: "drop"; group: string; items: FavoriteItem[] } | { action: "remove"; ids: string[] };
+
+export type FavoriteItem = {
+	path: string,
+	name: string,
+	isFile: boolean,
 };
 
 export type FileType = FileType_Serialize | FileType_Deserialize;

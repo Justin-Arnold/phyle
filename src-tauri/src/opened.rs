@@ -52,6 +52,15 @@ pub fn private_file(path: &Path) -> Result<()> {
         .map_err(|error| Error::io("Unable to make the temporary copy private", path, error))
 }
 
+/// Phyle removes these copies on cleanup. Their paths cannot be durable favourites.
+pub fn is_temporary_copy(path: &Path) -> bool {
+    storage::roots().any(|root| {
+        Kind::COPIES
+            .iter()
+            .any(|kind| path.starts_with(root.join(kind.folder())))
+    })
+}
+
 /// Removes the folder holding `copy` when it's one of this Phyle's copies;
 /// anything else is left alone.
 pub fn discard(copy: &Path) {

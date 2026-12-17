@@ -32,7 +32,7 @@ use crate::error::{Error, ErrorKind, Result};
 use credentials::{SecretStore, SystemKeyring};
 use query::{Context, Sql};
 
-pub use bookmarks::{Bookmark, BookmarkGroup, NewBookmark};
+pub use bookmarks::{Bookmark, BookmarkGroup, FavoriteChange, NewBookmark};
 pub use default_apps::DefaultApp;
 pub use journal::{
     Batch, ItemPhase, ItemRow, JobRow, JournalEntry, JournalKind, JournalWriter, LogLine,
