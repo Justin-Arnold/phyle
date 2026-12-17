@@ -15,6 +15,12 @@ const settings = useSettingsWindow();
 const jobs = useJobs();
 const notices = useNotices();
 
+function runNotice(): void {
+  const action = notices.current?.action;
+  notices.clear();
+  action?.run();
+}
+
 /** The job the strip shows: the newest running one, or else the newest finished one. */
 const shown = computed(() => {
   const list = jobs.jobs;
@@ -95,6 +101,18 @@ const button =
       :class="notices.current?.tone === 'error' ? 'text-danger' : 'text-fg-muted'"
       role="status"
     >{{ notices.current?.text ?? '' }}</span>
+    <button
+      v-if="notices.current?.action"
+      type="button"
+      :class="button"
+      @focus="notices.pause"
+      @blur="notices.resume"
+      @mouseenter="notices.pause"
+      @mouseleave="notices.resume"
+      @click="runNotice"
+    >
+      {{ notices.current.action.label }}
+    </button>
     <div
       v-if="log.label && !notices.current"
       class="flex shrink-0 items-center rounded-full bg-tag-purple text-on-accent"
