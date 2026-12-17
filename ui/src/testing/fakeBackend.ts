@@ -71,6 +71,7 @@ export interface FakeRemote {
   laterHostKeys?: HostKey[];
   /** Its protocol: `smb` unless said. */
   scheme?: string;
+  rootListsShares?: boolean;
   root?: string | null;
   /** Its settings, secrets included, which `remote_get` never gives. */
   options?: Record<string, string>;
@@ -364,7 +365,7 @@ export class FakeBackend {
       isMounted: true,
       isEncrypted: false,
       needsUnlock: false,
-      capabilities: { canRead: true, canWrite: true, canCreateFolders: true, canRename: true, canDelete: true, canRecursiveDelete: true, canServerSideCopy: false, canStreamMedia: false, canSearchFilenames: false, canSearchContent: false, hasPosixPermissions: false, hasOwnerGroup: false, hasSymlinks: false, isMountBacked: false },
+      capabilities: { canRead: true, canWrite: true, canCreateFolders: true, rootListsShares: remote.rootListsShares ?? false, canRename: true, canDelete: true, canRecursiveDelete: true, canServerSideCopy: false, canStreamMedia: false, canSearchFilenames: false, canSearchContent: false, hasPosixPermissions: false, hasOwnerGroup: false, hasSymlinks: false, isMountBacked: false },
       health: this.healthOf(remote),
     };
   }

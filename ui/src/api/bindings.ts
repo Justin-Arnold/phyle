@@ -1654,6 +1654,8 @@ export type RemoteCaps = {
 	canRead: boolean,
 	canWrite: boolean,
 	canCreateFolders: boolean,
+	/**  A whole SMB server lists shares at its root. Only the shares hold files. */
+	rootListsShares: boolean,
 	canRename: boolean,
 	canDelete: boolean,
 	canRecursiveDelete: boolean,

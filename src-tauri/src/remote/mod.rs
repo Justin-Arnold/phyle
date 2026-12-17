@@ -374,6 +374,9 @@ impl RemoteConfig {
         RemoteCaps {
             can_read: true,
             can_write: true,
+            root_lists_shares: is_smb
+                && crate::provider::smb::target::Target::of(self)
+                    .is_ok_and(|target| target.share.is_none()),
             can_create_folders: !is_object_store || matches!(scheme.as_str(), "memory" | "s3"),
             can_rename: !is_object_store,
             can_delete: true,
@@ -868,6 +871,12 @@ mod tests {
         };
         let caps = config.capabilities();
 
+        assert!(caps.root_lists_shares);
+        let mut share = config.clone();
+        share
+            .options
+            .insert("endpoint".into(), "smb://nas/share".into());
+        assert!(!share.capabilities().root_lists_shares);
         assert!(caps.can_server_side_copy && caps.can_stream_media && caps.can_rename);
         assert!(!caps.has_posix_permissions && !caps.has_owner_group && !caps.has_symlinks);
         assert!(!caps.is_mount_backed);
