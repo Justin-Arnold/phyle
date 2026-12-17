@@ -20,6 +20,7 @@ import { parentOf } from '@/model/paths';
 import { SYNTHETIC_ROOT } from '@/sources';
 import { useNotices } from '@/stores/notices';
 import { useLaunching } from '@/stores/launching';
+import type { FavoriteChange } from '@/api/bindings';
 import { useLibrary } from '@/stores/library';
 import { useArchives } from '@/stores/archives';
 import { useBatchRename } from '@/stores/batchRename';
@@ -546,7 +547,11 @@ function onDoubleClick(event: MouseEvent): void {
 /** Which menu a right click opens: an item's, or the folder's for its empty space. */
 const menuKind = ref<'entry' | 'background'>('entry');
 /** The command picked in the menu, run once the menu has closed. */
-let afterMenu: string | null = null;
+const favoriteChange = computed(() => library.menuChange(
+  menuKind.value === 'entry' ? selectedEntries.value : [{ path: pane.location, kind: 'directory' }],
+  workspace.home,
+));
+let afterMenu: string | FavoriteChange | null = null;
 
 function onContextMenu(event: MouseEvent): void {
   // The child columns of column view have no menu of their own yet.
@@ -566,6 +571,10 @@ function onMenuCloseAutoFocus(event: Event): void {
   afterMenu = null;
   requestAnimationFrame(() => {
     scroller.value?.focus({ preventScroll: true });
+    if (id && typeof id !== 'string') {
+      void library.changeFavorites(id);
+      return;
+    }
     if (id?.startsWith('tool:')) {
       const tool = settings.settings.customTools.find((each) => each.id === id.slice('tool:'.length));
       if (tool) {
@@ -788,7 +797,8 @@ onBeforeUnmount(() => {
       :kind="menuKind"
       :entry="menuKind === 'entry' ? pane.focused : null"
       :entries="menuKind === 'entry' ? selectedEntries : []"
-      @run="(id: string) => (afterMenu = id)"
+      :favorite-action="favoriteChange?.action"
+      @run="(id: string) => (afterMenu = id === 'favorite' ? favoriteChange : id)"
       @close-auto-focus="onMenuCloseAutoFocus"
     />
   </ContextMenuRoot>

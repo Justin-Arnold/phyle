@@ -369,6 +369,49 @@ describe('workspaces', () => {
 
 describe('file and folder favourites', () => {
   const todo = `${HOME}/todo.txt`;
+  const file = () => document.querySelector<HTMLElement>(`[data-pane=left] [data-path="${todo}"]`);
+  const star = (label: string) => menu()?.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+
+  it('adds only missing items, then removes the whole selection across groups', async () => {
+    const pane = usePane('left');
+    const docs = `${HOME}/docs`;
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    await useLibrary().dropFavorites([{ path: docs, kind: 'directory' }], 'work');
+    await useLibrary().load();
+    pane.select((sel) => ({ ...sel, picked: new Set([docs, todo]) }));
+    await nextTick();
+    openMenu(file());
+    await expect.poll(() => star('Add to Favorites')).toBeTruthy();
+    star('Add to Favorites')?.click();
+    await expect.poll(() => backend.favoriteNames()).toEqual(['music', 'notes', 'todo.txt']);
+    expect(backend.favoriteNames('work')).toEqual(['docs']);
+    expect(backend.callsOf('favorites_change').at(-1)?.change).toMatchObject({
+      action: 'add', items: [{ path: todo, isFile: true }],
+    });
+    openMenu(file());
+    await expect.poll(() => star('Remove from Favorites')).toBeTruthy();
+    star('Remove from Favorites')?.click();
+    await expect.poll(() => backend.favoriteNames()).toEqual(['music', 'notes']);
+    expect(backend.favoriteNames('work')).toEqual([]);
+    expect(backend.has(todo)).toBe(true);
+    expect(backend.has(docs)).toBe(true);
+  });
+
+  it('targets the pane under the background menu even with a selection elsewhere', async () => {
+    const right = usePane('right');
+    await right.open(`${HOME}/docs`);
+    usePane('left').focusPath(todo);
+    const area = document.querySelector('[role=listbox][data-pane=right]');
+    openMenu(area);
+    await expect.poll(() => menuItem('Remove from Favorites')).toBeTruthy();
+    menuItem('Remove from Favorites')?.click();
+    await expect.poll(() => backend.favoriteNames()).toEqual(['music', 'notes']);
+    openMenu(area);
+    await expect.poll(() => menuItem('Add to Favorites')).toBeTruthy();
+    menuItem('Add to Favorites')?.click();
+    await expect.poll(() => backend.favoriteNames()).toEqual(['music', 'notes', 'docs']);
+    expect(usePane('left').selectedPaths).toEqual([todo]);
+  });
 
   it('reveals the file in a filtered pane, supports both actions and hides only the label', async () => {
     backend.favorite(todo, 'favorites', true);
@@ -429,6 +472,25 @@ describe('file and folder favourites', () => {
       expect(usePane('left').selectedPaths).toEqual([]);
       expect(rowButton('Favorites', name)).not.toBeNull();
     }
+  });
+
+  it('keeps a mixed selection intact after a failed change and lets the user retry', async () => {
+    const pane = usePane('left');
+    const docs = `${HOME}/docs`;
+    pane.select((sel) => ({ ...sel, picked: new Set([docs, todo]) }));
+    backend.failFavoriteChange = true;
+    await nextTick();
+    openMenu(file());
+    await expect.poll(() => star('Add to Favorites')).toBeTruthy();
+    star('Add to Favorites')?.click();
+    await expect.poll(() => useNotices().current?.tone).toBe('error');
+    expect(rowButton('Favorites', 'todo.txt')).toBeNull();
+    expect(pane.selectedPaths).toEqual([docs, todo]);
+    backend.failFavoriteChange = false;
+    openMenu(file());
+    await expect.poll(() => star('Add to Favorites')).toBeTruthy();
+    star('Add to Favorites')?.click();
+    await expect.poll(() => rowButton('Favorites', 'todo.txt')).toBeTruthy();
   });
 });
 

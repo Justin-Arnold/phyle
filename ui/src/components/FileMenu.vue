@@ -16,6 +16,8 @@ import { formatChord, keysFor, parseChord } from '@/model/keymap';
 import { archiveRoot, canExtract } from '@/model/archives';
 import { toolsFor } from '@/model/customTools';
 import { parseLocation } from '@/model/paths';
+import { ICONS } from '@/model/icons';
+import LucideIcon from './LucideIcon.vue';
 import { TAG_COLORS, tagFill } from '@/model/tags';
 import { useSettings } from '@/stores/settings';
 
@@ -26,9 +28,11 @@ const props = defineProps<{
   entry: Entry | null;
   /** The selected items, which the custom tools must fit. */
   entries: readonly Entry[];
+  favoriteAction?: 'add' | 'remove';
 }>();
 const emit = defineEmits<{ run: [command: string]; closeAutoFocus: [event: Event] }>();
 
+const favoriteLabel = computed(() => props.favoriteAction === 'remove' ? 'Remove from Favorites' : 'Add to Favorites');
 const settings = useSettings();
 const query = ref('');
 const filterField = useTemplateRef<HTMLInputElement>('filter');
@@ -93,7 +97,7 @@ const groups = computed<MenuItem[][]>(() => {
           ['folders.compare'],
         ];
   const wanted = query.value.trim().toLowerCase();
-  return ids
+  const result = ids
     .map((group) =>
       group
         .filter((id): id is string => id !== false && (paneCommandById.has(id) || appCommandById.has(id)))
@@ -109,6 +113,10 @@ const groups = computed<MenuItem[][]>(() => {
         .filter((item) => wanted === '' || item.title.toLowerCase().includes(wanted)),
     )
     .filter((group) => group.length > 0);
+  if (props.favoriteAction && (props.kind === 'background' || (wanted && favoriteLabel.value.toLowerCase().includes(wanted)))) {
+    result.push([{ id: 'favorite', title: favoriteLabel.value, keys: '' }]);
+  }
+  return result;
 });
 
 // The menu opens with its first item highlighted, so typing goes to the
@@ -214,8 +222,21 @@ const item =
         <div
           class="flex items-center gap-1 px-1"
           role="group"
-          aria-label="Tag"
+          aria-label="Tags and favourites"
         >
+          <ContextMenuItem
+            v-if="favoriteAction"
+            class="mr-1 grid size-6 place-items-center rounded-sm outline-none data-highlighted:bg-selection"
+            :class="favoriteAction === 'remove' ? 'text-tag-yellow' : 'text-fg-muted'"
+            :aria-label="favoriteLabel"
+            :title="favoriteLabel"
+            @select="emit('run', 'favorite')"
+          >
+            <LucideIcon
+              :icon="ICONS.star"
+              :filled="favoriteAction === 'remove'"
+            />
+          </ContextMenuItem>
           <ContextMenuItem
             class="grid size-6 place-items-center rounded-sm outline-none data-highlighted:bg-selection"
             aria-label="No tag"
