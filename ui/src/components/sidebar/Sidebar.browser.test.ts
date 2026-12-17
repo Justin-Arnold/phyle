@@ -1064,3 +1064,29 @@ describe('network', () => {
     expect(menuItem('Connect over SFTP…')).not.toBeNull();
   });
 });
+
+describe('creating from sidebar folders', () => {
+  async function choose(section: string, label: string, command: string) {
+    await expect.poll(() => rowButton(section, label)).not.toBeNull();
+    openMenu(rowButton(section, label));
+    await expect.poll(() => menuItem(command)).not.toBeNull();
+    await userEvent.click(menuItem(command)!);
+  }
+
+  it('creates inside a folder favourite and reveals in the pane that was active', async () => {
+    useWorkspace().focusPane('right');
+    await choose('Favorites', 'docs', 'New folder…');
+    await expect.poll(() => dialog()?.textContent).toContain('New folder in docs');
+    await expect.poll(() => document.activeElement).toBe(dialogField());
+    await userEvent.keyboard('plans{Enter}');
+    const path = `${HOME}/docs/plans`;
+    await expect.poll(() => backend.has(path)).toBe(true);
+    expect(usePane('right').location).toBe(HOME);
+    useWorkspace().focusPane('left');
+    const reveal = () => [...strip()!.querySelectorAll('button')].find((button) => button.textContent?.includes('Show in Folder'));
+    await expect.poll(reveal).toBeDefined();
+    await userEvent.click(reveal()!);
+    await expect.poll(() => usePane('right').focused?.path).toBe(path);
+    expect(usePane('left').location).toBe(HOME);
+  });
+});

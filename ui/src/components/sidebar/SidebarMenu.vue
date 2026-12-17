@@ -12,9 +12,10 @@ import {
 import { DEFAULT_GROUP_ID, useLibrary } from '@/stores/library';
 import { useDrives } from '@/stores/drives';
 import { addedAs, useNetwork } from '@/stores/network';
+import type { CreateKind } from '@/stores/creation';
 import type { MenuTarget } from './kinds';
 
-const props = defineProps<{ target: MenuTarget | null }>();
+const props = defineProps<{ target: MenuTarget | null; newItems: readonly CreateKind[] }>();
 const emit = defineEmits<{ run: [action: string]; closeAutoFocus: [event: Event] }>();
 
 const library = useLibrary();
@@ -27,7 +28,7 @@ interface Item {
 }
 
 /** The menu's items for its target, in groups split by separators. */
-const groups = computed<Item[][]>(() => {
+const rowGroups = computed<Item[][]>(() => {
   const target = props.target;
   if (!target) {
     return [];
@@ -96,6 +97,18 @@ const groups = computed<Item[][]>(() => {
   return [];
 });
 
+const groups = computed(() => {
+  const rows = rowGroups.value;
+  if (!props.newItems.length || !rows.length) {
+    return rows;
+  }
+  const create = props.newItems.map((kind) => ({
+    action: `new-${kind}`,
+    label: kind === 'folder' ? 'New folder…' : 'New file…',
+  }));
+  return [...rows.slice(0, 1), create, ...rows.slice(1)];
+});
+
 /** For a favourite: the groups it can move to. */
 const otherGroups = computed(() => {
   const target = props.target;
@@ -133,7 +146,7 @@ const content =
         >
           {{ each.label }}
         </ContextMenuItem>
-        <ContextMenuSub v-if="index === 1 && target?.kind === 'favorite'">
+        <ContextMenuSub v-if="group[0]?.action === 'copy-path' && target?.kind === 'favorite'">
           <ContextMenuSubTrigger :class="[item, 'justify-between gap-6']">
             Move to group <span aria-hidden="true">›</span>
           </ContextMenuSubTrigger>

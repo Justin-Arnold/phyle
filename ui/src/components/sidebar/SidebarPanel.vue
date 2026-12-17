@@ -4,6 +4,9 @@ import { ContextMenuRoot, ContextMenuTrigger, TooltipProvider } from 'reka-ui/va
 import { useDrives } from '@/stores/drives';
 import { useLibrary } from '@/stores/library';
 import { useNetwork } from '@/stores/network';
+import { fullLocation } from '@/model/paths';
+import { creationKinds, type CreateTarget } from '@/stores/creation';
+import { useOperations } from '@/stores/operations';
 import { useNotices } from '@/stores/notices';
 import { useRemoteDialog } from '@/stores/remoteDialog';
 import { usePane } from '@/stores/pane';
@@ -36,6 +39,7 @@ const library = useLibrary();
 const network = useNetwork();
 const notices = useNotices();
 const workspace = useWorkspace();
+const operations = useOperations();
 const left = usePane('left');
 const right = usePane('right');
 const here = computed(() => usePane(workspace.activePane).location);
@@ -105,10 +109,14 @@ function onCloseAutoFocus(event: Event): void {
   const action = afterMenu;
   const chosen = target.value;
   const row = targetRow;
+  const createIn = creationTarget.value;
+  const originalPane = usePane(workspace.activePane);
   afterMenu = null;
   requestAnimationFrame(() => {
     row?.querySelector<HTMLElement>('button, [tabindex]')?.focus();
-    if (action && chosen) {
+    if (createIn && (action === 'new-file' || action === 'new-folder')) {
+      void operations.create(originalPane, action === 'new-file' ? 'file' : 'folder', createIn);
+    } else if (action && chosen) {
       void run(action, chosen);
     }
   });
@@ -132,6 +140,28 @@ function pathOf(chosen: MenuTarget): string | null {
   }
   return null;
 }
+
+const creationTarget = computed<CreateTarget | null>(() => {
+  const chosen = target.value;
+  if (!chosen) {
+    return null;
+  }
+  if (chosen.kind === 'remote' || chosen.kind === 'network') {
+    return null;
+  }
+  if (chosen.kind === 'favorite' && library.favorites.find((item) => item.id === chosen.id)?.isFile) {
+    return null;
+  }
+  if (chosen.kind === 'device') {
+    const drive = drives.devices.find((item) => (item.devicePath ?? item.path) === chosen.id);
+    if (!drive?.isMounted || drive.needsUnlock) {
+      return null;
+    }
+  }
+  const path = pathOf(chosen);
+  return path ? { folder: fullLocation(path, workspace.home) } : null;
+});
+const newItems = computed(() => creationTarget.value ? creationKinds(creationTarget.value.folder) : []);
 
 async function run(action: string, chosen: MenuTarget): Promise<void> {
   const device = drives.devices.find((drive) => (drive.devicePath ?? drive.path) === chosen.id);
@@ -243,6 +273,7 @@ async function run(action: string, chosen: MenuTarget): Promise<void> {
         </ContextMenuTrigger>
         <SidebarMenu
           :target="target"
+          :new-items="newItems"
           @run="(action: string) => (afterMenu = action)"
           @close-auto-focus="onCloseAutoFocus"
         />
