@@ -684,6 +684,44 @@ describe('creation in a folder', () => {
     expect(item('New folder…')).toBeUndefined();
   });
 
+  it('suggests a free name in a closed folder, preserves a duplicate and retries in place', async () => {
+    backend.add(`${DOCS}/New File`, {});
+    await rightClick(row(DOCS));
+    await choose('New file…');
+    await expect.poll(() => dialogField()?.value).toBe('New File-1');
+    await userEvent.keyboard('b.txt{Enter}');
+    await expect.poll(() => dialog()?.textContent).toContain('already exists in docs');
+    expect(dialogField()?.value).toBe('b.txt');
+    expect(backend.items.get(`${DOCS}/b.txt`)?.size).toBe(5);
+    await expect.poll(() => document.activeElement).toBe(dialogField());
+    await userEvent.keyboard('free.txt{Enter}');
+    await expect.poll(() => backend.has(`${DOCS}/free.txt`)).toBe(true);
+    expect(backend.has(`${DOCS}/New File-1`)).toBe(false);
+  });
+
+  it('ignores a late name check after cancellation and uses names known in the other pane', async () => {
+    backend.add(`${DOCS}/New File`, {});
+    await usePane('right').refresh();
+    let finish!: (exists: boolean) => void;
+    backend.pendingProbe = new Promise((resolve) => { finish = resolve; });
+    await rightClick(row(DOCS));
+    await choose('New file…');
+    expect(dialogField()?.value).toBe('New File-1');
+    await expect.poll(() => backend.callsOf('entry_exists')).toHaveLength(1);
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(dialog).toBeNull();
+    await focusLeft(DOCS);
+    await userEvent.keyboard('{F7}');
+    await expect.poll(() => dialogField()?.value).toBe('New Folder');
+    await expect.poll(() => backend.callsOf('entry_exists')).toHaveLength(2);
+    finish(true);
+    await nextTick();
+    await userEvent.keyboard('{Enter}');
+    await expect.poll(() => backend.has(`${HOME}/New Folder`)).toBe(true);
+    expect(backend.callsOf('entry_exists')).toHaveLength(2);
+    expect(backend.callsOf('file_create')).toHaveLength(0);
+  });
+
   it('keeps Shift+F7 in the other pane and never overwrites typed input after a slow check', async () => {
     let finish!: (exists: boolean) => void;
     backend.pendingProbe = new Promise((resolve) => { finish = resolve; });
