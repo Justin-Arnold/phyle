@@ -71,7 +71,13 @@ impl Db {
         let Some(owner) = location::claim(&path)? else {
             return Ok(Startup::Handoff(location::handoff_socket(&path)));
         };
-        Self::claimed(path, Arc::new(SystemKeyring), Some(Arc::new(owner))).map(Startup::Owner)
+        Self::claimed(
+            path,
+            Arc::new(SystemKeyring),
+            Some(Arc::new(owner)),
+            &recovery::DESKTOP,
+        )
+        .map(Startup::Owner)
     }
 
     #[cfg(test)]
@@ -83,17 +89,18 @@ impl Db {
     #[cfg(test)]
     fn open_with(path: PathBuf, keyring: Arc<dyn SecretStore>) -> Result<Self> {
         let owner = location::claim(&path)?.map(Arc::new);
-        Self::claimed(path, keyring, owner)
+        Self::claimed(path, keyring, owner, &recovery::SILENT)
     }
 
     fn claimed(
         path: PathBuf,
         keyring: Arc<dyn SecretStore>,
         owner: Option<Arc<File>>,
+        ask: &recovery::Prompts,
     ) -> Result<Self> {
         let mut backup = None;
         if owner.is_some() {
-            backup = recovery::before_open(&path).map_err(|f| f.at(&path))?;
+            backup = recovery::before_open(&path, ask).map_err(|f| f.at(&path))?;
             location::prepare(&path)?;
         }
         let conn = Connection::open(&path)

@@ -11,16 +11,27 @@ use super::{
     query::{Context, Fault, Sql},
 };
 pub use backups::BackupSettings;
+use backups::Choice;
 #[cfg(test)]
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 pub use ui::select_folder;
 
+pub(super) struct Prompts {
+    fallback: fn(&str) -> Choice,
+}
+
+#[cfg(test)]
+pub(super) const SILENT: Prompts = Prompts {
+    fallback: |_| Choice::Cancel,
+};
+pub(super) use ui::DESKTOP;
+
 fn fail<T>(message: impl Into<String>) -> Sql<T> {
     Err(Fault::Store(message.into()))
 }
 
-pub(super) fn before_open(path: &Path) -> Sql<Option<PathBuf>> {
+pub(super) fn before_open(path: &Path, ask: &Prompts) -> Sql<Option<PathBuf>> {
     if path.is_file() {
         let source = files::read_only(path)?;
         let version = migrate::version(&source)?;
@@ -37,7 +48,7 @@ pub(super) fn before_open(path: &Path) -> Sql<Option<PathBuf>> {
                 return fail("Unknown database format. The file has been left in place.");
             }
             if version < migrate::CURRENT {
-                let backup = backups::before(path, &source)?;
+                let backup = backups::before(path, &source, ask.fallback)?;
                 return Ok(Some(backup));
             }
         }

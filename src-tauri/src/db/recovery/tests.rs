@@ -28,7 +28,7 @@ impl Drop for Profile {
 }
 
 #[test]
-fn disconnected_destination_does_not_recreate_the_folder() {
+fn disconnected_destination_requires_a_choice_and_local_fallback_is_temporary() {
     let p = Profile::new();
     let db = p.open();
     let drive = p.dir().join("drive");
@@ -40,14 +40,21 @@ fn disconnected_destination_does_not_recreate_the_folder() {
     drop(db);
     let owner = p.open();
     let source = p.raw();
-    assert!(backups::before(&p.0, &source).is_err());
+    assert!(backups::before(&p.0, &source, |_| Choice::Cancel).is_err());
     assert!(!drive.exists());
+    let file = backups::before(&p.0, &source, |_| Choice::Local).unwrap();
+    assert!(file.starts_with(backups::local(&p.0)));
+    assert_eq!(
+        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(backups::list(&p.0).0.len(), 1);
     assert_eq!(owner.backup_settings().unwrap().keep, 5);
     assert_eq!(backups::folder(&p.0), dest);
     fs::rename(p.dir().join("unmounted"), drive).unwrap();
-    let backup = backups::before(&p.0, &source).unwrap();
+    let backup = backups::before(&p.0, &source, SILENT.fallback).unwrap();
     assert!(backup.starts_with(dest));
-    assert_eq!(backups::list(&p.0).0.len(), 1);
+    assert_eq!(backups::list(&p.0).0.len(), 2);
 }
 
 #[test]
@@ -56,18 +63,18 @@ fn retention_only_removes_own_verified_files_after_success() {
     let db = p.open();
     db.set_backup_settings(None, 1).unwrap();
     let source = p.raw();
-    let first = backups::before(&p.0, &source).unwrap();
+    let first = backups::before(&p.0, &source, SILENT.fallback).unwrap();
     let other = first.with_file_name("manual.db");
     fs::write(&other, b"mine").unwrap();
     source.execute("DELETE FROM bookmarks", []).unwrap();
-    let next = backups::before(&p.0, &source).unwrap();
+    let next = backups::before(&p.0, &source, SILENT.fallback).unwrap();
     assert!(first.exists());
     backups::prune(&p.0, &next);
     assert!(!first.exists());
     assert!(other.exists() && next.exists());
     db.set_backup_settings(None, 0).unwrap();
     source.execute("DELETE FROM bookmark_groups", []).unwrap();
-    let last = backups::before(&p.0, &source).unwrap();
+    let last = backups::before(&p.0, &source, SILENT.fallback).unwrap();
     backups::prune(&p.0, &last);
     assert!(next.exists());
 }
@@ -95,4 +102,21 @@ fn unversioned_settings_are_backed_up() {
             .as_deref(),
         Some("{}")
     );
+}
+#[test]
+fn retry_uses_the_original_destination_when_it_returns() {
+    let p = Profile::new();
+    let db = p.open();
+    let drive = p.dir().join("drive");
+    fs::create_dir(&drive).unwrap();
+    db.set_backup_settings(Some(drive.display().to_string()), 3)
+        .unwrap();
+    let dest = backups::folder(&p.0);
+    fs::rename(&drive, p.dir().join("unmounted")).unwrap();
+    let backup = backups::before(&p.0, &p.raw(), |_| {
+        fs::rename(p.dir().join("unmounted"), &drive).unwrap();
+        Choice::Retry
+    })
+    .unwrap();
+    assert!(backup.starts_with(dest));
 }

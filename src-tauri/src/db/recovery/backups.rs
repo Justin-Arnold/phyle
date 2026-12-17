@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
-use super::{fail, files, Context, Sql};
+use super::{fail, files, Context, Fault, Sql};
 use crate::db::{migrate, now_millis, Db};
 use crate::error::{Error, Result};
 
@@ -200,9 +200,38 @@ fn take(source: &Connection, dir: &Path, create: bool) -> Sql<PathBuf> {
     Ok(path)
 }
 
-pub(super) fn before(path: &Path, source: &Connection) -> Sql<PathBuf> {
-    let p = Preferences::load(path)?;
-    take(source, &p.destination(path), p.folder.is_none())
+#[derive(Debug, PartialEq)]
+pub(super) enum Choice {
+    Retry,
+    Local,
+    Cancel,
+}
+
+pub(super) fn before(
+    path: &Path,
+    source: &Connection,
+    mut ask: impl FnMut(&str) -> Choice,
+) -> Sql<PathBuf> {
+    loop {
+        let result = Preferences::load(path)
+            .and_then(|p| take(source, &p.destination(path), p.folder.is_none()));
+        match result {
+            Ok(saved) => return Ok(saved),
+            Err(fault) => {
+                let reason = fault.at(path);
+                match ask(&reason.message) {
+                    Choice::Retry => continue,
+                    Choice::Local => return take(source, &local(path), true),
+                    Choice::Cancel => {
+                        return Err(Fault::Other(Error::new(
+                            crate::error::ErrorKind::Cancelled,
+                            format!("Migration cancelled. {}", reason.message),
+                        )))
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Only prune completed, unmodified snapshots in the active managed folders.
