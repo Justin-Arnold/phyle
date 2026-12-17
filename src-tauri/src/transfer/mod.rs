@@ -28,7 +28,7 @@ use crate::location::Location;
 pub(crate) use affected::Snapshot;
 pub use copy_move::{copy, relocate};
 pub use delete::{delete, restore};
-pub use entries::{chmod, create_file, create_folder, details, rename, same_device};
+pub use entries::{chmod, create_file, create_folder, details, entry_exists, rename, same_device};
 pub(crate) use report::problem;
 
 /// One item of a copy or move batch, as the UI sends it.

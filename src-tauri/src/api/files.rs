@@ -83,6 +83,12 @@ pub async fn file_create(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn entry_exists(path: String, remotes: State<'_, Remotes>) -> Result<bool> {
+    crate::provider::prompt::quietly(transfer::entry_exists(&remotes, path)).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn entry_details(
     path: String,
     sudo_password: Option<String>,

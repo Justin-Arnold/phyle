@@ -135,6 +135,26 @@ pub(crate) fn renames_only_onto_free_names(
 }
 
 #[test]
+fn a_name_check_sees_files_folders_and_dangling_local_links() {
+    let root = Scratch::new("create-probe");
+    let remotes = crate::remote::Remotes::default();
+    let exists = |name| {
+        run(crate::transfer::entry_exists(
+            &remotes,
+            Scratch::text(&root.join(name)),
+        ))
+        .unwrap()
+    };
+    assert!(!exists("New File"));
+    fs::write(root.join("New File"), b"keep").unwrap();
+    fs::create_dir(root.join("New Folder")).unwrap();
+    std::os::unix::fs::symlink("absent", root.join("link")).unwrap();
+    for name in ["New File", "New Folder", "link"] {
+        assert!(exists(name));
+    }
+}
+
+#[test]
 fn the_disk_does_the_single_operations() {
     let root = Scratch::new("contract-disk");
     let disk = Disk::new(None);

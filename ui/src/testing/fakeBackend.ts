@@ -111,6 +111,7 @@ export class FakeBackend {
   readonly calls: FakeCall[] = [];
   /** Folders a change inside needs sudo for. */
   readonly deniedFolders = new Set<string>();
+  pendingProbe?: Promise<boolean>;
   failFavoriteChange = false;
   readonly sudoPassword = 'secret';
   readonly groups = [{ id: 'favorites', name: 'Favorites', sortOrder: 0, createdAt: 0, updatedAt: 0 }];
@@ -605,6 +606,11 @@ export class FakeBackend {
         this.stoppedListings.add(id);
         this.hung.get(id)?.();
         return null;
+      }
+      case 'entry_exists': {
+        const pending = this.pendingProbe;
+        this.pendingProbe = undefined;
+        return pending ?? this.items.has(args.path as string);
       }
       case 'entry_details':
         return { ...this.entry(args.path as string), createdAt: null, accessedAt: null, permissions: null };

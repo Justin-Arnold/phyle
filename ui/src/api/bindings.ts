@@ -19,6 +19,7 @@ export const commands = {
 	folderHome: (options?: InvokeOptions) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("folder_home", undefined, options)),
 	folderCreate: (path: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("folder_create", { path, sudoPassword }, options)),
 	fileCreate: (path: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("file_create", { path, sudoPassword }, options)),
+	entryExists: (path: string, options?: InvokeOptions) => typedError<boolean, CommandError_Serialize>(__TAURI_INVOKE("entry_exists", { path }, options)),
 	entryDetails: (path: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<EntryDetails_Serialize, CommandError_Serialize>(__TAURI_INVOKE("entry_details", { path, sudoPassword }, options)),
 	entryRename: (from: string, to: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("entry_rename", { from, to, sudoPassword }, options)),
 	entryChmod: (path: string, mode: number, recursive: boolean, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("entry_chmod", { path, mode, recursive, sudoPassword }, options)),

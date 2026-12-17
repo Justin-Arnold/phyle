@@ -21,6 +21,7 @@ pub fn builder() -> Builder<Wry> {
             api::files::folder_home,
             api::files::folder_create,
             api::files::file_create,
+            api::files::entry_exists,
             api::files::entry_details,
             api::files::entry_rename,
             api::files::entry_chmod,
