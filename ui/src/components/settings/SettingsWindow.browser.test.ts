@@ -139,6 +139,11 @@ describe('the settings window', () => {
     await page.getByRole('tab', { name: 'Files' }).click();
     await page.getByRole('switch', { name: 'Show hidden files' }).click();
     expect(current().showHidden).toBe(true);
+    await page.getByRole('radio', { name: 'Open in default application' }).click();
+    expect(current().favoriteFileAction).toBe('open');
+    await page.getByRole('switch', { name: 'Show “File” label on favourites' }).click();
+    expect(current().showFavoriteFileLabel).toBe(false);
+    expect(current().favoriteFileAction).toBe('open');
     const iso = page.getByRole('radio', { name: /^ISO/ });
     await expect.element(iso).toMatchTextContent(formatModified(Math.floor(Date.now() / 1000), 'iso').slice(0, 10));
     await iso.click();
