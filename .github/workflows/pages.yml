@@ -5,11 +5,7 @@ on:
     paths:
       - 'site/**'
       - '.github/workflows/pages.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'site/**'
-      - '.github/workflows/pages.yml'
+  # The live site now deploys from dev, including after a stable hotfix.
   workflow_dispatch:
 
 permissions:
