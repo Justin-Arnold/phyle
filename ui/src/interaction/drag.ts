@@ -23,7 +23,7 @@ export const DROP_FOLDER_ATTRIBUTE = 'data-drop-folder';
 
 /**
  * The middle part of a favourite's row, which drops into its folder. The
- * edges above and below it add dragged folders to the favourites instead, as
+ * edges above and below it add dragged items to the favourites instead, as
  * dropping between two favourites does in other file managers.
  */
 const INTO_ROW = { from: 0.25, to: 0.75 } as const;
@@ -35,7 +35,7 @@ function inRowMiddle(row: HTMLElement, y: number): boolean {
   return at >= INTO_ROW.from && at <= INTO_ROW.to;
 }
 
-/** A favourites group in the sidebar, which dropped folders are added to. */
+/** A favourites group in the sidebar, which dropped items are added to. */
 export interface GroupTarget {
   readonly id: string;
   readonly name: string;
@@ -48,7 +48,7 @@ export interface DragState {
   readonly x: number;
   readonly y: number;
   readonly target: DropTarget | null;
-  /** Set instead of `target` over a favourites group, when everything dragged is a folder. */
+  /** Set instead of `target` over a favourites group, when the items can be saved. */
   readonly group?: GroupTarget | null;
   readonly mode: DropMode;
 }
@@ -56,7 +56,8 @@ export interface DragState {
 /** The favourites group under a point, if any; the middle of a favourite's row drops into its folder instead. */
 export function groupTargetAt(x: number, y: number): GroupTarget | null {
   const under = document.elementFromPoint(x, y);
-  const row = under?.closest<HTMLElement>(`[${DROP_FOLDER_ATTRIBUTE}]`);
+  // A file favourite has no transfer target, but its centre still belongs to the row.
+  const row = under?.closest<HTMLElement>('[data-favorite-id]');
   if (row && inRowMiddle(row, y)) {
     return null;
   }

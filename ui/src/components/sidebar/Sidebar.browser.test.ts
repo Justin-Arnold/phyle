@@ -225,7 +225,6 @@ describe('favourites', () => {
     usePane('left').focusPath(`${HOME}/todo.txt`);
     const folderRow = document.querySelector<HTMLElement>(`[data-pane=left] [data-path="${HOME}/docs"]`);
     const group = sidebar()?.querySelector<HTMLElement>('[data-favorite-group=favorites]');
-    // Only folders can be added, so a file isn't; drag the docs folder twice to see the duplicate refused.
     backend.favorites = backend.favorites.filter((each) => each.name !== 'docs');
     await useLibrary().load();
     if (!folderRow || !group) {
@@ -474,6 +473,25 @@ describe('file and folder favourites', () => {
     }
   });
 
+  it('adds a file by dragging, but the centre of its row accepts no drop', async () => {
+    const group = sidebar()?.querySelector<HTMLElement>('[data-favorite-group=favorites]');
+    const item = file();
+    if (!group || !item) {
+      throw new Error('missing elements');
+    }
+    await userEvent.dragAndDrop(item, group, { targetPosition: { x: 20, y: 10 } });
+    await expect.poll(() => rowButton('Favorites', 'todo.txt')).toBeTruthy();
+    const box = row('Favorites', 'todo.txt')?.getBoundingClientRect();
+    if (!box) {
+      throw new Error('missing file row');
+    }
+    const x = box.left + 16;
+    const y = box.top + box.height / 2;
+    expect(groupTargetAt(x, y)).toBeNull();
+    expect(dropTargetAt(x, y, [`${HOME}/docs`], () => HOME)).toBeNull();
+    expect(groupTargetAt(x, box.top + 2)?.id).toBe('favorites');
+  });
+
   it('keeps a mixed selection intact after a failed change and lets the user retry', async () => {
     const pane = usePane('left');
     const docs = `${HOME}/docs`;
@@ -491,6 +509,25 @@ describe('file and folder favourites', () => {
     await expect.poll(() => star('Add to Favorites')).toBeTruthy();
     star('Add to Favorites')?.click();
     await expect.poll(() => rowButton('Favorites', 'todo.txt')).toBeTruthy();
+  });
+
+  it('adds a mixed selection to an empty group from a pane without touching either original', async () => {
+    const pane = usePane('left');
+    const docs = `${HOME}/docs`;
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    await useLibrary().load();
+    pane.select((sel) => ({ ...sel, picked: new Set([docs, todo]) }));
+    await nextTick();
+    const group = sidebar()?.querySelector<HTMLElement>('[data-favorite-group=work]');
+    const item = file();
+    if (!group || !item) {
+      throw new Error('missing elements');
+    }
+    await userEvent.dragAndDrop(item, group, { targetPosition: { x: 25, y: 12 } });
+    await expect.poll(() => backend.favoriteNames('work')).toEqual(['docs', 'todo.txt']);
+    expect(backend.favoriteNames()).toEqual(['music', 'notes']);
+    expect(backend.has(todo) && backend.has(docs)).toBe(true);
+    expect(backend.callsOf('favorites_change')).toHaveLength(1);
   });
 });
 

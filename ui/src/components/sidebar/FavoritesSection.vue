@@ -191,7 +191,7 @@ function markerAt(groupId: string, beforeId: string | null): boolean {
         v-if="favorites.length === 0"
         class="py-1 pr-2 pl-8 text-xs text-fg-faint"
       >
-        Drop folders here
+        Drop files and folders here
       </p>
     </section>
   </div>

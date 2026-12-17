@@ -492,9 +492,7 @@ function onPointerMove(event: PointerEvent): void {
     dragOutOfWindow(paths);
     return;
   }
-  // Folders dropped on a favourites group are added to it.
-  const folders = new Set(pane.visible.filter((entry) => entry.kind === 'directory').map((entry) => entry.path));
-  const group = paths.every((path) => folders.has(path)) ? groupTargetAt(event.clientX, event.clientY) : null;
+  const group = groupTargetAt(event.clientX, event.clientY);
   const target = group ? null : dropTargetAt(event.clientX, event.clientY, paths, folderOf);
   activeDrag.value = {
     paths,
@@ -517,7 +515,12 @@ function onPointerUp(event: PointerEvent): void {
   if (drag) {
     // A drop happens only on a release over a folder that takes it.
     if (drag.group) {
-      void library.addFavorites(drag.paths, drag.group.id);
+      const items = selectedEntries.value;
+      if (items.length === drag.paths.length && items.every((entry, index) => entry.path === drag.paths[index])) {
+        void library.dropFavorites(items, drag.group.id);
+      } else {
+        notices.show('The selection changed. Drag the items again.', 'error');
+      }
     } else if (drag.target) {
       void transfers.drop(drag.paths, drag.target.folder, modifiersOf(event), pane.visible);
     } else {
