@@ -26,8 +26,7 @@ pub(crate) fn list_each(
     read::each(&paths::expand(path)?, batch, send)
 }
 
-/// Local items as the current user. Every path is trimmed and `~` expanded
-/// first.
+/// Local items as the current user. Absolute filenames stay exact and `~` is expanded first.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LocalFs;
 

@@ -158,9 +158,9 @@ describe('parseLocation', () => {
       expect(parseLocation('remote://nas///')).toEqual({ kind: 'remote', remoteId: 'nas', path: '' });
     });
 
-    it('trims leading and trailing slashes and spaces, keeping inner ones', () => {
+    it('trims leading and trailing slashes, keeping spaces and inner slashes', () => {
       expect(parseLocation('remote://nas//photos/2026//')).toEqual({ kind: 'remote', remoteId: 'nas', path: 'photos/2026' });
-      expect(parseLocation('remote://nas/  photos  ')).toEqual({ kind: 'remote', remoteId: 'nas', path: 'photos' });
+      expect(parseLocation('remote://nas/  photos  ')).toEqual({ kind: 'remote', remoteId: 'nas', path: '  photos  ' });
       expect(parseLocation('remote://nas/a//b')).toEqual({ kind: 'remote', remoteId: 'nas', path: 'a//b' });
     });
 

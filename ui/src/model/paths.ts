@@ -358,18 +358,17 @@ function parseRemote(rest: string): Location | null {
   return { kind: 'remote', remoteId, path: trimRemotePath(path) };
 }
 
-/** Trims whitespace, then leading and trailing slashes, as the backend does. */
+/** Trim only slashes, as RemoteRef does. Spaces can be part of the filename. */
 function trimRemotePath(path: string): string {
-  const trimmed = path.trim();
   let start = 0;
-  let end = trimmed.length;
-  while (start < end && trimmed[start] === '/') {
+  let end = path.length;
+  while (start < end && path[start] === '/') {
     start += 1;
   }
-  while (end > start && trimmed[end - 1] === '/') {
+  while (end > start && path[end - 1] === '/') {
     end -= 1;
   }
-  return trimmed.slice(start, end);
+  return path.slice(start, end);
 }
 
 /** Escapes every UTF-8 byte except `A–Z a–z 0–9 - _ . ~ /` as `%XX`. */
