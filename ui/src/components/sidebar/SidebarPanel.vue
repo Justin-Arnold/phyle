@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue';
 import { ContextMenuRoot, ContextMenuTrigger, TooltipProvider } from 'reka-ui/vapor';
 import { useDrives } from '@/stores/drives';
 import { useLibrary } from '@/stores/library';
-import { useNetwork } from '@/stores/network';
+import { addedAs, useNetwork } from '@/stores/network';
 import { fullLocation } from '@/model/paths';
 import { creationKinds, type CreateTarget } from '@/stores/creation';
 import { useOperations } from '@/stores/operations';
@@ -147,7 +147,10 @@ const creationTarget = computed<CreateTarget | null>(() => {
     return null;
   }
   if (chosen.kind === 'remote' || chosen.kind === 'network') {
-    return null;
+    const server = network.servers.find((each) => each.id === chosen.id);
+    const id = chosen.kind === 'remote' ? chosen.id : server && addedAs(server);
+    const remote = drives.remotes.find((each) => each.id === id);
+    return remote ? { folder: remote.drive.path, useRemoteHome: true } : null;
   }
   if (chosen.kind === 'favorite' && library.favorites.find((item) => item.id === chosen.id)?.isFile) {
     return null;

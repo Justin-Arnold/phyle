@@ -1089,4 +1089,58 @@ describe('creating from sidebar folders', () => {
     await expect.poll(() => usePane('right').focused?.path).toBe(path);
     expect(usePane('left').location).toBe(HOME);
   });
+
+  it('omits creation on a file favourite and on the top of an SMB server', async () => {
+    backend.favorite(`${HOME}/todo.txt`, 'favorites', true);
+    await useLibrary().load();
+    backend.remotes = [{ id: 'nas', name: 'NAS', status: 'connected', rootListsShares: true }];
+    await useDrives().refresh();
+    for (const [section, label] of [['Favorites', 'todo.txt'], ['Remote Storage', 'NAS']] as const) {
+      await expect.poll(() => rowButton(section, label)).not.toBeNull();
+      openMenu(rowButton(section, label));
+      await expect.poll(menu).not.toBeNull();
+      expect(menuItem('New folder…')).toBeNull();
+      expect(menuItem('New file…')).toBeNull();
+      await userEvent.keyboard('{Escape}');
+      await expect.poll(menu).toBeNull();
+    }
+    backend.favorite('remote://nas/media');
+    await useLibrary().load();
+    await choose('Favorites', 'media', 'New file…');
+    await expect.poll(() => dialog()?.textContent).toContain('New file in media');
+    await userEvent.keyboard('{Escape}');
+    expect(backend.callsOf('file_create')).toHaveLength(0);
+  });
+
+  it('authenticates before naming, then writes in the SFTP login folder', async () => {
+    backend.remotes = [{ id: 'box', name: 'Box', scheme: 'sftp', home: 'home/lee', status: 'authRequired', code: '123456' }];
+    await useDrives().refresh();
+    await choose('Remote Storage', 'Box', 'New file…');
+    await expect.poll(() => dialog()?.textContent).toContain('Sign in to Box');
+    expect(backend.callsOf('entry_exists')).toHaveLength(0);
+    await userEvent.keyboard('123456{Enter}');
+    await expect.poll(() => dialog()?.textContent).toContain('New file in lee');
+    await expect.poll(() => document.activeElement).toBe(dialogField());
+    await userEvent.keyboard('readme{Enter}');
+    await expect.poll(() => backend.has('remote://box/home/lee/readme')).toBe(true);
+    expect(backend.has('remote://box/readme')).toBe(false);
+  });
+
+  it('stops on cancelled sign-in and on a failed home lookup', async () => {
+    backend.remotes = [{ id: 'box', name: 'Box', scheme: 'sftp', status: 'authRequired', code: '123456' }];
+    await useDrives().refresh();
+    await choose('Remote Storage', 'Box', 'New folder…');
+    await expect.poll(() => dialog()?.textContent).toContain('Sign in to Box');
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(() => strip()?.textContent).toContain('cancelled');
+    expect(backend.callsOf('remote_home')).toHaveLength(0);
+    backend.remotes = [{ id: 'box', name: 'Box', scheme: 'sftp', status: 'connected' }];
+    await useDrives().refresh();
+    // The connection disappears before the destination can be resolved.
+    backend.remotes = [];
+    await choose('Remote Storage', 'Box', 'New folder…');
+    await expect.poll(() => strip()?.textContent).toContain('No such remote');
+    expect(dialog()).toBeNull();
+    expect(backend.callsOf('folder_create')).toHaveLength(0);
+  });
 });
