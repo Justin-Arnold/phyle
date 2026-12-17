@@ -2,6 +2,11 @@
   "title": "Everyday improvements",
   "features": [
     {
+      "title": "Database backups and recovery",
+      "description": "Phyle saves a backup before changing the database version. Choose the folder and how many backups to keep in Settings → Safety. Quit Phyle and run phyle db recover to restore a backup.",
+      "docs": "/docs/transfers-and-tools/#database-backups-and-recovery"
+    },
+    {
       "title": "Changelog and What’s new",
       "description": "Read the changelog offline in Settings → About. After a major or minor upgrade, open What’s new in the bottom bar to see what changed.",
       "docs": "/docs/transfers-and-tools/#changelog"

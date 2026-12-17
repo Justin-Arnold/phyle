@@ -148,7 +148,7 @@ Custom tools work on remote files too: Phyle downloads them first and sends chan
 | Appearance | Theme, accent colour, layout and [window button style](#window-button-style). <PreviewTag version="0.2.0" /> |
 | Files | The view for new tabs, date format, hidden files, striped rows. |
 | Startup | Reopen last session's tabs. |
-| Safety | Trash or delete permanently, ask before deleting, copy several files at once. |
+| Safety | Trash or delete permanently, ask before deleting, copy several files at once, [database backups](#database-backups-and-recovery). <PreviewTag version="0.2.0" /> |
 | Tools | Editor and custom tools. |
 | Terminal | Your terminal command. |
 | Features | Network discovery, Workspaces. |
@@ -165,6 +165,37 @@ The light theme still shows dark. A light theme is planned for 0.3.
 <PreviewTag version="0.2.0" /> Open **Settings → Appearance → Window button style** and choose **macOS** (the default), **GNOME** or **Windows**. Each preview shows all three buttons so you can compare the styles even if you only use Close.
 
 The style changes immediately and keeps your layout. Under **Window buttons**, follow the desktop or choose which buttons to show. If you choose **Close only** or **Close, minimize and maximize**, you can also choose the left or right side of the title bar.
+
+## Database backups and recovery
+
+<PreviewTag version="0.2.0" /> Before Phyle changes the format of an existing database, it saves and verifies a backup. This covers your settings, favourites, tags, connections, session and transfer history. Back up the files you manage in Phyle separately.
+
+**Settings → Safety** lets you choose a backup folder and how many backups to keep. By default, Phyle keeps the last three in `backups/` inside [its data folder](#where-phyle-keeps-things). Phyle removes older backups after the changed database reopens successfully. Choosing a different drive leaves previous backups in place.
+
+If a chosen drive is missing during an upgrade or downgrade, reconnect it and choose **Retry**, choose **Use local backup this time**, or **Cancel** to leave the database unchanged. Ordinary launches work with the drive disconnected.
+
+### Restore a backup
+
+Quit Phyle and run `phyle db recover` to open the recovery window. If Phyle cannot open your database, choose **Open recovery…** in the error window. Pick a backup by date and version, or **Browse…** to a previous folder. Keep the original backup filename so Phyle can check its contents. Review the destination and confirm the restore.
+
+You can also restore from a terminal, even if the database is damaged.
+
+```sh
+phyle db backups
+phyle db restore
+```
+
+Enter the number or path of the backup, then type `restore` to confirm. You can give the choice directly with `phyle db restore 1` or `phyle db restore /path/to/backup.db`. Use the actual filename shown by `phyle db backups`.
+
+Phyle preserves the previous database and its SQLite journals in a private `before-restore-…` folder beside `phyle.db`. It brings a copy of the backup up to this build’s database version. Reopen Phyle when recovery finishes. Old transfers appear in [the Log](#the-log) and never resume. Passwords stay in your keyring, so some connections may need a fresh sign-in.
+
+### Returning to an earlier build
+
+Rolling back a Nix generation leaves your data folder in place. Before 1.0, automatic rollback is best effort. V3, the version that added file favourites, is the earliest target. For Stable 0.1.1, follow [Switch back to Stable](../install/#switch-back-to-stable).
+
+After an upgrade from V3 or later, Phyle prepares one separate copy on clean exit for the database version you upgraded from. It includes later changes that the earlier version can store. This copy is separate from your backup limit. Fresh installs have no rollback copy until a qualifying upgrade.
+
+If an older build finds a matching copy, it backs up the newer database and asks before discarding any data. Cancelling keeps the newer database. If the copy is missing, stale or for another version, reopen the newer build and quit cleanly, or restore a compatible backup.
 
 ## Where Phyle keeps things
 
