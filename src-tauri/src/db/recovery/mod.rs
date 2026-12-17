@@ -44,3 +44,9 @@ pub(super) fn before_open(path: &Path) -> Sql<Option<PathBuf>> {
 pub(super) fn reopen(path: &Path) -> Sql<()> {
     files::verify(&files::read_only(path)?, migrate::CURRENT)
 }
+
+pub(super) fn after_open(path: &Path, backup: Option<&Path>) {
+    if let Some(saved) = backup {
+        backups::prune(path, saved, 3);
+    }
+}

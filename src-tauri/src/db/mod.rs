@@ -105,6 +105,7 @@ impl Db {
                 let check = recovery::reopen(&path);
                 check.map_err(|f| f.at(&path))?;
             }
+            recovery::after_open(&path, backup.as_deref());
             tags
         } else {
             tags::load(&conn).map_err(|f| f.at(&path))?

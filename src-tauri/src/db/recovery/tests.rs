@@ -28,6 +28,26 @@ impl Drop for Profile {
 }
 
 #[test]
+fn retention_only_removes_own_verified_files_after_success() {
+    let p = Profile::new();
+    let _db = p.open();
+    let source = p.raw();
+    let first = backups::before(&p.0, &source).unwrap();
+    let other = first.with_file_name("manual.db");
+    fs::write(&other, b"mine").unwrap();
+    source.execute("DELETE FROM bookmarks", []).unwrap();
+    let next = backups::before(&p.0, &source).unwrap();
+    assert!(first.exists());
+    backups::prune(&p.0, &next, 1);
+    assert!(!first.exists());
+    assert!(other.exists() && next.exists());
+    source.execute("DELETE FROM bookmark_groups", []).unwrap();
+    let last = backups::before(&p.0, &source).unwrap();
+    backups::prune(&p.0, &last, 0);
+    assert!(next.exists());
+}
+
+#[test]
 fn unversioned_settings_are_backed_up() {
     let p = Profile::new();
     p.raw()
@@ -37,12 +57,7 @@ fn unversioned_settings_are_backed_up() {
         )
         .unwrap();
     drop(p.open());
-    let file = fs::read_dir(backups::local(&p.0))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
+    let file = backups::list(&p.0).0.pop().unwrap().path;
     assert_eq!(
         fs::metadata(&file).unwrap().permissions().mode() & 0o777,
         0o600
