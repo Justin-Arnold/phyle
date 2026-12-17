@@ -23,6 +23,7 @@ import {
   type UndoHistory,
 } from '@/model/undo';
 import { SYNTHETIC_ROOT } from '@/sources';
+import { creationKinds, destination, type CreateKind } from './creation';
 import { useDialogs } from './dialogs';
 import { failureOf, useJobs, type JobEnding } from './jobs';
 import { useLibrary } from './library';
@@ -203,9 +204,23 @@ export const useOperations = defineStore('operations', () => {
   }
 
   /** Makes a new folder or empty file in the folder `pane` shows, asking for its name. */
-  async function create(pane: PaneStore, kind: 'folder' | 'file'): Promise<void> {
-    const folder = pane.location;
-    if (!canChange(folder) || refuseInArchive(folder, 'added')) {
+  async function create(pane: PaneStore, kind: CreateKind): Promise<void> {
+    const asked = { folder: pane.location };
+    if (!canChange(asked.folder) || refuseInArchive(asked.folder, 'added')) {
+      return;
+    }
+    if (!creationKinds(asked.folder).includes(kind)) {
+      notices.show('This location doesn’t support creating that kind of item.', 'error');
+      return;
+    }
+    let folder: string | null;
+    try {
+      folder = await destination(asked);
+    } catch (failure) {
+      notices.failed(`Couldn’t open ${quoted(asked.folder)}`, failure);
+      return;
+    }
+    if (!folder) {
       return;
     }
     const taken = new Set(pane.entries.map((item) => item.name));
