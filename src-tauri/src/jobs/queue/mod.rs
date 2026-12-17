@@ -667,9 +667,16 @@ impl Queue {
         Ok(board.entries[index].state(false))
     }
 
-    /// Waits up to `within` for what the journal was told to be written.
-    pub fn flush_journal(&self, within: Duration) {
-        self.shared.journal.flush(within);
+    /// A busy or failed shutdown leaves recovery to this build on restart.
+    pub fn finish_journal(&self, within: Duration) -> bool {
+        self.halt();
+        let settled = self
+            .shared
+            .lock()
+            .entries
+            .iter()
+            .all(|entry| entry.status.is_finished() || entry.status == JobStatus::Paused);
+        self.shared.journal.finish(within) && settled
     }
 
     /// The job `id`, without its outcome.

@@ -94,8 +94,8 @@ pub trait Journal: Send + Sync + 'static {
     /// it couldn't be. Blocks, so the queue calls it off the async threads.
     fn write(&self, note: Note) -> bool;
 
-    /// Waits up to `within` for every note sent so far to be written.
-    fn flush(&self, within: Duration);
+    /// Drain and close the writer on exit. Never publish a copy after a failed write.
+    fn finish(&self, within: Duration) -> bool;
 }
 
 /// A journal that writes nothing, for a store whose writer couldn't open.
@@ -108,13 +108,15 @@ impl Journal for NoJournal {
         false
     }
 
-    fn flush(&self, _within: Duration) {}
+    fn finish(&self, _within: Duration) -> bool {
+        false
+    }
 }
 
 enum Message {
     Note(Note),
     Write(Note, SyncSender<bool>),
-    Flush(SyncSender<()>),
+    Finish(SyncSender<bool>),
 }
 
 /// The payload of [`crate::events::TAGS_MOVED`]: tags moved with items a
@@ -155,11 +157,10 @@ impl Journal for DbJournal {
         written.recv().unwrap_or(false)
     }
 
-    fn flush(&self, within: Duration) {
+    fn finish(&self, within: Duration) -> bool {
         let (done, flushed) = mpsc::sync_channel(1);
-        if self.sender.send(Message::Flush(done)).is_ok() {
-            let _ = flushed.recv_timeout(within);
-        }
+        self.sender.send(Message::Finish(done)).is_ok()
+            && flushed.recv_timeout(within).unwrap_or(false)
     }
 }
 
@@ -170,7 +171,8 @@ struct Waiting {
     notes: Vec<Note>,
     /// Whose writes wait on the next commit.
     acks: Vec<SyncSender<bool>>,
-    flushes: Vec<SyncSender<()>>,
+    finish: Option<SyncSender<bool>>,
+    failed: bool,
     /// Each job's latest progress not yet written.
     progress: HashMap<String, Value>,
     /// When the first note that can wait came.
@@ -196,7 +198,7 @@ impl Waiting {
                 self.notes.push(note);
                 self.acks.push(ack);
             }
-            Message::Flush(done) => self.flushes.push(done),
+            Message::Finish(done) => self.finish = Some(done),
         }
     }
 
@@ -204,7 +206,7 @@ impl Waiting {
     /// long enough.
     fn due(&self) -> bool {
         !self.acks.is_empty()
-            || !self.flushes.is_empty()
+            || self.finish.is_some()
             || self.since.is_some_and(|since| since.elapsed() >= GROUP_FOR)
     }
 }
@@ -227,7 +229,7 @@ fn serve(mut writer: JournalWriter, receiver: Receiver<Message>, tags_moved: imp
             waiting.take(message);
         }
 
-        let flushing = !waiting.flushes.is_empty() || !open;
+        let flushing = waiting.finish.is_some() || !open;
         let progress_due = waiting.progress.keys().any(|id| {
             progress_written
                 .get(id)
@@ -240,8 +242,11 @@ fn serve(mut writer: JournalWriter, receiver: Receiver<Message>, tags_moved: imp
                 tags_moved();
             }
         }
-        if !open {
-            let _ = writer.checkpoint();
+        if flushing {
+            drop(writer);
+            if let Some(done) = waiting.finish.take() {
+                let _ = done.send(!waiting.failed);
+            }
             return;
         }
         if checkpointed.elapsed() >= CHECKPOINT_EVERY {
@@ -305,9 +310,7 @@ fn commit(
     for ack in waiting.acks.drain(..) {
         let _ = ack.send(result.is_ok());
     }
-    for done in waiting.flushes.drain(..) {
-        let _ = done.send(());
-    }
+    waiting.failed |= result.is_err();
     // A finished job's progress is never written again.
     progress_written.retain(|id, _| !notes.iter().any(|note| finishes(note, id)));
 }

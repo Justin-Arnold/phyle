@@ -185,7 +185,9 @@ impl Journal for Noted {
         true
     }
 
-    fn flush(&self, _within: Duration) {}
+    fn finish(&self, _within: Duration) -> bool {
+        true
+    }
 }
 
 impl Noted {

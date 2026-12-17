@@ -178,7 +178,19 @@ fn a_row_written_is_in_the_store_when_the_write_returns() {
 }
 
 #[test]
-fn notes_are_written_by_a_flush_and_a_finished_job_keeps_its_last_progress() {
+fn shutdown_reports_a_failed_journal_write() {
+    let scratch = Scratch::new("journal-failed");
+    let (_store, journal) = journal_in(&scratch);
+    rusqlite::Connection::open(scratch.join("phyle.db"))
+        .unwrap()
+        .execute_batch("DROP TABLE journal_items;")
+        .unwrap();
+    assert!(!journal.write(Note::Begin(copy_row("copy-1", "/a"))));
+    assert!(!journal.finish(Duration::from_secs(5)));
+}
+
+#[test]
+fn shutdown_writes_notes_and_a_finished_job_keeps_its_last_progress() {
     let scratch = Scratch::new("journal-notes");
     let (store, journal) = journal_in(&scratch);
     assert!(journal.write(Note::Begin(copy_row("copy-1", "/a"))));
@@ -199,7 +211,7 @@ fn notes_are_written_by_a_flush_and_a_finished_job_keeps_its_last_progress() {
         status: JobStatus::Completed,
         error: None,
     });
-    journal.flush(Duration::from_secs(5));
+    assert!(journal.finish(Duration::from_secs(5)));
 
     let entry = &store.journal_summaries(1).expect("list")[0];
     assert_eq!(entry.status, "completed");

@@ -247,8 +247,15 @@ fn configure(conn: &Connection) -> Sql<()> {
 /// Moves every commit in the write-ahead log into the file and truncates
 /// the log to nothing.
 fn checkpoint_truncate(conn: &Connection) -> Sql<()> {
-    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
-        .ctx("Unable to write the app store's log into it")
+    let busy: i64 = conn
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+        .ctx("Unable to write the app store's log into it")?;
+    if busy != 0 {
+        return Err(query::Fault::Store(
+            "The database still has pending writes.".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// How long it has been since the Unix epoch; zero if the clock is earlier.

@@ -174,7 +174,7 @@ pub fn run() {
                 // Exiting skips destructors, so what the journal holds and
                 // the log are written into the file here.
                 if let Some(queue) = app.try_state::<Queue>() {
-                    queue.flush_journal(JOURNAL_FLUSH);
+                    let _ = queue.finish_journal(JOURNAL_FLUSH);
                 }
                 if let Some(db) = app.try_state::<Db>() {
                     let _ = db.checkpoint();
