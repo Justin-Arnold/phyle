@@ -115,6 +115,7 @@ mod tests {
         CheckedPath {
             path: row.path,
             stamp: row.stamp,
+            keep: None,
         }
     }
 

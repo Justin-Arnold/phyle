@@ -180,6 +180,11 @@ impl JobRequest {
                 .iter()
                 .chain(c.destination.iter())
                 .map(|p| p.path.clone())
+                .chain(
+                    c.items
+                        .iter()
+                        .filter_map(|p| p.keep.as_ref().map(|keep| keep.path.clone())),
+                )
                 .collect(),
             Self::Restore(restore) => restore.paths.clone(),
             Self::Sync(sync) => {

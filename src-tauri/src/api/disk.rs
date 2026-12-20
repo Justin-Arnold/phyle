@@ -1,6 +1,7 @@
 //! Session-scoped disk scans. Only the experimental build may start them.
 use crate::db::ItemPhase;
 use crate::disk::cleanup::{self, CheckedPath, Cleanup, CleanupAction};
+use crate::disk::duplicates::{self, Comparisons, DuplicateReport};
 use crate::error::{Error, ErrorKind, Result};
 use crate::jobs::Queue;
 use crate::{
@@ -8,6 +9,47 @@ use crate::{
     jobs, paths,
 };
 use tauri::State;
+
+#[tauri::command]
+#[specta::specta]
+pub async fn disk_compare(
+    id: String,
+    folders: Vec<String>,
+    libraries: Vec<String>,
+    comparisons: State<'_, Comparisons>,
+) -> Result<DuplicateReport> {
+    if !crate::identity::DISK {
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            "Duplicate Finder requires Phyle Disk.",
+        ));
+    }
+    let progress = comparisons.progress.begin(id.clone());
+    *comparisons.report.lock().unwrap() = None;
+    let report = jobs::blocking(move || duplicates::search(folders, libraries, &progress)).await?;
+    *comparisons.report.lock().unwrap() = Some((id.clone(), report));
+    comparisons.page(&id, 0)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn disk_compare_progress(
+    id: String,
+    stop: bool,
+    comparisons: State<'_, Comparisons>,
+) -> Result<u64> {
+    Ok(comparisons.progress.progress(&id, stop))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn disk_matches(
+    id: String,
+    offset: usize,
+    comparisons: State<'_, Comparisons>,
+) -> Result<DuplicateReport> {
+    comparisons.page(&id, offset)
+}
 
 #[tauri::command]
 #[specta::specta]

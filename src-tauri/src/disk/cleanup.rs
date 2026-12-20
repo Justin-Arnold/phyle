@@ -24,6 +24,14 @@ pub enum CleanupAction {
 pub struct CheckedPath {
     pub path: String,
     pub stamp: String,
+    #[serde(default)]
+    pub keep: Option<RetainedCopy>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct RetainedCopy {
+    pub path: String,
+    pub stamp: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, specta::Type)]
@@ -54,6 +62,7 @@ pub fn destination(path: &Path) -> Result<CheckedPath> {
             .into_string()
             .map_err(|_| invalid("Unreadable destination name."))?,
         stamp: hex(&hash.finalize()),
+        keep: None,
     })
 }
 
@@ -75,6 +84,18 @@ impl Cleanup {
             })
         {
             return Err(invalid("Review overlapping or invalid cleanup paths."));
+        }
+        for keep in self.items.iter().filter_map(|item| item.keep.as_ref()) {
+            let saved = Path::new(&keep.path);
+            if !saved.is_absolute()
+                || paths
+                    .iter()
+                    .any(|p| saved.starts_with(p) || p.starts_with(saved))
+            {
+                return Err(
+                    invalid("The selection would affect a copy marked to keep.").at(&keep.path)
+                );
+            }
         }
         if let Some(dir) = &self.destination {
             let folder = Path::new(&dir.path);
@@ -112,6 +133,9 @@ impl Cleanup {
             return Err(
                 invalid("The item or its drive changed. Scan again to review it.").at(&item.path),
             );
+        }
+        if let Some(keep) = &item.keep {
+            super::duplicates::verify(item, keep)?;
         }
         if let Some(dir) = &self.destination {
             if destination(Path::new(&dir.path))? != *dir {
@@ -152,6 +176,7 @@ mod tests {
         let item = CheckedPath {
             path: row.path,
             stamp: row.stamp,
+            keep: None,
         };
         let mut batch = Cleanup {
             action: CleanupAction::Move,
@@ -181,6 +206,7 @@ mod tests {
         let items = ["/tmp/a/b", "/tmp/a"].map(|path| CheckedPath {
             path: path.into(),
             stamp: String::new(),
+            keep: None,
         });
         assert!(Cleanup {
             action: CleanupAction::Trash,

@@ -568,6 +568,7 @@ mod tests {
             items: vec![cleanup::CheckedPath {
                 path: before.path,
                 stamp: before.stamp,
+                keep: None,
             }],
         };
         assert!(action.check(&action.items[0]).is_err());

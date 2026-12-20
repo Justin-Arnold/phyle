@@ -13,6 +13,43 @@ use std::sync::atomic::Ordering;
 
 type Hash = [u8; 32];
 
+/// Independent from the Explorer so comparing never replaces its scan.
+#[derive(Default)]
+pub struct Comparisons {
+    pub progress: super::Scans,
+    pub report: std::sync::Mutex<Option<(String, DuplicateReport)>>,
+}
+
+impl Comparisons {
+    pub fn page(&self, id: &str, offset: usize) -> Result<DuplicateReport> {
+        let guard = self.report.lock().unwrap();
+        let (_, report) = guard
+            .as_ref()
+            .filter(|(key, _)| key == id)
+            .ok_or_else(super::expired)?;
+        Ok(DuplicateReport {
+            total: report.total,
+            groups: report
+                .groups
+                .iter()
+                .skip(offset)
+                .take(100)
+                .cloned()
+                .collect(),
+            overlaps: if offset == 0 {
+                report.overlaps.clone()
+            } else {
+                vec![]
+            },
+            skipped: if offset == 0 {
+                report.skipped.clone()
+            } else {
+                vec![]
+            },
+        })
+    }
+}
+
 #[derive(Clone, Serialize, specta::Type)]
 pub struct DuplicateCopy {
     pub item: Row,
@@ -303,10 +340,88 @@ pub fn search(
     })
 }
 
+/// Reopen both copies, including every member of a folder, on the
+/// originally reviewed mounts. Names below the two roots must agree.
+pub(super) fn verify(
+    item: &super::cleanup::CheckedPath,
+    keep: &super::cleanup::RetainedCopy,
+) -> Result<()> {
+    let progress = Progress::default();
+    let left = scan(Path::new(&item.path), &progress)?;
+    let right = scan(Path::new(&keep.path), &progress)?;
+    let a = left.row(0);
+    let b = right.row(0);
+    if a.path != item.path
+        || b.path != keep.path
+        || a.stamp != item.stamp
+        || b.stamp != keep.stamp
+        || a.skipped != 0
+        || b.skipped != 0
+        || left.0.len() != right.0.len()
+        || a.files == 0
+    {
+        return Err(changed());
+    }
+    let volumes = Volumes::read()?;
+    for (x, y) in left.0.iter().zip(&right.0) {
+        if x.link
+            || y.link
+            || x.mount
+            || y.mount
+            || x.folder != y.folder
+            || x.path.strip_prefix(&left.0[0].path).ok()
+                != y.path.strip_prefix(&right.0[0].path).ok()
+        {
+            return Err(changed());
+        }
+        if !x.folder {
+            let (hx, dx, ix, _) = hash_file(&x.path, x.stamp, &volumes, &progress)?;
+            let (hy, dy, iy, _) = hash_file(&y.path, y.stamp, &volumes, &progress)?;
+            if hx != hy || (dx, ix) == (dy, iy) {
+                return Err(changed());
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::backend::scratch::Scratch;
+    #[test]
+    fn refuses_a_lost_keeper_and_a_selection_that_contains_it() {
+        use super::super::cleanup::{CheckedPath, Cleanup, CleanupAction, RetainedCopy};
+        let d = Scratch::new("retain");
+        fs::create_dir(d.join("backup")).unwrap();
+        fs::write(d.join("backup/a"), "a").unwrap();
+        fs::write(d.join("candidate"), "a").unwrap();
+        let source = super::super::inspect(&d.join("candidate")).unwrap();
+        let saved = super::super::inspect(&d.join("backup/a")).unwrap();
+        let entry = CheckedPath {
+            path: source.path,
+            stamp: source.stamp,
+            keep: Some(RetainedCopy {
+                path: saved.path,
+                stamp: saved.stamp,
+            }),
+        };
+        let mut batch = Cleanup {
+            action: CleanupAction::Trash,
+            destination: None,
+            items: vec![entry.clone()],
+        };
+        batch.check(&entry).unwrap();
+        batch.items.push(CheckedPath {
+            path: d.join("backup").to_string_lossy().into_owned(),
+            stamp: String::new(),
+            keep: None,
+        });
+        assert!(batch.validate().is_err());
+        fs::rename(d.join("backup"), d.join("offline")).unwrap();
+        assert!(batch.check(&entry).is_err());
+        assert!(d.join("candidate").exists());
+    }
     #[test]
     fn recognizes_identical_trees_and_distinguishes_rearranged_files() {
         let d = Scratch::new("duplicates");

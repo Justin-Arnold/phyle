@@ -23,9 +23,12 @@ export const commands = {
 	diskProgress: (id: string, stop: boolean, options?: InvokeOptions) => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("disk_progress", { id, stop }, options)),
 	diskPage: (id: string, folder: number, rank: boolean, logical: boolean, hidden: boolean, offset: number, options?: InvokeOptions) => typedError<DiskPage_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_page", { id, folder, rank, logical, hidden, offset }, options)),
 	diskInspect: (path: string, options?: InvokeOptions) => typedError<DiskRow_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_inspect", { path }, options)),
-	diskDestination: (path: string, options?: InvokeOptions) => typedError<CheckedPath, CommandError_Serialize>(__TAURI_INVOKE("disk_destination", { path }, options)),
+	diskDestination: (path: string, options?: InvokeOptions) => typedError<CheckedPath_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_destination", { path }, options)),
 	diskReview: (batch: Cleanup_Deserialize | null, jobId: string | null, options?: InvokeOptions) => typedError<CleanupReview_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_review", { batch, jobId }, options)),
 	diskResume: (jobId: string, approved: string[], options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("disk_resume", { jobId, approved }, options)),
+	diskCompare: (id: string, folders: string[], libraries: string[], options?: InvokeOptions) => typedError<DuplicateReport_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_compare", { id, folders, libraries }, options)),
+	diskMatches: (id: string, offset: number, options?: InvokeOptions) => typedError<DuplicateReport_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_matches", { id, offset }, options)),
+	diskCompareProgress: (id: string, stop: boolean, options?: InvokeOptions) => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("disk_compare_progress", { id, stop }, options)),
 	folderCreate: (path: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("folder_create", { path, sudoPassword }, options)),
 	fileCreate: (path: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("file_create", { path, sudoPassword }, options)),
 	entryExists: (path: string, options?: InvokeOptions) => typedError<boolean, CommandError_Serialize>(__TAURI_INVOKE("entry_exists", { path }, options)),
@@ -386,9 +389,18 @@ export type Category_Deserialize = "directory" | "folder" | "archive" | "image" 
 /**  The group the UI files a hit under, and filters by. */
 export type Category_Serialize = "directory" | "archive" | "image" | "video" | "audio" | "config" | "code" | "spreadsheet" | "presentation" | "document" | "file";
 
-export type CheckedPath = {
+export type CheckedPath = CheckedPath_Serialize | CheckedPath_Deserialize;
+
+export type CheckedPath_Deserialize = {
 	path: string,
 	stamp: string,
+	keep?: RetainedCopy | null,
+};
+
+export type CheckedPath_Serialize = {
+	path: string,
+	stamp: string,
+	keep: RetainedCopy | null,
 };
 
 /**  One file's checksum. */
@@ -433,14 +445,14 @@ export type CleanupReview_Serialize = {
 
 export type Cleanup_Deserialize = {
 	action: CleanupAction,
-	destination?: CheckedPath | null,
-	items: CheckedPath[],
+	destination?: CheckedPath_Deserialize | null,
+	items: CheckedPath_Deserialize[],
 };
 
 export type Cleanup_Serialize = {
 	action: CleanupAction,
-	destination: CheckedPath | null,
-	items: CheckedPath[],
+	destination: CheckedPath_Serialize | null,
+	items: CheckedPath_Serialize[],
 };
 
 /**  Files found on the clipboard. */
@@ -681,6 +693,50 @@ export type Drive_Serialize = {
 	needsUnlock: boolean,
 	capabilities: RemoteCaps | null,
 	health: RemoteHealth_Serialize | null,
+};
+
+export type DuplicateCopy = DuplicateCopy_Serialize | DuplicateCopy_Deserialize;
+
+export type DuplicateCopy_Deserialize = {
+	item: DiskRow_Deserialize,
+	library: boolean,
+	modified: number,
+	drive: string,
+	identity: string,
+};
+
+export type DuplicateCopy_Serialize = {
+	item: DiskRow_Serialize,
+	library: boolean,
+	modified: number,
+	drive: string,
+	identity: string,
+};
+
+export type DuplicateGroup = DuplicateGroup_Serialize | DuplicateGroup_Deserialize;
+
+export type DuplicateGroup_Deserialize = {
+	copies: DuplicateCopy_Deserialize[],
+};
+
+export type DuplicateGroup_Serialize = {
+	copies: DuplicateCopy_Serialize[],
+};
+
+export type DuplicateReport = DuplicateReport_Serialize | DuplicateReport_Deserialize;
+
+export type DuplicateReport_Deserialize = {
+	groups: DuplicateGroup_Deserialize[],
+	overlaps: FolderOverlap[],
+	skipped: string[],
+	total: number,
+};
+
+export type DuplicateReport_Serialize = {
+	groups: DuplicateGroup_Serialize[],
+	overlaps: FolderOverlap[],
+	skipped: string[],
+	total: number,
 };
 
 /**  The payload of [`events::EDIT_SYNC_DONE`]. */
@@ -967,6 +1023,14 @@ export type FileType_Serialize = {
 /**  The payload of [`events::WATCH_CHANGED`]. */
 export type FolderChanged = {
 	path: string,
+};
+
+export type FolderOverlap = {
+	left: string,
+	right: string,
+	common: ([string, string])[],
+	unique: string[],
+	incomplete: boolean,
 };
 
 export type FolderSync = FolderSync_Serialize | FolderSync_Deserialize;
@@ -2103,6 +2167,11 @@ export type Renamed_Serialize = {
 
 export type Restore = {
 	paths: string[],
+};
+
+export type RetainedCopy = {
+	path: string,
+	stamp: string,
 };
 
 /**  Read, write and execute bits for one class of user. */
