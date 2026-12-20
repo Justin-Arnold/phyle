@@ -15,6 +15,8 @@ import CreateArchiveDialog from './CreateArchiveDialog.vue';
 import DialogHost from './DialogHost.vue';
 import JobStrip from './JobStrip.vue';
 import PreviewPanel from './preview/PreviewPanel.vue';
+import { useSurface } from '@/stores/surface';
+import ToolsSection from './sidebar/ToolsSection.vue';
 import PaneView from './PaneView.vue';
 import SearchDialog from './SearchDialog.vue';
 import ShortcutsDialog from './ShortcutsDialog.vue';
@@ -290,6 +292,48 @@ describe('custom tools and the terminal', () => {
     expect(menuItem('Shrink PDF')).toBeNull();
     menuItem('Word count')?.click();
     await expect.poll(() => backend.callsOf('launch_tool')).toEqual([{ request: { command: 'wc', input: 'selection', paths: [`${HOME}/report.txt`], cwd: HOME } }]);
+  });
+
+  it('keeps sidebar tools in order and never launches against a hidden selection', async () => {
+    const base = { enabled: true, command: 'echo', appliesTo: 'both' as const, extensions: [] };
+    useSettings().update({ customTools: [
+      { ...base, id: 'first', name: 'PDF only', extensions: ['pdf'] },
+      { ...base, id: 'second', name: 'Folder tool', input: 'folder' },
+      { ...base, id: 'third', name: 'Standalone', input: 'none', workingDirectory: '~/src' },
+    ] });
+    usePane('left').focusPath(`${HOME}/report.txt`);
+    const root = document.querySelector<HTMLElement>('[data-test-root]')!;
+    const stop = mount(ToolsSection, {}, root);
+    try {
+      await nextTick();
+      expect(button('PDF only')!.disabled).toBe(true);
+      button('Folder tool')!.click();
+      button('Standalone')!.click();
+      await expect.poll(() => backend.callsOf('launch_tool')).toEqual([
+        { request: { command: 'echo', input: 'folder', paths: [], cwd: HOME } },
+        { request: { command: 'echo', input: 'none', paths: [], cwd: '~/src' } },
+      ]);
+      useSurface().showDisk();
+      await nextTick();
+      expect(button('Folder tool')!.disabled).toBe(true);
+      expect(button('Standalone')!.disabled).toBe(true);
+    } finally { stop(); }
+  });
+
+  it('shows folder commands only on the background', async () => {
+    const base = { enabled: true, command: 'echo', appliesTo: 'both' as const, extensions: [] };
+    useSettings().update({ customTools: [
+      { ...base, id: 'a', name: 'Here', input: 'folder' },
+      { ...base, id: 'b', name: 'Selection only' },
+      { ...base, id: 'c', name: 'Standalone', input: 'none' },
+    ] });
+    const box = list()!.getBoundingClientRect();
+    list()!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: box.left + 8, clientY: box.bottom - 5 }));
+    await expect.poll(menu).not.toBeNull();
+    menuItem('Tools')?.click();
+    await expect.poll(() => menuItem('Here')).not.toBeNull();
+    expect(menuItem('Selection only')).toBeNull();
+    expect(menuItem('Standalone')).toBeNull();
   });
 
   it('opens a terminal in the pane’s folder with Ctrl+`', async () => {

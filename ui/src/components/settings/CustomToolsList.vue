@@ -1,6 +1,7 @@
 <script setup vapor lang="ts">
 import { computed, nextTick } from 'vue';
 import { MAX_CUSTOM_TOOLS, type CustomTool } from '@/model/settings';
+import { diskBuild } from '@/stores/surface';
 import { useSettings } from '@/stores/settings';
 import CustomToolEditor from './CustomToolEditor.vue';
 
@@ -55,7 +56,7 @@ async function remove(id: string): Promise<void> {
           Custom tools
         </h4>
         <p class="mt-0.5 text-xs text-fg-muted">
-          Commands to run on the selection from the file menu, up to {{ MAX_CUSTOM_TOOLS }}.
+          {{ diskBuild ? 'Commands available in Files from the Tools sidebar and applicable menus.' : 'Commands to run on the selection from the file menu.' }} Up to {{ MAX_CUSTOM_TOOLS }}.
         </p>
       </div>
       <button
