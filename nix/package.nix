@@ -111,6 +111,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
     if disk then
       ''
         mv "$out/bin/phyle" "$out/bin/phyle-disk"
+        mkdir -p "$out/share/phyle-disk"
+        touch "$out/share/phyle-disk/activity-v1"
         # Only the normal application can register for opening folders.
         unlink "$out/share/dbus-1/services/org.freedesktop.FileManager1.service"
         unlink "$out/share/metainfo/xyz.lab118.phyle.metainfo.xml"

@@ -357,7 +357,7 @@ pub fn inventory() -> Result<AppInventory> {
         } else {
             BTreeMap::new()
         };
-    evidence(&mut apps, &opened, &BTreeMap::new());
+    evidence(&mut apps, &opened, &super::activity::records());
     apps.sort_by_cached_key(|a| a.name.to_lowercase());
     Ok(AppInventory {
         apps,

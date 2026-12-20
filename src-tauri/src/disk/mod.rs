@@ -14,6 +14,7 @@ use crate::drives::mountinfo::Mount;
 use crate::error::{Error, ErrorKind, Result};
 use crate::paths;
 
+pub mod activity;
 pub mod applications;
 pub mod cleanup;
 pub mod duplicates;

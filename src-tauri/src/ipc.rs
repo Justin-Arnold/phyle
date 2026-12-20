@@ -30,6 +30,7 @@ pub fn builder() -> Builder<Wry> {
             api::disk::disk_compare,
             api::disk::disk_matches,
             api::disk::disk_junk,
+            api::disk::disk_tracking,
             api::disk::disk_apps,
             api::disk::disk_uninstall,
             api::disk::disk_flatpak,

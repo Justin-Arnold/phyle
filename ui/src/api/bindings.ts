@@ -29,6 +29,7 @@ export const commands = {
 	diskCompare: (id: string, folders: string[], libraries: string[], options?: InvokeOptions) => typedError<DuplicateReport_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_compare", { id, folders, libraries }, options)),
 	diskMatches: (id: string, offset: number, options?: InvokeOptions) => typedError<DuplicateReport_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_matches", { id, offset }, options)),
 	diskJunk: (id: string, folder: number, offset: number, options?: InvokeOptions) => typedError<JunkPage_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_junk", { id, folder, offset }, options)),
+	diskTracking: (action: string, options?: InvokeOptions) => typedError<Tracking, CommandError_Serialize>(__TAURI_INVOKE("disk_tracking", { action }, options)),
 	diskApps: (options?: InvokeOptions) => typedError<AppInventory_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_apps", undefined, options)),
 	diskUninstall: (stamp: string, options?: InvokeOptions) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("disk_uninstall", { stamp }, options)),
 	diskFlatpak: (stamp: string, languages: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("disk_flatpak", { stamp, languages }, options)),
@@ -2527,6 +2528,15 @@ export type TagShift = {
  *  job moved, so the UI reads them again.
  */
 export type TagsMoved = null;
+
+export type Tracking = {
+	enabled: boolean,
+	paused: boolean,
+	running: boolean,
+	supported: boolean,
+	installed: boolean,
+	records: number,
+};
 
 /**  Items to copy or move. */
 export type Transfer = Transfer_Serialize | Transfer_Deserialize;

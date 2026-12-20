@@ -12,6 +12,12 @@ use tauri::State;
 
 #[tauri::command]
 #[specta::specta]
+pub async fn disk_tracking(action: String) -> Result<disk::activity::Tracking> {
+    jobs::blocking(move || disk::activity::control(&action)).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn disk_apps() -> Result<disk::applications::AppInventory> {
     jobs::blocking(disk::applications::inventory).await
 }
