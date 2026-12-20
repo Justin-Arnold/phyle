@@ -618,6 +618,7 @@ fn the_counting_phase_is_sent() {
 #[test]
 fn finished_jobs_beyond_the_keep_are_forgotten_oldest_first() {
     let h = harness();
+    h.gates.partial.lock().unwrap().insert("p0/1".into());
     h.queue.restore(vec![stored(
         "copy-old",
         Some(r#"{"v":1,"kind":"copy"}"#),
@@ -635,6 +636,11 @@ fn finished_jobs_beyond_the_keep_are_forgotten_oldest_first() {
     }
 
     assert!(h.queue.state(&ids[0]).is_none());
+    assert!(h
+        .noted
+        .of(&ids[0])
+        .iter()
+        .any(|note| matches!(note, Note::Dismissed { .. })));
     assert!(h.queue.state(&ids[1]).is_none());
     assert!(h.queue.state(&ids[2]).is_some());
     // The interrupted job is older, but stays.

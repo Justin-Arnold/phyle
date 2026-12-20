@@ -9,7 +9,7 @@ use rusqlite::Connection;
 use super::{count_rows, fresh, job, raw, reopen, status_of, user_version, write_job, Scratch};
 use crate::db::journal::KEPT_FINISHED;
 use crate::db::migrate::UPGRADES;
-use crate::db::{Db, ItemPhase, ItemRow, JournalKind, LogLine};
+use crate::db::{Db, ItemPhase, ItemRow, JobFollowUp, JournalKind, LogLine};
 use crate::error::{Error, ErrorKind};
 
 fn line(label: &str) -> LogLine {
@@ -99,14 +99,22 @@ fn finishing_a_job_forgets_its_items_and_a_retry_writes_them_again() {
     let mut writer = store.journal_writer().expect("writer");
 
     writer
-        .write(|batch| batch.set_status("copy-retry", "failed", Some("Disk full"), 300))
+        .write(|batch| {
+            batch.set_status(
+                "copy-retry",
+                "failed",
+                Some("Disk full"),
+                JobFollowUp::Retry,
+                300,
+            )
+        })
         .expect("fail the job");
     assert_eq!(item_count(&store, "copy-retry"), 0);
     assert_eq!(finished_at(&store, "copy-retry"), Some(300));
 
     writer
         .write(|batch| {
-            batch.set_status("copy-retry", "queued", None, 400)?;
+            batch.set_status("copy-retry", "queued", None, JobFollowUp::None, 400)?;
             batch.add_items(
                 "copy-retry",
                 &[ItemRow {
@@ -189,14 +197,14 @@ fn pruning_keeps_the_newest_finished_and_every_undismissed_interrupted_job() {
             for index in 0..KEPT_FINISHED + 5 {
                 let id = format!("copy-{index}");
                 batch.insert_job(&job(&id))?;
-                batch.set_status(&id, "completed", None, 1_000 + index)?;
+                batch.set_status(&id, "completed", None, JobFollowUp::None, 1_000 + index)?;
             }
             Ok(())
         })
         .expect("write many finished jobs");
     writer
         .write(|batch| batch.insert_job(&job("copy-last")))
-        .expect("write once more, which prunes");
+        .expect("queue another job");
 
     assert_eq!(
         count_rows(&store, "journal"),

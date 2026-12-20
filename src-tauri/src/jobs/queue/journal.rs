@@ -24,7 +24,9 @@ use super::request::{
 };
 use super::JobStatus;
 use crate::copier::Symlinks;
-use crate::db::{Batch, ItemPhase, ItemRow, JobRow, JournalWriter, StoredItem, StoredJob};
+use crate::db::{
+    Batch, ItemPhase, ItemRow, JobFollowUp, JobRow, JournalWriter, StoredItem, StoredJob,
+};
 use crate::error::Result;
 use crate::jobs::Positions;
 use crate::transfer::{BatchItem, Disposal};
@@ -46,6 +48,7 @@ pub enum Note {
         id: String,
         status: JobStatus,
         error: Option<String>,
+        follow_up: JobFollowUp,
     },
     /// A job got further.
     Progress { id: String, progress: Value },
@@ -322,12 +325,15 @@ fn finishes(note: &Note, job: &str) -> bool {
 fn write_note(batch: &Batch<'_>, note: &Note, at: i64) -> Result<()> {
     match note {
         Note::Begin(row) => batch.insert_job(row),
-        Note::Status { id, status, error } => {
-            batch.set_status(id, status.word(), error.as_deref(), at)
-        }
+        Note::Status {
+            id,
+            status,
+            error,
+            follow_up,
+        } => batch.set_status(id, status.word(), error.as_deref(), *follow_up, at),
         Note::Progress { id, progress } => batch.set_progress(id, progress, at),
         Note::Requeued { id, items } => {
-            batch.set_status(id, JobStatus::Queued.word(), None, at)?;
+            batch.set_status(id, JobStatus::Queued.word(), None, JobFollowUp::None, at)?;
             batch.add_items(id, items)
         }
         Note::Dismissed { id } => batch.dismiss(id, at),

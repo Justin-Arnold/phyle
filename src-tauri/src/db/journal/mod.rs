@@ -16,11 +16,18 @@ use super::query::{query_all, with_tx, Context, Fault, Record, Sql};
 use super::{now_millis, Db};
 use crate::error::Result;
 
-pub use writer::{Batch, ItemPhase, ItemRow, JobRow, JournalWriter};
+pub use writer::{Batch, ItemPhase, ItemRow, JobFollowUp, JobRow, JournalWriter};
 
-/// How many finished entries are kept; older ones are pruned. Interrupted
-/// jobs not yet dismissed are kept besides.
+/// How many entries to keep in addition to those the queue still needs.
 pub(super) const KEPT_FINISHED: i64 = 200;
+
+// Only history can go. For a failed job, dismissed_at records when the
+// queue no longer offers either retry. Quick actions never have a retry.
+const CLEARABLE: &str = "finished_at IS NOT NULL AND (
+    kind = 'log' OR status = 'completed'
+    OR (status IN ('failed', 'interrupted') AND dismissed_at IS NOT NULL)
+    OR status = 'cancelled'
+)";
 
 const READING: &str = "Unable to read the operation journal";
 const WRITING: &str = "Unable to update the operation journal";
@@ -283,23 +290,31 @@ pub(super) fn reconcile(conn: &Connection) -> Sql<()> {
             [],
         )
         .ctx(RECONCILING)?;
+        // Failed jobs, unlike interruptions, cannot be retried after a restart.
+        tx.execute(
+            "UPDATE journal SET dismissed_at = ?1
+             WHERE kind = 'job' AND status = 'failed' AND dismissed_at IS NULL",
+            [now_millis()],
+        )
+        .ctx(RECONCILING)?;
         prune(tx)
     })
 }
 
-/// Keeps only the newest finished entries, besides interrupted jobs not yet
-/// dismissed. Unfinished ones are never pruned. A job's items go with it.
 fn prune(conn: &Connection) -> Sql<()> {
+    trim(conn, KEPT_FINISHED).ctx("Unable to prune the operation journal")
+}
+
+fn trim(conn: &Connection, keep: i64) -> rusqlite::Result<()> {
     conn.execute(
-        "DELETE FROM journal WHERE id IN (
-           SELECT id FROM journal
-           WHERE finished_at IS NOT NULL
-             AND NOT (status = 'interrupted' AND dismissed_at IS NULL)
-           ORDER BY finished_at DESC, updated_at DESC, id DESC
-           LIMIT -1 OFFSET ?1
-         )",
-        [KEPT_FINISHED],
-    )
-    .ctx("Unable to prune the operation journal")?;
+        &format!(
+            "DELETE FROM journal WHERE id IN (
+               SELECT id FROM journal WHERE {CLEARABLE}
+               ORDER BY finished_at DESC, updated_at DESC, id DESC
+               LIMIT -1 OFFSET ?1
+             )"
+        ),
+        [keep],
+    )?;
     Ok(())
 }

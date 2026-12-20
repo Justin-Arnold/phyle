@@ -199,6 +199,7 @@ fn shutdown_writes_notes_and_a_finished_job_keeps_its_last_progress() {
         id: "copy-1".into(),
         status: JobStatus::Running,
         error: None,
+        follow_up: JobFollowUp::None,
     });
     for done in 1..=50_u64 {
         journal.note(Note::Progress {
@@ -210,6 +211,7 @@ fn shutdown_writes_notes_and_a_finished_job_keeps_its_last_progress() {
         id: "copy-1".into(),
         status: JobStatus::Completed,
         error: None,
+        follow_up: JobFollowUp::None,
     });
     assert!(journal.finish(Duration::from_secs(5)));
 
@@ -229,6 +231,7 @@ fn a_note_that_cant_wait_is_written_within_a_moment_without_a_flush() {
         id: "copy-1".into(),
         status: JobStatus::Paused,
         error: None,
+        follow_up: JobFollowUp::None,
     });
 
     let deadline = std::time::Instant::now() + Duration::from_secs(5);

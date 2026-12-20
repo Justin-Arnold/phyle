@@ -40,8 +40,7 @@ pub use state::{
 };
 
 use super::{control, Control, Ended, JobCtx, Jobs, Meter, Positions, Seen, Signal, Sink};
-use crate::db::ItemPhase;
-use crate::db::StoredJob;
+use crate::db::{ItemPhase, JobFollowUp, StoredJob};
 use crate::error::{Error, ErrorKind, Result};
 use crate::model::BatchReport;
 
@@ -246,6 +245,7 @@ impl Queue {
                     id,
                     status: JobStatus::Cancelled,
                     error: None,
+                    follow_up: JobFollowUp::None,
                 });
             }
             return Err(closing());
@@ -893,7 +893,7 @@ impl Shared {
         if let Some(index) = board.position(id) {
             self.finish_at(&mut board, index, result);
         }
-        board.forget_old();
+        board.forget_old(self.journal.as_ref());
         self.schedule(&mut board);
         self.flush(&mut board);
     }
@@ -1006,19 +1006,23 @@ impl Shared {
             }
         }
 
-        if entry.journalled {
-            self.journal.note(Note::Status {
-                id: entry.id.clone(),
-                status,
-                error: entry.error.as_ref().map(|error| error.message.clone()),
-            });
-        }
-
         // The finishing event carries what this run did, a retry's own report.
         let state = JobState {
             outcome: own,
             ..entry.state(false)
         };
+        if entry.journalled {
+            self.journal.note(Note::Status {
+                id: entry.id.clone(),
+                status,
+                error: entry.error.as_ref().map(|error| error.message.clone()),
+                follow_up: if state.can_retry || state.can_retry_as_root {
+                    JobFollowUp::Retry
+                } else {
+                    JobFollowUp::None
+                },
+            });
+        }
         entry.sent = Some((entry.status, entry.phase));
         self.emitter.changed(&state);
         for waiter in entry.waiters.drain(..) {
@@ -1068,6 +1072,7 @@ impl Shared {
                     id: entry.id.clone(),
                     status: entry.status,
                     error: None,
+                    follow_up: JobFollowUp::None,
                 });
             }
             self.emitter.changed(&entry.state(false));
@@ -1171,7 +1176,7 @@ impl Board {
 
     /// Forgets the oldest finished jobs beyond [`KEEP_FINISHED`]. An
     /// interrupted job stays until it's resumed or dismissed.
-    fn forget_old(&mut self) {
+    fn forget_old(&mut self, journal: &dyn Journal) {
         let forgettable =
             |entry: &Entry| entry.status.is_finished() && entry.status != JobStatus::Interrupted;
         let finished = self
@@ -1182,6 +1187,12 @@ impl Board {
         let mut extra = finished.saturating_sub(KEEP_FINISHED);
         self.entries.retain(|entry| {
             if extra > 0 && forgettable(entry) {
+                // Once the request leaves the queue, neither retry is possible.
+                if entry.journalled && entry.status == JobStatus::Failed {
+                    journal.note(Note::Dismissed {
+                        id: entry.id.clone(),
+                    });
+                }
                 extra -= 1;
                 false
             } else {

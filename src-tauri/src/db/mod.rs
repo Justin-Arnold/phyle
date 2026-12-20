@@ -35,8 +35,8 @@ use query::{Context, Sql};
 pub use bookmarks::{Bookmark, BookmarkGroup, FavoriteChange, NewBookmark};
 pub use default_apps::DefaultApp;
 pub use journal::{
-    Batch, ItemPhase, ItemRow, JobRow, JournalEntry, JournalKind, JournalWriter, LogLine,
-    StoredItem, StoredJob,
+    Batch, ItemPhase, ItemRow, JobFollowUp, JobRow, JournalEntry, JournalKind, JournalWriter,
+    LogLine, StoredItem, StoredJob,
 };
 pub use prefs::{PrefKey, WindowSize};
 pub use recents::Recent;
