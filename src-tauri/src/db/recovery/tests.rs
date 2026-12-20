@@ -235,7 +235,7 @@ fn restores_wal_data_without_replaying_jobs_or_secret_cleanup() {
     let old = restore::install(&p.0, &backup).unwrap();
     assert_eq!(fs::read(old.join("phyle.db")).unwrap(), b"damaged");
     let db = p.open();
-    assert_eq!(db.journal_summaries(10).unwrap().len(), 2);
+    assert_eq!(db.journal_list(10).unwrap().entries.len(), 2);
     assert!(db.interrupted_jobs().unwrap().is_empty() && db.stranded_jobs().unwrap().is_empty());
     assert_eq!(
         p.raw()

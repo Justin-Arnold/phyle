@@ -146,6 +146,7 @@ export class FakeBackend {
   private readonly hung = new Map<string, () => void>();
   /** The journal, newest first: what `journal_list` returns and `journal_log` adds to. */
   journal: JournalEntry_Serialize[] = [];
+  readonly protectedJobs = new Set<string>();
   /** Whether `paths` share a device with `folder`, as `paths_same_device` answers. */
   sameDevice: (paths: readonly string[], folder: string) => boolean = () => true;
   /** The job queue: set `jobs.hold` to keep jobs running until `jobs.release()`. */
@@ -939,8 +940,10 @@ export class FakeBackend {
         });
         return { results, scannedEntries: this.items.size, matchedEntries: results.length };
       }
-      case 'journal_list':
-        return this.journal.slice(0, args.limit as number);
+      case 'journal_list': {
+        const clearable = (entry: JournalEntry_Serialize) => entry.finishedAt !== null && !this.protectedJobs.has(entry.id);
+        return { entries: this.journal.slice(0, args.limit as number), canClear: this.journal.some(clearable) };
+      }
       case 'journal_log': {
         const line = args.line as LogLine_Deserialize;
         const at = (this.clock += 1);

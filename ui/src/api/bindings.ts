@@ -74,7 +74,7 @@ export const commands = {
 	recentsRemove: (path: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("recents_remove", { path }, options)),
 	recentsClear: (options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("recents_clear", undefined, options)),
 	/**  The newest `limit` journal entries, newest first: what the Log shows. */
-	journalList: (limit: number, options?: InvokeOptions) => typedError<JournalEntry_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("journal_list", { limit }, options)),
+	journalList: (limit: number, options?: InvokeOptions) => typedError<JournalPage_Serialize, CommandError_Serialize>(__TAURI_INVOKE("journal_list", { limit }, options)),
 	/**  Logs something done at once rather than as a job, such as a rename. */
 	journalLog: (line: LogLine_Deserialize, options?: InvokeOptions) => typedError<JournalEntry_Serialize, CommandError_Serialize>(__TAURI_INVOKE("journal_log", { line }, options)),
 	backupSettings: (options?: InvokeOptions) => typedError<BackupSettings_Serialize, CommandError_Serialize>(__TAURI_INVOKE("backup_settings", undefined, options)),
@@ -1283,6 +1283,21 @@ export type JournalEntry_Serialize = {
  *  logged, such as a rename.
  */
 export type JournalKind = "job" | "log";
+
+/**  The newest entries, and whether there is history to clear anywhere in the journal. */
+export type JournalPage = JournalPage_Serialize | JournalPage_Deserialize;
+
+/**  The newest entries, and whether there is history to clear anywhere in the journal. */
+export type JournalPage_Deserialize = {
+	entries: JournalEntry_Deserialize[],
+	canClear: boolean,
+};
+
+/**  The newest entries, and whether there is history to clear anywhere in the journal. */
+export type JournalPage_Serialize = {
+	entries: JournalEntry_Serialize[],
+	canClear: boolean,
+};
 
 /**  One key file in `~/.ssh`. */
 export type KeyFile = KeyFile_Serialize | KeyFile_Deserialize;

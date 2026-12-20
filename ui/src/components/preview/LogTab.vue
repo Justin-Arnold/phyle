@@ -21,7 +21,7 @@ async function load(): Promise<void> {
   }
   const listed = await call(commands.journalList(SHOWN)).catch(() => null);
   if (listed) {
-    entries.value = listed;
+    entries.value = listed.entries;
   }
 }
 

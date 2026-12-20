@@ -13,8 +13,8 @@ use serde_json::Value;
 use tauri::State;
 
 use crate::db::{
-    Bookmark, BookmarkGroup, Db, FavoriteChange, JournalEntry, LogLine, NewBookmark, PrefKey,
-    Recent, TagShift,
+    Bookmark, BookmarkGroup, Db, FavoriteChange, JournalEntry, JournalPage, LogLine, NewBookmark,
+    PrefKey, Recent, TagShift,
 };
 use crate::error::Result;
 
@@ -146,10 +146,8 @@ pub async fn recents_clear(store: State<'_, Db>) -> Result<()> {
 /// The newest `limit` journal entries, newest first: what the Log shows.
 #[tauri::command]
 #[specta::specta]
-pub async fn journal_list(limit: u32, store: State<'_, Db>) -> Result<Vec<JournalEntry>> {
-    store
-        .in_background(move |db| db.journal_summaries(limit))
-        .await
+pub async fn journal_list(limit: u32, store: State<'_, Db>) -> Result<JournalPage> {
+    store.in_background(move |db| db.journal_list(limit)).await
 }
 
 /// Logs something done at once rather than as a job, such as a rename.

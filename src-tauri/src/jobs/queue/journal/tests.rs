@@ -172,7 +172,7 @@ fn a_row_written_is_in_the_store_when_the_write_returns() {
 
     assert!(journal.write(Note::Begin(copy_row("copy-1", "remote://srv/a?token=1"))));
 
-    let log = store.journal_summaries(5).expect("list");
+    let log = store.journal_list(5).expect("list").entries;
     assert_eq!(log[0].id, "copy-1");
     assert_eq!(log[0].status, "queued");
 }
@@ -215,7 +215,7 @@ fn shutdown_writes_notes_and_a_finished_job_keeps_its_last_progress() {
     });
     assert!(journal.finish(Duration::from_secs(5)));
 
-    let entry = &store.journal_summaries(1).expect("list")[0];
+    let entry = &store.journal_list(1).expect("list").entries[0];
     assert_eq!(entry.status, "completed");
     assert_eq!(entry.progress["processedBytes"], 50);
     assert!(entry.finished_at.is_some());
@@ -236,7 +236,7 @@ fn a_note_that_cant_wait_is_written_within_a_moment_without_a_flush() {
 
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
-        if store.journal_summaries(1).expect("list")[0].status == "paused" {
+        if store.journal_list(1).expect("list").entries[0].status == "paused" {
             break;
         }
         assert!(std::time::Instant::now() < deadline, "never written");

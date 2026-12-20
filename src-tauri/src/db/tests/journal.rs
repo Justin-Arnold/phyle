@@ -176,7 +176,7 @@ fn dismissing_an_interrupted_job_keeps_it_in_the_log_only() {
 
     assert!(store.interrupted_jobs().expect("list").is_empty());
     assert_eq!(item_count(&store, "copy-gone"), 0);
-    let log = store.journal_summaries(10).expect("list the log");
+    let log = store.journal_list(10).expect("list the log").entries;
     assert_eq!(log[0].id, "copy-gone");
     assert_eq!(log[0].status, "interrupted");
 }
@@ -231,11 +231,11 @@ fn the_log_lists_jobs_and_lines_newest_first() {
     assert_eq!(logged.kind, JournalKind::Log);
     assert_eq!(logged.status, "completed");
     assert_eq!(logged.path.as_deref(), Some("/tmp/renamed"));
-    let log = store.journal_summaries(10).expect("list the log");
+    let log = store.journal_list(10).expect("list the log").entries;
     let ids: Vec<&str> = log.iter().map(|entry| entry.id.as_str()).collect();
     assert_eq!(ids, [logged.id.as_str(), "copy-first"]);
     assert_eq!(log[1].kind, JournalKind::Job);
-    assert_eq!(store.journal_summaries(1).expect("list one").len(), 1);
+    assert_eq!(store.journal_list(1).expect("list one").entries.len(), 1);
 }
 
 #[test]
@@ -278,7 +278,7 @@ fn what_the_queue_writes_is_fitted_rather_than_refused() {
             .write(|batch| batch.insert_job(&row))
             .expect("write the job");
 
-        let log = store.journal_summaries(1).expect("list the log");
+        let log = store.journal_list(1).expect("list the log").entries;
         assert_eq!(log[0].label, "copy", "the operation stands in");
         assert_eq!(log[0].detail.len(), 4096);
     }
@@ -392,7 +392,7 @@ fn a_file_from_the_interfaces_journal_moves_to_the_backends() {
     let store = fresh(&scratch);
 
     assert_eq!(user_version(&store), 3);
-    let log = store.journal_summaries(10).expect("list the log");
+    let log = store.journal_list(10).expect("list the log").entries;
     let find = |id: &str| log.iter().find(|entry| entry.id == id).expect("entry");
     assert_eq!(find("copy-old").kind, JournalKind::Job);
     assert_eq!(find("copy-old").status, "completed");

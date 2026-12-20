@@ -55,6 +55,14 @@ impl JournalKind {
     }
 }
 
+/// The newest entries, and whether there is history to clear anywhere in the journal.
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalPage {
+    pub entries: Vec<JournalEntry>,
+    pub can_clear: bool,
+}
+
 /// A row as the Log shows it.
 #[derive(Debug, Clone, Serialize, PartialEq, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -169,18 +177,26 @@ fn kind_column(row: &Row<'_>, index: usize) -> rusqlite::Result<JournalKind> {
     })
 }
 
+fn page(conn: &Connection, limit: u32) -> Sql<JournalPage> {
+    let entries = JournalEntry::select_all(
+        conn,
+        "ORDER BY COALESCE(finished_at, updated_at) DESC, created_at DESC, id DESC LIMIT ?1",
+        [limit],
+    )
+    .ctx(READING)?;
+    let can_clear = conn
+        .query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM journal WHERE {CLEARABLE})"),
+            [],
+            |row| row.get(0),
+        )
+        .ctx(READING)?;
+    Ok(JournalPage { entries, can_clear })
+}
+
 impl Db {
-    /// The newest `limit` entries, newest first: what the Log shows.
-    pub fn journal_summaries(&self, limit: u32) -> Result<Vec<JournalEntry>> {
-        self.run(|conn| {
-            JournalEntry::select_all(
-                conn,
-                "ORDER BY COALESCE(finished_at, updated_at) DESC, created_at DESC, id DESC \
-                 LIMIT ?1",
-                [limit],
-            )
-            .ctx(READING)
-        })
+    pub fn journal_list(&self, limit: u32) -> Result<JournalPage> {
+        self.run(|conn| with_tx(conn, READING, |tx| page(tx, limit)))
     }
 
     /// Logs `line`, done now, and returns it as stored.
