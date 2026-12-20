@@ -12,6 +12,24 @@ use tauri::State;
 
 #[tauri::command]
 #[specta::specta]
+pub async fn disk_apps() -> Result<disk::applications::AppInventory> {
+    jobs::blocking(disk::applications::inventory).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn disk_uninstall(stamp: String) -> Result<Vec<String>> {
+    jobs::blocking(move || disk::applications::uninstall(stamp)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn disk_flatpak(stamp: String, languages: Option<String>) -> Result<()> {
+    jobs::blocking(move || disk::applications::configure(stamp, languages)).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn disk_nix_roots() -> Result<disk::nix::NixInfo> {
     jobs::blocking(disk::nix::inventory).await
 }

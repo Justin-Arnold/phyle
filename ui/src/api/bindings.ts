@@ -29,6 +29,9 @@ export const commands = {
 	diskCompare: (id: string, folders: string[], libraries: string[], options?: InvokeOptions) => typedError<DuplicateReport_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_compare", { id, folders, libraries }, options)),
 	diskMatches: (id: string, offset: number, options?: InvokeOptions) => typedError<DuplicateReport_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_matches", { id, offset }, options)),
 	diskJunk: (id: string, folder: number, offset: number, options?: InvokeOptions) => typedError<JunkPage_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_junk", { id, folder, offset }, options)),
+	diskApps: (options?: InvokeOptions) => typedError<AppInventory_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_apps", undefined, options)),
+	diskUninstall: (stamp: string, options?: InvokeOptions) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("disk_uninstall", { stamp }, options)),
+	diskFlatpak: (stamp: string, languages: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("disk_flatpak", { stamp, languages }, options)),
 	diskNixRoots: (options?: InvokeOptions) => typedError<NixInfo_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_nix_roots", undefined, options)),
 	diskNixClosure: (path: string, stamp: string, options?: InvokeOptions) => typedError<NixClosure, CommandError_Serialize>(__TAURI_INVOKE("disk_nix_closure", { path, stamp }, options)),
 	diskNixRemove: (path: string, stamp: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("disk_nix_remove", { path, stamp }, options)),
@@ -259,6 +262,22 @@ export type AppChoices_Serialize = {
 	hasSavedDefault: boolean,
 	rememberedAppId: string | null,
 	systemDefaultAppId: string | null,
+};
+
+export type AppInventory = AppInventory_Serialize | AppInventory_Deserialize;
+
+export type AppInventory_Deserialize = {
+	apps: Installation_Deserialize[],
+	runtimes: string[],
+	languages?: string | null,
+	flatpak?: string | null,
+};
+
+export type AppInventory_Serialize = {
+	apps: Installation_Serialize[],
+	runtimes: string[],
+	languages: string | null,
+	flatpak: string | null,
 };
 
 export type Archive = Archive_Serialize | Archive_Deserialize;
@@ -1178,6 +1197,34 @@ export type Identities_Serialize = {
 	/**  Why the agent's keys couldn't be listed, when they couldn't. */
 	agentError: string | null,
 	files: KeyFile_Serialize[],
+};
+
+export type Installation = Installation_Serialize | Installation_Deserialize;
+
+export type Installation_Deserialize = {
+	id: string,
+	name: string,
+	source: string,
+	path: string,
+	package?: string | null,
+	requested?: string | null,
+	seen?: string | null,
+	shared: boolean,
+	stamp: string,
+	data: string[],
+};
+
+export type Installation_Serialize = {
+	id: string,
+	name: string,
+	source: string,
+	path: string,
+	package: string | null,
+	requested: string | null,
+	seen: string | null,
+	shared: boolean,
+	stamp: string,
+	data: string[],
 };
 
 /**  An [`Error`] recorded against one batch item. */

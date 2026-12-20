@@ -21,6 +21,23 @@ pub struct DesktopEntry {
 }
 
 impl DesktopEntry {
+    /// A launcher may be present in several profiles. Keep distinct origins,
+    /// folding only aliases to the same desktop file within a profile.
+    pub(crate) fn installations(profile: &Path) -> Vec<Self> {
+        let mut seen = HashSet::new();
+        std::iter::once(profile.to_path_buf())
+            .chain(application_dirs())
+            .flat_map(|dir| desktop_files_in(&dir))
+            .filter_map(|file| Self::read(&file))
+            .filter(|entry| {
+                let path = std::fs::canonicalize(&entry.file).ok();
+                let system = entry.file.starts_with("/run/current-system")
+                    || entry.file.starts_with("/etc/profiles");
+                seen.insert((entry.id.clone(), path, system))
+            })
+            .collect()
+    }
+
     /// Every installed application, each id once (the first folder wins),
     /// sorted by name ignoring case.
     pub fn installed() -> Vec<Self> {

@@ -68,7 +68,7 @@ fn program(name: &str) -> Result<PathBuf> {
     .ok_or_else(|| reject("Nix is unavailable."))
 }
 
-fn run(program_name: &str, args: &[&str]) -> Result<String> {
+pub(super) fn run(program_name: &str, args: &[&str]) -> Result<String> {
     let exe = program(program_name)?;
     let output = Command::new(&exe)
         .args(args)
