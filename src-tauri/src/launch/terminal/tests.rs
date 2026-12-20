@@ -90,3 +90,43 @@ fn more_desktop_terminals_follow_gnome_terminal_and_precede_xterm() {
         assert_eq!(words[1..], ["--working-directory=/tmp/My Files"]);
     }
 }
+
+#[test]
+fn tool_arguments_are_passed_separately() {
+    let tool = ["echo", "a b", "$(ignored)", "a'b"].map(String::from);
+    let argv = invocation(vec!["alacritty".into()], &tool, Hold::Never).unwrap();
+    assert_eq!(argv[1], "-e");
+    assert_eq!(&argv[2..], &tool);
+    let held = invocation(vec!["kitty".into()], &tool, Hold::Always).unwrap();
+    assert_eq!(&held[7..], &tool);
+    assert!(!held[4].contains(&tool[2]));
+    assert!(invocation(vec!["unknown".into()], &tool, Hold::Always).is_none());
+}
+
+#[test]
+fn hold_waits_only_when_requested_and_preserves_the_exit_code() {
+    for (mode, code, prompt) in [
+        ("failure", 0, false),
+        ("failure", 3, true),
+        ("always", 0, true),
+    ] {
+        let output = Command::new("sh")
+            .args([
+                "-c",
+                HOLD_SCRIPT,
+                "tool",
+                mode,
+                "sh",
+                "-c",
+                &format!("exit {code}"),
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code));
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).contains("Press Enter"),
+            prompt
+        );
+    }
+}

@@ -120,5 +120,100 @@ fn candidates(dir: &str, command: Option<&str>) -> Result<Vec<Vec<String>>> {
         .collect())
 }
 
+#[derive(Debug, Clone, Copy, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum Hold {
+    Never,
+    OnFailure,
+    Always,
+}
+
+// Only the fixed script is interpreted. The program and every argument,
+// including names containing spaces, are separate positional parameters.
+const HOLD_SCRIPT: &str = r#"hold=$1
+shift
+"$@"
+status=$?
+if [ "$hold" = always ] || [ "$status" -ne 0 ]; then
+    printf '\nExit %s. Press Enter to close… ' "$status"
+    IFS= read -r answer
+fi
+exit "$status""#;
+
+fn invocation(mut words: Vec<String>, tool: &[String], hold: Hold) -> Option<Vec<String>> {
+    let program = Path::new(words.first()?).file_name()?.to_str()?.to_owned();
+    if words
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "-e" | "--" | "--command"))
+    {
+        return None;
+    }
+    match program.as_str() {
+        "wezterm" => {
+            if !words.iter().any(|arg| arg == "start") {
+                words.insert(1, "start".into());
+            }
+            words.push("--".into());
+        }
+        "kitty" | "foot" | "gnome-terminal" | "xdg-terminal-exec" => words.push("--".into()),
+        "alacritty" | "konsole" | "ghostty" | "xterm" => words.push("-e".into()),
+        _ => return None,
+    }
+    if !matches!(hold, Hold::Never) {
+        let rule = if matches!(hold, Hold::Always) {
+            "always"
+        } else {
+            "failure"
+        };
+        words.extend(["sh", "-c", HOLD_SCRIPT, "phyle-tool", rule].map(String::from));
+    }
+    words.extend_from_slice(tool);
+    Some(words)
+}
+
+/// Each terminal has its own way of accepting a command. Never start the
+/// tool outside the terminal if a terminal cannot be started.
+pub fn run_tool(dir: &Path, command: &str, tool: &[String], hold: Hold) -> Result<()> {
+    let configured = set(Some(command)).is_some();
+    for (i, candidate) in candidates(&dir.to_string_lossy(), Some(command))?
+        .into_iter()
+        .enumerate()
+    {
+        let Some(argv) = invocation(candidate, tool, hold) else {
+            if configured && i == 0 {
+                return Err(Error::new(ErrorKind::TerminalUnavailable,
+                    "This terminal command cannot run tools. Choose a supported terminal without a command or clear the Terminal setting."));
+            }
+            continue;
+        };
+        match Command::new(&argv[0])
+            .args(&argv[1..])
+            .current_dir(dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(mut child) => {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                return Ok(());
+            }
+            Err(e) if configured && i == 0 => {
+                return Err(Error::new(
+                    ErrorKind::TerminalUnavailable,
+                    format!("Could not open the configured terminal: {e}"),
+                ))
+            }
+            Err(_) => continue,
+        }
+    }
+    Err(Error::new(
+        ErrorKind::TerminalUnavailable,
+        "No supported terminal could be started. Check Terminal in Settings.",
+    ))
+}
+
 #[cfg(test)]
 mod tests;
