@@ -24,6 +24,8 @@ import RecentSection from './RecentSection.vue';
 import RemotesSection from './RemotesSection.vue';
 import SidebarMenu from './SidebarMenu.vue';
 import SidebarRow from './SidebarRow.vue';
+import { diskBuild } from '@/stores/surface';
+import ToolsSection from './ToolsSection.vue';
 
 withDefaults(
   defineProps<{
@@ -33,6 +35,7 @@ withDefaults(
   { workspaces: true },
 );
 
+const emit = defineEmits<{ chosen: [] }>();
 const settings = useSettings();
 const drives = useDrives();
 const library = useLibrary();
@@ -313,6 +316,10 @@ async function run(action: string, chosen: MenuTarget): Promise<void> {
           <FavoritesSection
             :editing="editing"
             @finish="editing = null"
+          />
+          <ToolsSection
+            v-if="diskBuild"
+            @chosen="emit('chosen')"
           />
           <RecentSection />
           <RemotesSection />

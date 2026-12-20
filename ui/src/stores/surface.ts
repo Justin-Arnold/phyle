@@ -7,6 +7,8 @@ export const diskBuild = typeof window !== 'undefined' && '__PHYLE_DISK__' in wi
 // clears its selection, scans or collected items.
 export const useSurface = defineStore('surface', () => {
   const disk = ref(diskBuild);
+  const diskExpanded = ref(true);
+  const toolsExpanded = ref(true);
   const cleanup = ref(false);
   const files = computed(() => !disk.value && !cleanup.value);
   function showFiles(): void {
@@ -17,5 +19,5 @@ export const useSurface = defineStore('surface', () => {
     cleanup.value = false;
     disk.value = true;
   }
-  return { disk, cleanup, files, showFiles, showDisk };
+  return { disk, diskExpanded, toolsExpanded, cleanup, files, showFiles, showDisk };
 });

@@ -1,7 +1,8 @@
 <script setup vapor lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { PanelLeft, PanelRight, SlidersHorizontal } from 'lucide';
-import { FolderTree, Columns2, ListChecks } from 'lucide';
+import { useSurface } from '@/stores/surface';
+import { ArrowLeft, FolderTree, ListChecks } from 'lucide';
 import { useCollection } from '@/stores/collection';
 import { useDisk, diskBuild } from '@/stores/disk';
 import {
@@ -35,6 +36,8 @@ import WorkspaceMenu from './WorkspaceMenu.vue';
 
 const windowButtons = useWindowButtons();
 const disk = useDisk();
+const surface = useSurface();
+const places = ref(false);
 const collection = useCollection();
 const layout = useLayout();
 const settings = useSettings();
@@ -53,7 +56,7 @@ const buttonsRight = computed(() => (desktop ? windowButtons.buttons.right : [])
  */
 const DIVIDER_SPACE = 8;
 const startStyle = computed(() => {
-  if (!layout.sidebarVisible || disk.visible) {
+  if (!layout.sidebarVisible) {
     return undefined;
   }
   return { width: `${layout.sidebarWidth + DIVIDER_SPACE}px` };
@@ -111,16 +114,7 @@ onBeforeUnmount(() => stopWatching?.());
           :maximized="maximized"
         />
         <BarDivider v-if="buttonsLeft.length > 0" />
-        <button
-          v-if="diskBuild"
-          class="flex h-7 shrink-0 items-center gap-2 rounded-sm px-2 text-accent hover:bg-elevated"
-          @click="collection.open=false; disk.visible=!disk.visible"
-        >
-          <LucideIcon :icon="disk.visible ? Columns2 : FolderTree" />
-          {{ disk.visible ? 'Files' : 'Disk' }}
-        </button>
         <div
-          v-if="!disk.visible"
           class="flex min-w-0 items-center gap-1"
         >
           <IconButton
@@ -131,7 +125,10 @@ onBeforeUnmount(() => stopWatching?.());
             @press="run('sidebar.toggle')"
           />
           <!-- With the sidebar hidden, its places, and the workspaces when they're on, are a click away here. -->
-          <PopoverRoot v-if="!layout.sidebarVisible">
+          <PopoverRoot
+            v-if="!layout.sidebarVisible"
+            v-model:open="places"
+          >
             <!-- A wrapping element rather than as-child, which Vapor's interop handles poorly. -->
             <TooltipRoot>
               <TooltipTrigger
@@ -162,7 +159,10 @@ onBeforeUnmount(() => stopWatching?.());
                 :side-offset="4"
                 class="z-(--layer-popover) flex max-h-160 w-72 flex-col rounded-md border border-line bg-surface shadow-overlay outline-none"
               >
-                <SidebarPanel :workspaces="false" />
+                <SidebarPanel
+                  :workspaces="false"
+                  @chosen="places=false"
+                />
               </PopoverContent>
             </PopoverPortal>
           </PopoverRoot>
@@ -172,39 +172,29 @@ onBeforeUnmount(() => stopWatching?.());
           />
         </div>
         <span
-          v-if="layout.sidebarVisible && !disk.visible"
+          v-if="layout.sidebarVisible"
           data-window-drag
           class="min-w-0 flex-1 self-stretch"
         />
         <BarDivider />
       </div>
       <div
-        v-if="disk.visible"
+        v-if="!surface.files"
         class="flex min-w-0 flex-1 items-center gap-2 px-2 font-semibold"
         data-window-drag
       >
         <LucideIcon
           :icon="FolderTree"
           class="text-accent"
-        /><span class="truncate">Phyle Disk</span>
+        /><span class="min-w-0 flex-1 truncate">{{ collection.open ? 'Cleanup list' : disk.tool }}</span>
+        <button
+          class="mr-2 flex h-7 shrink-0 items-center gap-1 rounded-sm border border-line bg-bg px-2 text-sm font-medium text-accent hover:bg-elevated"
+          @click="surface.showFiles()"
+        >
+          <LucideIcon :icon="ArrowLeft" /> Back to Files
+        </button>
       </div>
       <PaneToolbar v-else />
-      <nav
-        v-if="disk.visible && !collection.open"
-        aria-label="Disk tools"
-        class="mr-3 flex shrink-0 items-center gap-1 text-sm"
-      >
-        <button
-          v-for="tool in disk.tools"
-          :key="tool"
-          class="rounded-sm px-2 py-1 text-fg-muted hover:bg-elevated"
-          :aria-pressed="disk.tool===tool"
-          :class="{'bg-elevated text-fg':disk.tool===tool}"
-          @click="disk.tool=tool"
-        >
-          {{ tool }}
-        </button>
-      </nav>
       <button
         v-if="diskBuild && !disk.visible && !collection.open"
         class="mr-1 shrink-0 rounded-sm px-2 py-1 text-fg-muted hover:bg-elevated"
@@ -231,7 +221,6 @@ onBeforeUnmount(() => stopWatching?.());
           @press="run('app.settings')"
         />
         <IconButton
-          v-if="!disk.visible"
           :icon="PanelRight"
           :label="layout.previewVisible ? 'Hide the preview panel' : 'Show the preview panel'"
           :keys="keysOf('preview.toggle')"

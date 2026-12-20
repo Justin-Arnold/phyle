@@ -1,4 +1,5 @@
 <script setup vapor lang="ts">
+import { useSurface } from '@/stores/surface';
 import { computed } from 'vue';
 import { activeDrag } from '@/interaction/drag';
 import { ICONS, type IconName } from '@/model/icons';
@@ -34,6 +35,8 @@ const props = withDefaults(
 const dropKey = computed(() => `${props.kind}:${props.itemId}`);
 /** Whether a drag in progress would drop into this row's folder. */
 const dropping = computed(() => props.dropFolder !== undefined && activeDrag.value?.target?.key === dropKey.value);
+const surface = useSurface();
+const active = computed(() => surface.files && props.current);
 const emit = defineEmits<{ activate: [inNewTab: boolean]; finish: [] }>();
 
 function onAuxClick(event: MouseEvent): void {
@@ -48,7 +51,7 @@ function onAuxClick(event: MouseEvent): void {
   <div
     class="group flex h-7 items-center rounded-sm"
     :class="
-      dropping ? 'bg-elevated outline-2 -outline-offset-2 outline-accent' : current ? 'bg-selection' : 'hover:bg-elevated'
+      dropping ? 'bg-elevated outline-2 -outline-offset-2 outline-accent' : active ? 'bg-selection' : 'hover:bg-elevated'
     "
     :data-sidebar-item="kind"
     :data-item-id="itemId"
@@ -62,7 +65,7 @@ function onAuxClick(event: MouseEvent): void {
     >
       <LucideIcon
         :icon="ICONS[icon]"
-        :class="current ? 'text-accent' : tone"
+        :class="active ? 'text-accent' : tone"
       />
       <SidebarNameEditor
         kind="favorite"
@@ -76,19 +79,19 @@ function onAuxClick(event: MouseEvent): void {
       type="button"
       class="flex h-full min-w-0 flex-1 items-center gap-2 rounded-sm px-2 text-left text-base text-fg outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent"
       :title="hint"
-      :aria-current="current ? 'location' : undefined"
+      :aria-current="active ? 'location' : undefined"
       :aria-description="status"
       @click="emit('activate', false)"
       @auxclick="onAuxClick"
     >
       <LucideIcon
         :icon="ICONS[icon]"
-        :class="current ? 'text-accent' : tone"
+        :class="active ? 'text-accent' : tone"
         :data-icon="icon"
       />
       <span
         class="min-w-0 flex-1 truncate"
-        :class="current ? 'font-medium' : ''"
+        :class="active ? 'font-medium' : ''"
       >{{ label }}</span>
       <span
         v-if="detail"
