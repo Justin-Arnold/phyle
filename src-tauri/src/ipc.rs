@@ -29,6 +29,7 @@ pub fn builder() -> Builder<Wry> {
             api::disk::disk_resume,
             api::disk::disk_compare,
             api::disk::disk_matches,
+            api::disk::disk_junk,
             api::disk::disk_compare_progress,
             api::files::folder_create,
             api::files::file_create,

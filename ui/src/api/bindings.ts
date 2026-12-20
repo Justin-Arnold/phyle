@@ -28,6 +28,7 @@ export const commands = {
 	diskResume: (jobId: string, approved: string[], options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("disk_resume", { jobId, approved }, options)),
 	diskCompare: (id: string, folders: string[], libraries: string[], options?: InvokeOptions) => typedError<DuplicateReport_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_compare", { id, folders, libraries }, options)),
 	diskMatches: (id: string, offset: number, options?: InvokeOptions) => typedError<DuplicateReport_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_matches", { id, offset }, options)),
+	diskJunk: (id: string, folder: number, offset: number, options?: InvokeOptions) => typedError<JunkPage_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_junk", { id, folder, offset }, options)),
 	diskCompareProgress: (id: string, stop: boolean, options?: InvokeOptions) => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("disk_compare_progress", { id, stop }, options)),
 	folderCreate: (path: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("folder_create", { path, sudoPassword }, options)),
 	fileCreate: (path: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("file_create", { path, sudoPassword }, options)),
@@ -1481,6 +1482,38 @@ export type JournalPage_Deserialize = {
 export type JournalPage_Serialize = {
 	entries: JournalEntry_Serialize[],
 	canClear: boolean,
+};
+
+export type JunkFinding = JunkFinding_Serialize | JunkFinding_Deserialize;
+
+export type JunkFinding_Deserialize = {
+	item: DiskRow_Deserialize,
+	category: string,
+	owner: string,
+	reason: string,
+	impact: string,
+	collect: boolean,
+};
+
+export type JunkFinding_Serialize = {
+	item: DiskRow_Serialize,
+	category: string,
+	owner: string,
+	reason: string,
+	impact: string,
+	collect: boolean,
+};
+
+export type JunkPage = JunkPage_Serialize | JunkPage_Deserialize;
+
+export type JunkPage_Deserialize = {
+	findings: JunkFinding_Deserialize[],
+	total: number,
+};
+
+export type JunkPage_Serialize = {
+	findings: JunkFinding_Serialize[],
+	total: number,
 };
 
 /**  One key file in `~/.ssh`. */

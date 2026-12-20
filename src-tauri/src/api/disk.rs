@@ -12,6 +12,18 @@ use tauri::State;
 
 #[tauri::command]
 #[specta::specta]
+pub async fn disk_junk(
+    id: String,
+    folder: u32,
+    offset: usize,
+    scans: State<'_, Scans>,
+) -> Result<disk::junk::JunkPage> {
+    let tree = scans.tree(&id)?;
+    jobs::blocking(move || tree.junk(folder, offset)).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn disk_compare(
     id: String,
     folders: Vec<String>,

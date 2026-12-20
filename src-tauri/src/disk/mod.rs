@@ -16,6 +16,7 @@ use crate::paths;
 
 pub mod cleanup;
 pub mod duplicates;
+pub mod junk;
 
 #[derive(Default)]
 pub struct Scans(Mutex<Option<Active>>);
