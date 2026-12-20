@@ -36,7 +36,10 @@ const icons = {
   Applications: PanelsTopLeft,
   'Similar Media': Images,
 };
-const row = 'flex h-7 min-w-0 items-center gap-2 rounded-sm px-2 text-left text-base hover:bg-elevated focus-visible:outline-1 focus-visible:outline-accent aria-current:bg-selection aria-current:font-medium aria-current:text-accent';
+const row = 'flex h-7 min-w-0 items-center gap-2 rounded-sm px-2 text-left text-base hover:bg-elevated focus-visible:outline-1 focus-visible:outline-accent';
+
+const current = computed(() => surface.disk && !surface.cleanup ? disk.tool : null);
+const highlight = 'bg-selection font-medium text-accent';
 
 function open(tool: typeof disk.tool) {
   disk.tool = tool;
@@ -49,8 +52,8 @@ function open(tool: typeof disk.tool) {
   <SidebarSection title="Tools">
     <div class="flex items-center">
       <button
-        :class="[row, 'flex-1']"
-        :aria-current="surface.disk && !surface.cleanup && !surface.diskExpanded ? 'page' : undefined"
+        :class="[row, 'flex-1', current && !surface.diskExpanded ? highlight : '']"
+        :aria-current="current && !surface.diskExpanded ? 'page' : undefined"
         @click="open(disk.tool)"
       >
         <LucideIcon :icon="HardDrive" /> Disk Management
@@ -71,8 +74,8 @@ function open(tool: typeof disk.tool) {
       <button
         v-for="tool in disk.tools"
         :key="tool"
-        :class="row"
-        :aria-current="surface.disk && !surface.cleanup && disk.tool === tool ? 'page' : undefined"
+        :class="[row, current === tool ? highlight : '']"
+        :aria-current="current === tool ? 'page' : undefined"
         @click="open(tool)"
       >
         <LucideIcon :icon="icons[tool]" />{{ tool }}
