@@ -8,6 +8,7 @@ export const diskBuild = typeof window !== 'undefined' && '__PHYLE_DISK__' in wi
 
 export const useDisk = defineStore('disk', () => {
   const visible = ref(diskBuild);
+  const duplicates = ref(false);
   const root = ref('');
   const scanning = ref(false);
   const count = ref(0);
@@ -149,7 +150,7 @@ export const useDisk = defineStore('disk', () => {
       }
     } catch (e) { notices.show(say(e)); }
   }
-  return { visible, root, scanning, count, error, hidden, logical, ranked, lastScan,
+  return { visible, duplicates, root, scanning, count, error, hidden, logical, ranked, lastScan,
     selected, trail, folder, branches, totals, files, fileCount, expanded, children,
     bytes, scan, stop, activate, toggle, reveal, more, focus, sort, rank };
 });

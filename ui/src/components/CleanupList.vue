@@ -34,7 +34,7 @@ const disk = useDisk();
         data-button
         @click="list.open=false"
       >
-        Back to {{ disk.visible ? 'Disk Explorer' : 'Files' }}
+        Back to {{ disk.visible ? (disk.duplicates ? 'Duplicate Finder' : 'Disk Explorer') : 'Files' }}
       </button>
     </header>
     <div class="min-h-0 flex-1 overflow-y-auto">
@@ -75,6 +75,10 @@ const disk = useDisk();
           >
             <span class="truncate font-medium">{{ item.name }}</span>
             <span class="truncate text-sm text-fg-muted">{{ item.path }}</span>
+            <span
+              v-if="list.keepers.has(item.path)"
+              class="truncate text-sm text-accent"
+            >Keeping {{ list.keepers.get(item.path)?.path }}</span>
           </span>
           <span>{{ formatSize(item.disk) }}</span>
         </label>

@@ -13,6 +13,8 @@ import { actionName, confirmCleanup } from './cleanupReview';
 export const useCollection = defineStore('collection', () => {
   const items = shallowRef<Row[]>([]);
   const checked = ref(new Set<string>());
+  const references = ref<string[]>([]);
+  const keepers = ref(new Map<string,{path:string;stamp:string}>());
   const open = ref(false);
   const busy = ref(false);
   const status = ref('');
@@ -32,11 +34,24 @@ export const useCollection = defineStore('collection', () => {
     notices.show('Collected ' + row.name, 'info', {label:'Review', run:() => {open.value=true;}});
   }
   function drop(path:string) {
+    keepers.value.delete(path);
     items.value = items.value.filter(item => item.path !== path);
     checked.value.delete(path);
   }
   function all(value:boolean) {
     checked.value = new Set(value ? items.value.map(r => r.path) : []);
+  }
+  function collectDuplicates(pairs:{candidate:Row;keeper:Row}[]) {
+    if (busy.value) return;
+    const combined=new Map(items.value.map(r=>[r.path,r]));
+    for (const {candidate,keeper} of pairs) {
+      if(candidate.protected) continue;
+      keepers.value.set(candidate.path,{path:keeper.path,stamp:keeper.stamp});
+      combined.set(candidate.path,candidate);
+      checked.value.add(candidate.path);
+    }
+    items.value=[...combined.values()];
+    open.value=true;
   }
   async function fromFiles() {
     if (busy.value) return;
@@ -70,6 +85,10 @@ export const useCollection = defineStore('collection', () => {
     const {roots, conflict} = direct ? cleanupSelection([direct], excluded.value) : selection.value;
     if (conflict) return notices.show('Unchecked item in selection · ' + conflict, 'error');
     if (!roots.length || roots.some(row=>row.protected)) return;
+    const protectedPaths=[...references.value,...Array.from(keepers.value.values(),p=>p.path)];
+    const blocked=roots.find(row=>protectedPaths.some(path=>included(path,row.path)||included(row.path,path)) ||
+      Array.from(keepers.value.keys()).some(path=>path!==row.path && included(path,row.path)));
+    if (blocked) return notices.show('Review protected copies inside '+blocked.path+' in Duplicate Finder.', 'error');
     busy.value = true;
     status.value = 'Checking files and drives…';
     const root = disk.root;
@@ -80,7 +99,7 @@ export const useCollection = defineStore('collection', () => {
         if (!path) return;
         destination = await call(commands.diskDestination(path));
       }
-      const entries = roots.map(({path,stamp})=>({path,stamp}));
+      const entries = roots.map(({path,stamp})=>({path,stamp,keep:keepers.value.get(path) ?? null}));
       const review = await call(commands.diskReview({action,destination,items:entries},null));
       if (!await confirmCleanup(review)) return;
       const ready = new Set(review.ready);
@@ -113,5 +132,5 @@ export const useCollection = defineStore('collection', () => {
       status.value = '';
     }
   }
-  return {items,checked,open,busy,status,outcomes,selection,bytes,add,drop,all,fromFiles,submit};
+  return {items,checked,open,busy,status,outcomes,selection,bytes,add,drop,all,fromFiles,submit,collectDuplicates,references,keepers};
 });
