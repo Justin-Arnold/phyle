@@ -15,6 +15,7 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::paths;
 
 pub mod cleanup;
+pub mod duplicates;
 
 #[derive(Default)]
 pub struct Scans(Mutex<Option<Active>>);
