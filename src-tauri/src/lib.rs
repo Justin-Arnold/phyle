@@ -85,6 +85,7 @@ pub fn run() {
         .manage(Remotes::default())
         .manage(Listings::default())
         .manage(EditSync::default())
+        .manage(launch::capture::Captures::default())
         .manage(NameIndex::default())
         .manage(disk::Scans::default())
         .manage(disk::media::MediaSearch::default())
@@ -180,6 +181,9 @@ pub fn run() {
         .expect("failed to build Phyle desktop application")
         .run(|app, event| match event {
             tauri::RunEvent::ExitRequested { .. } => {
+                if let Some(commands) = app.try_state::<launch::capture::Captures>() {
+                    commands.shutdown();
+                }
                 // A quit stops jobs the way a crash does, so both come back
                 // as interrupted, to resume.
                 if let Some(queue) = app.try_state::<Queue>() {

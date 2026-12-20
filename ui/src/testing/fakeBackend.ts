@@ -269,8 +269,8 @@ export class FakeBackend {
   }
 
   /** Closes the window with `running` jobs going, as the backend asks before it quits. */
-  async askToQuit(running: number): Promise<void> {
-    await emit('quit:asked', { running });
+  async askToQuit(running: number, commands = 0): Promise<void> {
+    await emit('quit:asked', { running, commands });
   }
 
   /** Folders other apps asked to show, waiting for `shows_take`. */

@@ -4,6 +4,7 @@ use tauri::{AppHandle, State};
 
 use crate::db::Db;
 use crate::error::Result;
+use crate::launch::capture::{Captures, OutputPage, ToolRun};
 use crate::launch::{icons, open, terminal, tools, AppChoices, EditSync};
 use crate::remote::Remotes;
 
@@ -69,7 +70,7 @@ pub async fn launch_tool(
     request: tools::ToolRequest,
     remotes: State<'_, Remotes>,
     edit_sync: State<'_, EditSync>,
-) -> Result<()> {
+) -> Result<Option<String>> {
     tools::run(app, &remotes, &edit_sync, request).await
 }
 
@@ -83,4 +84,27 @@ pub async fn launch_reveal(path: String) -> Result<()> {
 #[specta::specta]
 pub fn launch_terminal(dir: String, command: Option<String>) -> Result<()> {
     terminal::open(dir, command)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn tool_runs(runs: State<'_, Captures>) -> Vec<ToolRun> {
+    runs.list()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn tool_output(
+    id: String,
+    until: Option<usize>,
+    runs: State<'_, Captures>,
+) -> Result<Option<OutputPage>> {
+    let runs = runs.inner().clone();
+    crate::jobs::blocking(move || Ok(runs.page(&id, until))).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn tool_stop(id: String, runs: State<'_, Captures>) {
+    runs.stop(&id);
 }

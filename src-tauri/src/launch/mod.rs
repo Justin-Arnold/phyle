@@ -3,6 +3,7 @@
 //! A file opened from a remote is synced back to it when saved.
 
 mod apps;
+pub mod capture;
 pub(crate) mod desktop_entry;
 mod edit_sync;
 mod file_types;

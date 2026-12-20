@@ -135,7 +135,10 @@ export const commands = {
 	launchWith: (request: LaunchRequest_Deserialize, options?: InvokeOptions) => typedError<LaunchConfirmation | null, CommandError_Serialize>(__TAURI_INVOKE("launch_with", { request }, options)),
 	launchResetDefault: (key: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_reset_default", { key }, options)),
 	launchEditor: (path: string, editorCommand: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_editor", { path, editorCommand }, options)),
-	launchTool: (request: ToolRequest_Deserialize, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_tool", { request }, options)),
+	launchTool: (request: ToolRequest_Deserialize, options?: InvokeOptions) => typedError<string | null, CommandError_Serialize>(__TAURI_INVOKE("launch_tool", { request }, options)),
+	toolRuns: (options?: InvokeOptions) => __TAURI_INVOKE<ToolRun_Serialize[]>("tool_runs", undefined, options),
+	toolOutput: (id: string, until: number | null, options?: InvokeOptions) => typedError<OutputPage | null, CommandError_Serialize>(__TAURI_INVOKE("tool_output", { id, until }, options)),
+	toolStop: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("tool_stop", { id }, options),
 	launchReveal: (path: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_reveal", { path }, options)),
 	launchTerminal: (dir: string, command: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_terminal", { dir, command }, options)),
 	foldersCompare: (left: string, right: string, options: CompareOptions_Deserialize | null, _options?: InvokeOptions) => typedError<Comparison_Serialize, CommandError_Serialize>(__TAURI_INVOKE("folders_compare", { left, right, options }, _options)),
@@ -1911,6 +1914,14 @@ export type Outcome_Serialize =
 /**  What extracting made, at the top of the destination. */
 { kind: "extracted"; paths: string[] } | { kind: "renamed"; renamed: Renamed_Serialize } | { kind: "measured"; sizes: Sizes };
 
+export type OutputPage = {
+	text: string,
+	start: number,
+	end: number,
+	total: number,
+	dropped: number,
+};
+
 /**  An archive format. Each one can be browsed, unpacked and created. */
 export type PackFormat = "zip" | "tar" | "tarGz" | "tarZst" | "sevenZ";
 
@@ -2051,6 +2062,7 @@ export type Question = {
  */
 export type QuitAsked = {
 	running: number,
+	commands: number,
 };
 
 export type Recent = {
@@ -2363,7 +2375,7 @@ export type RetainedCopy = {
 	stamp: string,
 };
 
-export type RunMode = { kind: "direct" } | { kind: "terminal"; terminal: string; hold: Hold };
+export type RunMode = { kind: "direct" } | { kind: "capture"; name: string } | { kind: "terminal"; terminal: string; hold: Hold };
 
 /**  Read, write and execute bits for one class of user. */
 export type Rwx = {
@@ -2591,6 +2603,26 @@ export type ToolRequest_Serialize = {
 	paths: string[],
 	cwd: string | null,
 	input: ToolInput,
+};
+
+export type ToolRun = ToolRun_Serialize | ToolRun_Deserialize;
+
+export type ToolRun_Deserialize = {
+	id: string,
+	name: string,
+	stopping: boolean,
+	result?: string | null,
+	failed: boolean,
+	journalId?: string | null,
+};
+
+export type ToolRun_Serialize = {
+	id: string,
+	name: string,
+	stopping: boolean,
+	result: string | null,
+	failed: boolean,
+	journalId: string | null,
 };
 
 export type Tracking = {

@@ -36,11 +36,18 @@ const RELOAD_WINDOW: Duration = Duration::from_secs(60);
 
 /// How many jobs a close would stop, when it asks first: `None` lets the
 /// window close.
-fn asks_first<R: Runtime>(app: &AppHandle<R>) -> Option<usize> {
+fn asks_first<R: Runtime>(app: &AppHandle<R>) -> Option<QuitAsked> {
     let running = app
         .try_state::<Queue>()
         .map_or(0, |queue| queue.active_count());
-    app.try_state::<QuitGate>()?.on_close(running)
+    let commands = app
+        .try_state::<crate::launch::capture::Captures>()
+        .map_or(0, |runs| runs.active());
+    app.try_state::<QuitGate>()?.on_close(running + commands)?;
+    Some(QuitAsked {
+        running: u32::try_from(running).unwrap_or(u32::MAX),
+        commands: u32::try_from(commands).unwrap_or(u32::MAX),
+    })
 }
 
 /// Builds the main window from its config in `tauri.conf.json`, loading the
@@ -77,14 +84,9 @@ pub fn open<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
     let handle = app.handle().clone();
     window.on_window_event(move |event| {
         if let WindowEvent::CloseRequested { api, .. } = event {
-            if let Some(running) = asks_first(&handle) {
+            if let Some(question) = asks_first(&handle) {
                 api.prevent_close();
-                events::emit(
-                    &handle,
-                    QuitAsked {
-                        running: u32::try_from(running).unwrap_or(u32::MAX),
-                    },
-                );
+                events::emit(&handle, question);
                 return;
             }
             save(&handle);

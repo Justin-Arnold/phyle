@@ -45,6 +45,7 @@ impl QuitGate {
 #[derive(Debug, Clone, Serialize, specta::Type)]
 pub struct QuitAsked {
     pub running: u32,
+    pub commands: u32,
 }
 
 #[cfg(test)]

@@ -683,6 +683,20 @@ describe('open with', () => {
 });
 
 describe('quitting with jobs running', () => {
+  it('distinguishes commands from resumable file jobs for both quit choices', async () => {
+    await useQuitting().start();
+    await backend.askToQuit(2, 1);
+    await expect.poll(() => dialog()?.textContent).toContain('partial changes');
+    expect(dialog()?.textContent).toContain('resume 2 file jobs');
+    buttonNamed('Keep running', dialog() ?? document)?.click();
+    await expect.poll(() => backend.callsOf('app_keep_running')).toHaveLength(1);
+    await backend.askToQuit(0, 2);
+    await expect.poll(() => dialog()?.textContent).toContain('Stop 2 commands');
+    expect(dialog()?.textContent).not.toContain('file jobs');
+    buttonNamed('Stop and quit', dialog() ?? document)?.click();
+    await expect.poll(() => backend.callsOf('app_quit')).toHaveLength(1);
+  });
+
   it('quits once Quit is chosen', async () => {
     await useQuitting().start();
     await backend.askToQuit(2);

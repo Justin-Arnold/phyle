@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use crate::error::{Error, ErrorKind, Result};
 use crate::jobs;
@@ -76,6 +76,9 @@ pub struct ToolRequest {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum RunMode {
     Direct,
+    Capture {
+        name: String,
+    },
     Terminal {
         terminal: String,
         hold: super::terminal::Hold,
@@ -87,7 +90,7 @@ pub async fn run(
     remotes: &Remotes,
     edit_sync: &EditSync,
     request: ToolRequest,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let ToolRequest {
         command,
         paths,
@@ -103,9 +106,21 @@ pub async fn run(
     jobs::blocking(move || {
         let prepared = Runner::Tool.prepare(&command, &paths, cwd.as_deref(), input)?;
         match mode {
-            RunMode::Direct => prepared.spawn(Runner::Tool),
+            RunMode::Direct => prepared.spawn(Runner::Tool).map(|()| None),
+            RunMode::Capture { name } => {
+                let handle = app.clone();
+                app.state::<super::capture::Captures>()
+                    .start(
+                        prepared.command(),
+                        name,
+                        app.state::<crate::db::Db>().inner().clone(),
+                        move || crate::events::emit(&handle, crate::jobs::queue::JournalChanged),
+                    )
+                    .map(Some)
+            }
             RunMode::Terminal { terminal, hold } => {
                 super::terminal::run_tool(&prepared.folder, &terminal, &prepared.words, hold)
+                    .map(|()| None)
             }
         }
     })
