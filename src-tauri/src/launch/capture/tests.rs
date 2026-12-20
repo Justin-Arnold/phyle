@@ -73,3 +73,54 @@ fn shutdown_stops_and_does_not_replay_commands() {
         .start(command("true"), "Late".into(), db, || {})
         .is_err());
 }
+
+#[test]
+fn output_follows_committed_clear_and_prune_instead_of_the_displayed_page() {
+    let folder = Scratch::new("tool-history");
+    let db = Db::open_scratch(folder.join("history.db")).unwrap();
+    let tools = Captures::default();
+    let run = || {
+        tools
+            .start(command("printf done"), "Test".into(), db.clone(), || {})
+            .unwrap()
+    };
+    let id = run();
+    wait(&tools);
+    let add = || {
+        db.journal_log(LogLine {
+            operation: "example".into(),
+            label: "Action".into(),
+            detail: String::new(),
+            path: None,
+            failed: false,
+        })
+        .unwrap()
+    };
+    thread::sleep(Duration::from_millis(3));
+    for _ in 0..125 {
+        add();
+    }
+    assert!(!db
+        .journal_list(120)
+        .unwrap()
+        .entries
+        .iter()
+        .any(|e| e.label == "Test"));
+    tools.reconcile(&db);
+    assert_eq!(tools.page(&id, None).unwrap().text, "done");
+    for _ in 0..80 {
+        add();
+    }
+    tools.reconcile(&db);
+    assert!(tools.page(&id, None).is_none());
+    let other = run();
+    wait(&tools);
+    let active = tools
+        .start(command("sleep 10"), "Active".into(), db.clone(), || {})
+        .unwrap();
+    db.journal_clear(120).unwrap();
+    tools.reconcile(&db);
+    assert!(tools.page(&other, None).is_none());
+    assert!(tools.page(&active, None).is_some());
+    tools.shutdown();
+}

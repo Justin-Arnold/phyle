@@ -133,10 +133,15 @@ pub fn run() {
                 Ok(writer) => {
                     let handle = app.handle().clone();
                     let log = handle.clone();
+                    let history = db.clone();
+                    let runs = app.state::<launch::capture::Captures>().inner().clone();
                     Arc::new(DbJournal::start(
                         writer,
                         move || events::emit(&handle, TagsMoved),
-                        move || events::emit(&log, JournalChanged),
+                        move || {
+                            runs.reconcile(&history);
+                            events::emit(&log, JournalChanged);
+                        },
                     ))
                 }
                 Err(error) => {

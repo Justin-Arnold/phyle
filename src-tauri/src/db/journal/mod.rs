@@ -195,6 +195,21 @@ fn page(conn: &Connection, limit: u32) -> Sql<JournalPage> {
 }
 
 impl Db {
+    /// A run can be older than the displayed page and still own output.
+    pub(crate) fn tool_history(&self) -> Result<std::collections::HashSet<String>> {
+        self.run(|conn| {
+            let mut query = conn
+                .prepare("SELECT id FROM journal WHERE kind = 'log' AND operation = 'custom-tool'")
+                .ctx(READING)?;
+            let ids = query
+                .query_map([], |row| row.get::<_, String>(0))
+                .ctx(READING)?
+                .collect::<rusqlite::Result<_>>()
+                .ctx(READING)?;
+            Ok(ids)
+        })
+    }
+
     pub fn journal_list(&self, limit: u32) -> Result<JournalPage> {
         self.run(|conn| with_tx(conn, READING, |tx| page(tx, limit)))
     }

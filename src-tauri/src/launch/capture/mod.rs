@@ -87,6 +87,32 @@ impl Captures {
         self.session().find(id).map(|r| r.output.page(until))
     }
 
+    /// Only test IDs already linked when this read began. A concurrently
+    /// finishing command checks its own new summary after linking it.
+    pub fn reconcile(&self, db: &Db) {
+        let mut removed: std::collections::HashSet<_> = self
+            .session()
+            .runs
+            .iter()
+            .filter_map(|r| r.info.journal_id.clone())
+            .collect();
+        if removed.is_empty() {
+            return;
+        }
+        let Ok(kept) = db.tool_history() else {
+            return;
+        };
+        removed.retain(|id| !kept.contains(id));
+        if !removed.is_empty() {
+            self.session().runs.retain(|r| {
+                r.info
+                    .journal_id
+                    .as_ref()
+                    .is_none_or(|id| !removed.contains(id))
+            });
+        }
+    }
+
     pub fn shutdown(&self) {
         {
             let mut session = self.session();
@@ -161,6 +187,7 @@ impl Captures {
                 run.info.stopping = false;
                 run.info.journal_id = saved.ok().map(|entry| entry.id);
             }
+            handle.reconcile(&db);
             changed();
         });
         Ok(id)

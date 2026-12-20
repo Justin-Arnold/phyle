@@ -18,6 +18,7 @@ use crate::db::{
 };
 use crate::error::Result;
 use crate::jobs::{queue::JournalChanged, Queue};
+use crate::launch::capture::Captures;
 
 #[tauri::command]
 #[specta::specta]
@@ -171,15 +172,19 @@ pub async fn journal_list(limit: u32, store: State<'_, Db>) -> Result<JournalPag
 #[tauri::command]
 #[specta::specta]
 pub async fn journal_clear(
+    runs: State<'_, Captures>,
     limit: u32,
     store: State<'_, Db>,
     queue: State<'_, Queue>,
 ) -> Result<JournalPage> {
     let queue = queue.inner().clone();
+    let runs = runs.inner().clone();
     store
         .in_background(move |db| {
             queue.flush_journal()?;
-            db.journal_clear(limit)
+            let page = db.journal_clear(limit)?;
+            runs.reconcile(db);
+            Ok(page)
         })
         .await
 }
@@ -188,11 +193,19 @@ pub async fn journal_clear(
 #[tauri::command]
 #[specta::specta]
 pub async fn journal_log(
+    runs: State<'_, Captures>,
     line: LogLine,
     store: State<'_, Db>,
     app: tauri::AppHandle,
 ) -> Result<JournalEntry> {
-    let entry = store.in_background(move |db| db.journal_log(line)).await?;
+    let runs = runs.inner().clone();
+    let entry = store
+        .in_background(move |db| {
+            let entry = db.journal_log(line)?;
+            runs.reconcile(db);
+            Ok(entry)
+        })
+        .await?;
     crate::events::emit(&app, JournalChanged);
     Ok(entry)
 }
