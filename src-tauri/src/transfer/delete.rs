@@ -192,7 +192,10 @@ fn trash_all(job: &JobCtx, paths: Vec<(usize, String)>) -> (Vec<ItemReport>, boo
             outcomes.push(ItemReport::stopped(index, typed, None, error, false));
             return (outcomes, true);
         }
-        let outcome = trash_one(index, typed);
+        let outcome = match job.recheck() {
+            Ok(()) => trash_one(index, typed),
+            Err(error) => ItemReport::error(index, typed, None, error, false),
+        };
         job.ended(&outcome);
         outcomes.push(outcome);
         job.meter().add(0, 1);
@@ -255,7 +258,7 @@ where
 
         let existed = affected::exists(&path);
         let was_folder = affected::is_folder(&path);
-        let result = remove(&path);
+        let result = job.recheck().and_then(|()| remove(&path));
         if !walks {
             job.meter().add(0, 1);
             job.report();

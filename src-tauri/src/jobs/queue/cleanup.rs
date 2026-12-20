@@ -53,6 +53,10 @@ pub(super) async fn run(
             continue;
         }
 
+        let review = batch.clone();
+        let job = &job.reviewed(Arc::new(move |placed| {
+            review.recheck(&review.items[index], placed)
+        }));
         job.meter().reset();
         let result = match batch.action {
             CleanupAction::Move => {

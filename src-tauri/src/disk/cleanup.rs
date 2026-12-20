@@ -96,6 +96,11 @@ impl Cleanup {
     }
 
     pub fn check(&self, item: &CheckedPath) -> Result<()> {
+        self.recheck(item, None)
+    }
+
+    /// After a staged move, only the stage we placed may occupy the target.
+    pub fn recheck(&self, item: &CheckedPath, placed: Option<u64>) -> Result<()> {
         let row = inspect(Path::new(&item.path))?;
         if row.protected {
             return Err(
@@ -121,7 +126,13 @@ impl Cleanup {
             if Volumes::read()?.protected(path) {
                 return Err(invalid("The destination is protected.").at(target));
             }
-            paths::ensure_free(path, false)?;
+            if let Some(ino) = placed {
+                if !fs::symlink_metadata(path).is_ok_and(|m| m.ino() == ino) {
+                    return Err(invalid("The copy changed. The original was kept.").at(target));
+                }
+            } else {
+                paths::ensure_free(path, false)?;
+            }
         }
         Ok(())
     }
@@ -156,6 +167,11 @@ mod tests {
         batch.destination = Some(destination(&d.join("out")).unwrap());
         fs::write(d.join("out/in"), "conflict").unwrap();
         assert!(batch.check(&item).is_err());
+        let placed = fs::metadata(d.join("out/in")).unwrap().ino();
+        assert!(batch.recheck(&item, Some(placed + 1)).is_err());
+        batch.recheck(&item, Some(placed)).unwrap();
+        fs::write(d.join("in"), "new content").unwrap();
+        assert!(batch.recheck(&item, Some(placed)).is_err());
         batch.items.push(item);
         assert!(batch.validate().is_err());
     }

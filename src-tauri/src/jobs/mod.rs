@@ -272,6 +272,7 @@ pub struct JobCtx {
     sink: Option<Arc<dyn Sink>>,
     /// Where its items sit in the journal, for a job the queue runs.
     positions: Option<Arc<Positions>>,
+    review: Option<crate::copier::MoveGuard>,
 }
 
 impl JobCtx {
@@ -296,6 +297,7 @@ impl JobCtx {
             meter: Arc::default(),
             sink: None,
             positions: None,
+            review: None,
         }
     }
 
@@ -314,6 +316,7 @@ impl JobCtx {
             meter,
             sink: Some(sink),
             positions: None,
+            review: None,
         }
     }
 
@@ -321,6 +324,17 @@ impl JobCtx {
     pub(crate) fn with_positions(mut self, positions: Arc<Positions>) -> Self {
         self.positions = Some(positions);
         self
+    }
+
+    pub(crate) fn reviewed(&self, guard: crate::copier::MoveGuard) -> Self {
+        Self {
+            review: Some(guard),
+            ..self.clone()
+        }
+    }
+
+    pub(crate) fn recheck(&self) -> Result<()> {
+        self.review.as_ref().map_or(Ok(()), |check| check(None))
     }
 
     pub fn id(&self) -> Option<&str> {
@@ -378,6 +392,14 @@ impl JobCtx {
     /// tell the item there is this job's. `None` for work the queue doesn't
     /// run.
     pub fn placing_for(&self, from: &str, to: &str) -> Option<Placing> {
+        let mut placing = self.journal_placing(from, to);
+        if let Some(check) = &self.review {
+            placing.get_or_insert_with(|| Placing::new(|_| {})).guard = Some(check.clone());
+        }
+        placing
+    }
+
+    fn journal_placing(&self, from: &str, to: &str) -> Option<Placing> {
         let position = self.position_of(from, Some(to))?;
         let sink = self.sink.clone()?;
         let id = self.id.clone()?;

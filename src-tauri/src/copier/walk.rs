@@ -305,6 +305,9 @@ where
 
         // The same commit as a staged replacement: without `overwrite` it
         // can't clobber an item that appeared after the check above.
+        if let Some(check) = placing.and_then(|p| p.guard.as_ref()) {
+            check(None)?;
+        }
         match stage::commit(from, to, overwrite) {
             Ok(()) => {
                 let size = plan::measure(to, symlinks, &mut HashSet::new(), &mut self.checkpoint)?;
@@ -340,9 +343,53 @@ where
         copied.map_err(|error| unstaged(error, stage.path(), to))?;
         self.check(from)?;
         Placing::before(placing, stage.path());
+        let verify = placing.and_then(|p| p.guard.as_ref());
+        let mut placed = None;
+        if let Some(check) = verify {
+            use std::os::unix::fs::MetadataExt;
+            check(None)?;
+            placed = Some(
+                fs::symlink_metadata(stage.path())
+                    .map_err(|e| Error::io("Check staged copy", to, e))?
+                    .ino(),
+            );
+        }
         stage.finish_move(to, overwrite)?;
-
+        if let Some(check) = verify {
+            check(placed)?;
+        }
         local::remove(from)
+    }
+}
+
+#[cfg(test)]
+mod checked_moves {
+    use super::*;
+    use crate::backend::scratch::Scratch;
+    use crate::error::ErrorKind;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_failed_final_check_leaves_both_the_copy_and_original() {
+        let d = Scratch::new("checked-move");
+        let from = d.join("in");
+        let to = d.join("out");
+        fs::write(&from, "original").unwrap();
+        let mut placing = Placing::new(|_| {});
+        let replace = from.clone();
+        placing.guard = Some(Arc::new(move |placed| {
+            if placed.is_some() {
+                fs::write(&replace, "changed during move").unwrap();
+                return Err(Error::new(ErrorKind::InvalidInput, "Source changed"));
+            }
+            Ok(())
+        }));
+        let mut walk = Walk::new(|_| {}, |_| Ok(()));
+        assert!(walk
+            .move_by_copy(&from, &to, false, Symlinks::Preserve, None, Some(&placing))
+            .is_err());
+        assert_eq!(fs::read_to_string(&from).unwrap(), "changed during move");
+        assert_eq!(fs::read_to_string(&to).unwrap(), "original");
     }
 }
 

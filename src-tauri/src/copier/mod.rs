@@ -65,18 +65,28 @@ pub struct CopyItem {
 /// which inode the stage is, so Resume can tell the item at the destination
 /// is the one this job put there. It's given the stage's path.
 #[derive(Clone)]
-pub struct Placing(Arc<dyn Fn(&Path) + Send + Sync>);
+pub struct Placing {
+    record: Arc<dyn Fn(&Path) + Send + Sync>,
+    pub(crate) guard: Option<MoveGuard>,
+}
+
+/// Check before committing and again before removing a cross-device
+/// original, with the inode of its copy on the second call.
+pub(crate) type MoveGuard = Arc<dyn Fn(Option<u64>) -> Result<()> + Send + Sync>;
 
 impl Placing {
     pub fn new(record: impl Fn(&Path) + Send + Sync + 'static) -> Self {
-        Self(Arc::new(record))
+        Self {
+            record: Arc::new(record),
+            guard: None,
+        }
     }
 
     /// Tells `placing`, if there is one, that `stage` is about to go in
     /// place.
     fn before(placing: Option<&Self>, stage: &Path) {
         if let Some(placing) = placing {
-            (placing.0)(stage);
+            (placing.record)(stage);
         }
     }
 }
