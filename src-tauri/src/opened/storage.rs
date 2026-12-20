@@ -56,14 +56,15 @@ pub(super) fn mkdir(path: &Path) -> Result<()> {
 }
 
 fn runtime(base: PathBuf) -> Option<PathBuf> {
-    (base.is_absolute() && owned_mode(&base) == Some(0o700)).then(|| base.join("phyle"))
+    (base.is_absolute() && owned_mode(&base) == Some(0o700))
+        .then(|| base.join(crate::identity::TEMP_ROOT))
 }
 
 fn locations() -> (Option<PathBuf>, PathBuf) {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .and_then(runtime);
-    let fallback = std::env::temp_dir().join(format!("phyle-{}", uid()));
+    let fallback = std::env::temp_dir().join(format!("{}-{}", crate::identity::TEMP_ROOT, uid()));
     (runtime, fallback)
 }
 
@@ -104,7 +105,10 @@ mod tests {
         let disk = temp.join("disk");
         mkdir(&base).unwrap();
         let pick = |size| choose(size, runtime(base.clone()), disk.clone()).unwrap();
-        assert_eq!(pick(Some(RUNTIME_LIMIT)), base.join("phyle"));
+        assert_eq!(
+            pick(Some(RUNTIME_LIMIT)),
+            base.join(crate::identity::TEMP_ROOT)
+        );
         assert!(!disk.exists());
         assert_eq!(pick(Some(RUNTIME_LIMIT + 1)), disk);
         assert_eq!(pick(None), disk);

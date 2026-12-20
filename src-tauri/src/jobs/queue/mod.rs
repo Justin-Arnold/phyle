@@ -218,8 +218,9 @@ impl Queue {
             board.made += 1;
             let created_at = now();
             let id = format!(
-                "{}-{:x}-{}",
+                "{}-{}{:x}-{}",
                 start.request.kind().word(),
+                if crate::identity::DISK { "disk-" } else { "" },
                 created_at,
                 board.made
             );

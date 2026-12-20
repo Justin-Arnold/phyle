@@ -63,6 +63,11 @@ pub fn open<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
     let config = configured(config, saved_size);
 
     let mut builder = WebviewWindowBuilder::from_config(app.handle(), &config)?;
+    if crate::identity::DISK {
+        builder = builder
+            .title("Phyle Disk")
+            .initialization_script("window.__PHYLE_DISK__ = true;");
+    }
     if let Some(script) = probe_script(std::env::var(PROBE_VARIABLE).ok().as_deref()) {
         builder = builder.initialization_script(&script);
     }

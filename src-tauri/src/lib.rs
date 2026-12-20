@@ -39,6 +39,7 @@ pub mod desktop;
 pub mod drives;
 pub mod error;
 pub mod events;
+mod identity;
 pub mod ipc;
 pub mod jobs;
 pub mod launch;
@@ -163,7 +164,9 @@ pub fn run() {
             desktop::buttons::watch(app.handle().clone());
             desktop::window::open(app)?;
             #[cfg(target_os = "linux")]
-            desktop::file_manager::serve(app.handle().clone());
+            if !identity::DISK {
+                desktop::file_manager::serve(app.handle().clone());
+            }
             Ok(())
         })
         .build(tauri::generate_context!())

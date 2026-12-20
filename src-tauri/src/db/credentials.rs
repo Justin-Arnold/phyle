@@ -4,7 +4,7 @@
 use crate::error::{Error, ErrorKind, Result};
 
 /// The keyring service every secret is filed under.
-const SERVICE: &str = "xyz.lab118.phyle.connections.v1";
+const SERVICE: &str = crate::identity::KEYRING;
 
 /// Somewhere to keep secrets by reference. Tests use one held in memory.
 pub(super) trait SecretStore: Send + Sync {

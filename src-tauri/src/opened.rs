@@ -75,6 +75,9 @@ pub fn sweep() {
         sweep_in(&root, started);
     }
     // Older releases kept opened copies directly in the system temp folder.
+    if crate::identity::DISK {
+        return;
+    }
     for kind in Kind::COPIES {
         sweep_kind(&std::env::temp_dir().join(kind.folder()), started);
     }

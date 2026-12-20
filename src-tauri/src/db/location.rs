@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use crate::error::{Error, ErrorKind, Result};
 
 /// The folder under the data home, the same one Tauri uses for app data.
-const APP_FOLDER: &str = "xyz.lab118.phyle";
+const APP_FOLDER: &str = crate::identity::APP_ID;
 const FILE_NAME: &str = "phyle.db";
 
 const FOLDER_MODE: u32 = 0o700;
