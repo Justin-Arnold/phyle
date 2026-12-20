@@ -219,6 +219,92 @@ fn pruning_keeps_the_newest_finished_and_every_undismissed_interrupted_job() {
 }
 
 #[test]
+fn clearing_checks_the_entire_journal_and_keeps_only_work_we_still_need() {
+    let scratch = Scratch::new("journal-clear");
+    let store = fresh(&scratch);
+    let mut writer = store.journal_writer().unwrap();
+    writer
+        .write(|batch| {
+            for i in 0..180 {
+                batch.log_line(line("Renamed"), i)?;
+            }
+            batch.log_line(
+                LogLine {
+                    failed: true,
+                    ..line("Couldn't rename")
+                },
+                181,
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    for status in [
+        "queued",
+        "running",
+        "pausing",
+        "paused",
+        "cancelling",
+        "completed",
+        "cancelled",
+        "failed",
+        "interrupted",
+    ] {
+        write_job(&store, status, status);
+    }
+    write_job(&store, "dismissed", "interrupted");
+    writer
+        .write(|batch| {
+            batch.dismiss("dismissed", 201)?;
+            batch.unresumable("interrupted")?;
+            batch.insert_job(&job("retry"))?;
+            batch.set_status("retry", "failed", None, JobFollowUp::Retry, 300)
+        })
+        .unwrap();
+
+    // Even when only the protected failure fits, older history enables Clear.
+    let before = store.journal_list(1).unwrap();
+    assert_eq!(before.entries[0].id, "retry");
+    assert!(before.can_clear);
+    let page = store.journal_clear(1).unwrap();
+    assert_eq!(page.entries.len(), 1);
+    assert!(!page.can_clear);
+    for id in [
+        "queued",
+        "running",
+        "pausing",
+        "paused",
+        "cancelling",
+        "interrupted",
+    ] {
+        assert_eq!(status_of(&store, id).as_deref(), Some(id));
+        assert_eq!(item_count(&store, id), 2);
+    }
+    assert_eq!(store.journal_clear(120).unwrap().entries.len(), 7);
+    assert_eq!(count_rows(&store, "journal"), 7);
+    writer.write(|batch| batch.dismiss("retry", 301)).unwrap();
+    assert!(store.journal_list(1).unwrap().can_clear);
+    store.journal_clear(120).unwrap();
+    assert_eq!(status_of(&store, "retry"), None);
+}
+
+#[test]
+fn a_failed_clear_rolls_back_all_removals() {
+    let scratch = Scratch::new("journal-clear-rollback");
+    let store = fresh(&scratch);
+    write_job(&store, "completed", "completed");
+    write_job(&store, "running", "running");
+    raw(&store)
+        .execute_batch(
+            "CREATE TRIGGER fail_clear AFTER DELETE ON journal
+             BEGIN SELECT RAISE(FAIL, 'store failure'); END;",
+        )
+        .unwrap();
+    assert!(store.journal_clear(120).is_err());
+    assert_eq!(count_rows(&store, "journal"), 2);
+    assert_eq!(item_count(&store, "running"), 2);
+}
+
+#[test]
 fn the_log_lists_jobs_and_lines_newest_first() {
     let scratch = Scratch::new("journal-log");
     let store = fresh(&scratch);
