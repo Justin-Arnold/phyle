@@ -1172,6 +1172,8 @@ export type Hit_Serialize = {
 	score: number,
 };
 
+export type Hold = "never" | "onFailure" | "always";
+
 /**  A server key shown to the user to trust. */
 export type HostKey = {
 	/**  The server, as its key is recorded: the host name or its alias. */
@@ -2361,6 +2363,8 @@ export type RetainedCopy = {
 	stamp: string,
 };
 
+export type RunMode = { kind: "direct" } | { kind: "terminal"; terminal: string; hold: Hold };
+
 /**  Read, write and execute bits for one class of user. */
 export type Rwx = {
 	read: boolean,
@@ -2574,6 +2578,7 @@ export type ToolInput = "selection" | "folder" | "none";
 export type ToolRequest = ToolRequest_Serialize | ToolRequest_Deserialize;
 
 export type ToolRequest_Deserialize = {
+	mode: RunMode,
 	command: string,
 	paths: string[],
 	cwd?: string | null,
@@ -2581,6 +2586,7 @@ export type ToolRequest_Deserialize = {
 };
 
 export type ToolRequest_Serialize = {
+	mode: RunMode,
 	command: string,
 	paths: string[],
 	cwd: string | null,

@@ -88,6 +88,7 @@ describe('readSettings', () => {
         'not a tool',
       ],
     });
+    expect(settings.customTools.every(t => t.mode === 'direct' && t.hold === 'onFailure')).toBe(true);
     expect(settings.customTools.map(({ input, workingDirectory }) => [input, workingDirectory])).toEqual([
       ['selection', ''], ['selection', ''],
     ]);

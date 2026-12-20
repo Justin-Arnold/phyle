@@ -17,6 +17,21 @@ const command = ref('');
 const extensions = ref('');
 const cwd = ref('');
 const input = computed(() => props.tool.input ?? 'selection');
+const modes = [
+  { value: 'direct', label: 'Direct launch' },
+  { value: 'terminal', label: 'External terminal' },
+];
+const holds = [
+  { value: 'never', label: 'Never' },
+  { value: 'onFailure', label: 'On failure' },
+  { value: 'always', label: 'Always' },
+];
+function setMode(value: string): void {
+  emit('change', { mode: value === 'terminal' ? value : 'direct' });
+}
+function setHold(value: string): void {
+  emit('change', { hold: value === 'always' || value === 'never' ? value : 'onFailure' });
+}
 const inputs = [
   { value: 'selection', label: 'Selection' },
   { value: 'folder', label: 'Current folder' },
@@ -138,6 +153,40 @@ function setAppliesTo(value: string): void {
         :options="inputs"
         :labelledby="`${base}-input-label`"
         @update:model-value="setInput"
+      />
+    </div>
+    <div
+      v-if="diskBuild"
+      class="flex min-w-0 flex-col gap-1"
+    >
+      <label
+        :id="`${base}-mode-label`"
+        :for="`${base}-mode`"
+        class="text-sm text-fg"
+      >Run mode</label>
+      <ChoiceSelect
+        :id="`${base}-mode`"
+        :model-value="tool.mode ?? 'direct'"
+        :options="modes"
+        :labelledby="`${base}-mode-label`"
+        @update:model-value="setMode"
+      />
+    </div>
+    <div
+      v-if="diskBuild && tool.mode === 'terminal'"
+      class="flex min-w-0 flex-col gap-1"
+    >
+      <label
+        :id="`${base}-hold-label`"
+        :for="`${base}-hold`"
+        class="text-sm text-fg"
+      >Keep terminal open</label>
+      <ChoiceSelect
+        :id="`${base}-hold`"
+        :model-value="tool.hold ?? 'onFailure'"
+        :options="holds"
+        :labelledby="`${base}-hold-label`"
+        @update:model-value="setHold"
       />
     </div>
     <TextField

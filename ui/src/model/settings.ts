@@ -1,3 +1,5 @@
+export type ToolMode = 'direct' | 'terminal';
+export type TerminalHold = 'never' | 'onFailure' | 'always';
 export type ToolInput = 'selection' | 'folder' | 'none';
 
 /** Old tools default to running directly on selected items. */
@@ -8,6 +10,8 @@ export interface CustomTool {
   readonly command: string;
   readonly enabled: boolean;
   readonly input?: ToolInput;
+  readonly mode?: ToolMode;
+  readonly hold?: TerminalHold;
   readonly workingDirectory?: string;
   readonly appliesTo: 'both' | 'files' | 'folders';
   /** Lowercase extensions without the dot; empty means any file. */
@@ -167,6 +171,8 @@ function customTools(value: unknown): CustomTool[] {
         name: text(tool.name, 80).trim(),
         command: text(tool.command, 600).trim(),
         enabled: tool.enabled !== false,
+        mode: oneOf<ToolMode>(tool.mode, ['direct', 'terminal'], 'direct'),
+        hold: oneOf<TerminalHold>(tool.hold, ['never', 'onFailure', 'always'], 'onFailure'),
         input: oneOf<ToolInput>(tool.input, ['selection', 'folder', 'none'], 'selection'),
         workingDirectory: text(tool.workingDirectory, 4096).trim(),
         appliesTo: oneOf(tool.appliesTo, ['both', 'files', 'folders'], 'both'),

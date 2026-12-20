@@ -291,14 +291,14 @@ describe('custom tools and the terminal', () => {
     await expect.poll(() => menuItem('Word count')).not.toBeNull();
     expect(menuItem('Shrink PDF')).toBeNull();
     menuItem('Word count')?.click();
-    await expect.poll(() => backend.callsOf('launch_tool')).toEqual([{ request: { command: 'wc', input: 'selection', paths: [`${HOME}/report.txt`], cwd: HOME } }]);
+    await expect.poll(() => backend.callsOf('launch_tool')).toEqual([{ request: { mode: { kind: 'direct' }, command: 'wc', input: 'selection', paths: [`${HOME}/report.txt`], cwd: HOME } }]);
   });
 
   it('keeps sidebar tools in order and never launches against a hidden selection', async () => {
     const base = { enabled: true, command: 'echo', appliesTo: 'both' as const, extensions: [] };
     useSettings().update({ customTools: [
       { ...base, id: 'first', name: 'PDF only', extensions: ['pdf'] },
-      { ...base, id: 'second', name: 'Folder tool', input: 'folder' },
+      { ...base, id: 'second', name: 'Folder tool', input: 'folder', mode: 'terminal', hold: 'always' },
       { ...base, id: 'third', name: 'Standalone', input: 'none', workingDirectory: '~/src' },
     ] });
     usePane('left').focusPath(`${HOME}/report.txt`);
@@ -310,8 +310,8 @@ describe('custom tools and the terminal', () => {
       button('Folder tool')!.click();
       button('Standalone')!.click();
       await expect.poll(() => backend.callsOf('launch_tool')).toEqual([
-        { request: { command: 'echo', input: 'folder', paths: [], cwd: HOME } },
-        { request: { command: 'echo', input: 'none', paths: [], cwd: '~/src' } },
+        { request: { mode: { kind: 'terminal', terminal: '', hold: 'always' }, command: 'echo', input: 'folder', paths: [], cwd: HOME } },
+        { request: { mode: { kind: 'direct' }, command: 'echo', input: 'none', paths: [], cwd: '~/src' } },
       ]);
       useSurface().showDisk();
       await nextTick();

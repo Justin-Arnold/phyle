@@ -188,7 +188,12 @@ export const useLaunching = defineStore('launching', () => {
     if (!useSurface().files || !request || !inDesktopApp()) return;
     if (request.paths.some(path => !canChange(path)) || (request.input === 'folder' && !canChange(folder))) return;
     try {
-      await call(commands.launchTool(request));
+      await call(commands.launchTool({
+        ...request,
+        mode: tool.mode === 'terminal'
+          ? { kind: 'terminal', terminal: settings.settings.terminalCommand, hold: tool.hold ?? 'onFailure' }
+          : { kind: 'direct' },
+      }));
     } catch (failure) {
       notices.failed(`Couldn’t run “${tool.name}”`, failure);
     }

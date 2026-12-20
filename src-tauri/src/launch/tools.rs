@@ -65,10 +65,21 @@ pub enum ToolInput {
 #[derive(serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolRequest {
+    mode: RunMode,
     command: String,
     paths: Vec<String>,
     cwd: Option<String>,
     input: ToolInput,
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum RunMode {
+    Direct,
+    Terminal {
+        terminal: String,
+        hold: super::terminal::Hold,
+    },
 }
 
 pub async fn run(
@@ -82,6 +93,7 @@ pub async fn run(
         paths,
         cwd,
         input,
+        mode,
     } = request;
     let (paths, cwd) = if input == ToolInput::Selection {
         stage_selection(&app, remotes, edit_sync, paths, cwd).await?
@@ -90,7 +102,12 @@ pub async fn run(
     };
     jobs::blocking(move || {
         let prepared = Runner::Tool.prepare(&command, &paths, cwd.as_deref(), input)?;
-        prepared.spawn(Runner::Tool)
+        match mode {
+            RunMode::Direct => prepared.spawn(Runner::Tool),
+            RunMode::Terminal { terminal, hold } => {
+                super::terminal::run_tool(&prepared.folder, &terminal, &prepared.words, hold)
+            }
+        }
     })
     .await
 }
