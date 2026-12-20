@@ -362,6 +362,31 @@ where
     }
 }
 
+/// Creates folder `to`, and its parents when missing. The folder itself must
+/// not exist yet, so a copy never merges into a folder that appeared after
+/// it was planned.
+pub(super) fn make_folder(to: &Path) -> Result<()> {
+    if let Some(parent) = to.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).map_err(|error| {
+            Error::io(
+                "Unable to create destination directory parent",
+                parent,
+                error,
+            )
+        })?;
+    }
+
+    match fs::create_dir(to) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(paths::occupied(to)),
+        Err(error) => Err(Error::io(
+            "Unable to create destination directory",
+            to,
+            error,
+        )),
+    }
+}
+
 #[cfg(test)]
 mod checked_moves {
     use super::*;
@@ -390,30 +415,5 @@ mod checked_moves {
             .is_err());
         assert_eq!(fs::read_to_string(&from).unwrap(), "changed during move");
         assert_eq!(fs::read_to_string(&to).unwrap(), "original");
-    }
-}
-
-/// Creates folder `to`, and its parents when missing. The folder itself must
-/// not exist yet, so a copy never merges into a folder that appeared after
-/// it was planned.
-pub(super) fn make_folder(to: &Path) -> Result<()> {
-    if let Some(parent) = to.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-        fs::create_dir_all(parent).map_err(|error| {
-            Error::io(
-                "Unable to create destination directory parent",
-                parent,
-                error,
-            )
-        })?;
-    }
-
-    match fs::create_dir(to) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(paths::occupied(to)),
-        Err(error) => Err(Error::io(
-            "Unable to create destination directory",
-            to,
-            error,
-        )),
     }
 }
