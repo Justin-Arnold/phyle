@@ -3,14 +3,17 @@ import { computed } from 'vue';
 import { TabsContent, TabsList, TabsRoot, TabsTrigger } from 'reka-ui/vapor';
 import { useJobs } from '@/stores/jobs';
 import { useJournal } from '@/stores/journal';
+import { useSurface } from '@/stores/surface';
 import { useLayout } from '@/stores/layout';
 import JobRow from '../JobRow.vue';
+import DiskInfo from './DiskInfo.vue';
 import InfoTab from './InfoTab.vue';
 import LogTab from './LogTab.vue';
 
 const jobs = useJobs();
 const journal = useJournal();
 const layout = useLayout();
+const surface = useSurface();
 const running = computed(() => jobs.active.length);
 
 const tab =
@@ -65,7 +68,8 @@ const tab =
         value="info"
         class="flex min-h-0 flex-1 flex-col outline-none"
       >
-        <InfoTab />
+        <InfoTab v-if="surface.files" />
+        <DiskInfo v-else />
       </TabsContent>
       <TabsContent
         value="work"

@@ -1,3 +1,4 @@
+import { useSurface } from '@/stores/surface';
 import { defineStore } from 'pinia';
 import { computed, ref, shallowRef, watch } from 'vue';
 import { commands, type Value } from '@/api/bindings';
@@ -170,6 +171,7 @@ export const useSession = defineStore('session', () => {
     if (!saved) {
       return;
     }
+    useSurface().showFiles();
     const [first, second] = saved.panes;
     if (first) {
       apply(left, first);

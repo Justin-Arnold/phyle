@@ -1,3 +1,4 @@
+import { useSurface } from '@/stores/surface';
 import { defineStore } from 'pinia';
 import { computed, ref, shallowRef, watch } from 'vue';
 import { PhyleError } from '@/api/call';
@@ -169,6 +170,7 @@ export const useWorkspace = defineStore('workspace', () => {
 
   /** Opens `path` in the active pane, or in a new tab there, and focuses the pane. */
   function openHere(path: string, inNewTab = false): void {
+    useSurface().showFiles();
     const pane = usePane(activePane.value);
     if (inNewTab) {
       pane.newTab({ path });

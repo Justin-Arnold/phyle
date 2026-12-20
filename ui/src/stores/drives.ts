@@ -1,3 +1,4 @@
+import { useSurface } from '@/stores/surface';
 import { defineStore } from 'pinia';
 import { computed, shallowRef, watch } from 'vue';
 import { commands, events, type Drive_Serialize, type RemoteDependents, type RemoteHealth_Serialize, type RemoteStatus } from '@/api/bindings';
@@ -259,6 +260,7 @@ export const useDrives = defineStore('drives', () => {
     if (path === null) {
       return;
     }
+    useSurface().showFiles();
     const workspace = useWorkspace();
     const pane = usePane(workspace.activePane);
     if (inNewTab) {

@@ -1,5 +1,5 @@
 <script setup vapor lang="ts">
-import { onBeforeUnmount, onMounted, watch } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, watch } from 'vue';
 import { applyAppearance } from '@/theme/appearance';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { preventWebHistory } from '@/interaction/history';
@@ -13,6 +13,7 @@ import { useSession } from '@/stores/session';
 import { startShows } from '@/stores/shows';
 import { useSettings } from '@/stores/settings';
 import { useWorkspace } from '@/stores/workspace';
+import { useSurface } from '@/stores/surface';
 import { useDisk, diskBuild } from '@/stores/disk';
 import DiskExplorer from './components/DiskExplorer.vue';
 import DuplicateFinder from './components/DuplicateFinder.vue';
@@ -60,6 +61,13 @@ import { LAYOUT_LIMITS } from '@/model/session';
 
 const workspace = useWorkspace();
 const disk = useDisk();
+const surface = useSurface();
+watch(() => surface.files, async (files) => {
+  if (files) {
+    await nextTick();
+    workspace.focusPane(workspace.activePane);
+  }
+});
 const collection = useCollection();
 const notices = useNotices();
 const jobs = useJobs();
@@ -165,7 +173,6 @@ function typingIn(target: EventTarget | null): boolean {
 
 /** App-wide keys, for presses nothing closer to the focus handled. */
 function onKeydown(event: KeyboardEvent): void {
-  if (disk.visible || collection.open) return;
   if (event.defaultPrevented || event.isComposing) {
     return;
   }
@@ -177,6 +184,7 @@ function onKeydown(event: KeyboardEvent): void {
   const contexts = new Set(typingIn(event.target) ? ['input'] : []);
   const id = chord ? resolve(appKeymap, chord, contexts) : null;
   const command = id ? appCommandById.get(id) : undefined;
+  if (!surface.files && !['sidebar.toggle', 'preview.toggle', 'app.settings'].includes(id ?? '')) return;
   if (command && commandAvailable(command, settings.settings.features)) {
     event.preventDefault();
     command.run(appCommandContext());
@@ -198,35 +206,7 @@ onBeforeUnmount(() => {
 <template>
   <main class="flex h-screen flex-col bg-bg font-sans text-base text-fg">
     <TitleBar />
-    <CleanupList v-if="diskBuild && collection.open" />
-    <SimilarMedia
-      v-if="diskBuild"
-      v-show="disk.visible && disk.tool==='Similar Media' && !collection.open"
-    />
-    <AppInventory
-      v-if="diskBuild"
-      v-show="disk.visible && disk.tool==='Applications' && !collection.open"
-    />
-    <NixStorage
-      v-if="diskBuild"
-      v-show="disk.visible && disk.tool==='Nix' && !collection.open"
-    />
-    <DuplicateFinder
-      v-if="diskBuild"
-      v-show="disk.visible && disk.tool==='Duplicate Finder' && !collection.open"
-    />
-    <JunkFinder
-      v-if="diskBuild"
-      v-show="disk.visible && disk.tool==='Junk Finder' && !collection.open"
-    />
-    <DiskExplorer
-      v-if="diskBuild"
-      v-show="disk.visible && disk.tool==='Disk Explorer' && !collection.open"
-    />
-    <div
-      v-show="!disk.visible && !collection.open"
-      class="flex min-h-0 flex-1"
-    >
+    <div class="flex min-h-0 flex-1">
       <aside
         v-if="layout.sidebarVisible"
         class="flex shrink-0 flex-col bg-surface"
@@ -242,7 +222,35 @@ onBeforeUnmount(() => {
         label="Sidebar width"
         @resize="(width: number) => layout.setSidebarWidth(width)"
       />
-      <div class="flex min-w-0 flex-1">
+      <div
+        v-if="diskBuild"
+        v-show="!surface.files"
+        class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      >
+        <CleanupList v-if="collection.open" />
+        <SimilarMedia
+          v-show="disk.visible && disk.tool==='Similar Media' && !collection.open"
+        />
+        <AppInventory
+          v-show="disk.visible && disk.tool==='Applications' && !collection.open"
+        />
+        <NixStorage
+          v-show="disk.visible && disk.tool==='Nix' && !collection.open"
+        />
+        <DuplicateFinder
+          v-show="disk.visible && disk.tool==='Duplicate Finder' && !collection.open"
+        />
+        <JunkFinder
+          v-show="disk.visible && disk.tool==='Junk Finder' && !collection.open"
+        />
+        <DiskExplorer
+          v-show="disk.visible && disk.tool==='Disk Explorer' && !collection.open"
+        />
+      </div>
+      <div
+        v-show="surface.files"
+        class="flex min-w-0 flex-1"
+      >
         <div
           class="flex min-w-0"
           :style="{ flex: `0 0 ${layout.split}%` }"

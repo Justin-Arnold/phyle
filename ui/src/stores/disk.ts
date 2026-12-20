@@ -1,13 +1,14 @@
-import { computed, ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef, toRef } from 'vue';
 import { defineStore } from 'pinia';
 import { commands, type DiskRow_Serialize as DiskRow } from '@/api/bindings';
 import { call } from '@/api/call';
 import { useNotices } from './notices';
 
-export const diskBuild = typeof window !== 'undefined' && '__PHYLE_DISK__' in window;
+import { useSurface } from './surface';
+export { diskBuild } from './surface';
 
 export const useDisk = defineStore('disk', () => {
-  const visible = ref(diskBuild);
+  const visible = toRef(useSurface(), 'disk');
   const tools = ['Disk Explorer', 'Duplicate Finder', 'Junk Finder', 'Nix', 'Applications', 'Similar Media'] as const;
   const tool = ref<typeof tools[number]>('Disk Explorer');
   const root = ref('');

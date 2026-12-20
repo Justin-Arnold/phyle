@@ -1,3 +1,4 @@
+import { useSurface } from '@/stores/surface';
 import type { Bookmark_Serialize } from '@/api/bindings';
 import { fullLocation, nameOf, parentOf } from '@/model/paths';
 import { useLaunching } from '@/stores/launching';
@@ -24,6 +25,7 @@ export function openFavorite(favorite: Bookmark_Serialize, action: 'show' | 'ope
     useNotices().show('Couldn’t find the containing folder.', 'error');
     return;
   }
+  useSurface().showFiles();
   const pane = usePane(workspace.activePane);
   if (choice === 'new-tab') {
     pane.newTab({ path: folder }, { reveal: { path, kind: 'file' } });

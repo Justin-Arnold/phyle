@@ -1,9 +1,10 @@
-import { computed, ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef, toRef } from 'vue';
 import { defineStore } from 'pinia';
 import { commands, type DiskRow_Serialize as Row, type CleanupAction } from '@/api/bindings';
 import { call } from '@/api/call';
 import { cleanupSelection, included } from '@/model/cleanup';
 import { useJobs } from './jobs';
+import { useSurface } from './surface';
 import { useDisk } from './disk';
 import { usePane } from './pane';
 import { useWorkspace } from './workspace';
@@ -15,7 +16,7 @@ export const useCollection = defineStore('collection', () => {
   const checked = ref(new Set<string>());
   const references = ref<string[]>([]);
   const keepers = ref(new Map<string,{path:string;stamp:string}>());
-  const open = ref(false);
+  const open = toRef(useSurface(), 'cleanup');
   const busy = ref(false);
   const status = ref('');
   const outcomes = shallowRef<{path:string; result:string}[]>([]);
