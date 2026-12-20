@@ -7,6 +7,7 @@ import type { Entry } from '@/model/entry';
 import { formatSize } from '@/model/format';
 import { treemap } from '@/model/treemap';
 import { useDisk } from '@/stores/disk';
+import { useCollection } from '@/stores/collection';
 import { useDrives } from '@/stores/drives';
 import { useNotices } from '@/stores/notices';
 import { usePane } from '@/stores/pane';
@@ -15,6 +16,7 @@ import LucideIcon from './LucideIcon.vue';
 import MediaPreview from './preview/MediaPreview.vue';
 
 const disk = useDisk();
+const list = useCollection();
 const drives = useDrives();
 const workspace = useWorkspace();
 const path = ref('');
@@ -534,6 +536,34 @@ function navigate(event: KeyboardEvent){
         >
           {{ disk.selected.folder?'Open folder':'Preview' }}
         </button>
+        <template v-if="disk.selected && !disk.selected.protected">
+          <button
+            data-button
+            :disabled="list.busy"
+            @click="list.submit('move',disk.selected)"
+          >
+            Move…
+          </button>
+          <button
+            data-button
+            :disabled="list.busy"
+            @click="list.submit('trash',disk.selected)"
+          >
+            Trash…
+          </button>
+          <button
+            data-button
+            data-primary
+            :disabled="list.busy"
+            @click="list.add(disk.selected)"
+          >
+            {{ list.items.some(r=>r.path===disk.selected?.path) ? 'Collected' : 'Collect' }}
+          </button>
+        </template>
+        <span
+          v-else-if="disk.selected"
+          class="text-sm text-fg-muted"
+        >Protected or incomplete</span>
       </footer>
     </template>
     <div

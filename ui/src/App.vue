@@ -15,6 +15,8 @@ import { useSettings } from '@/stores/settings';
 import { useWorkspace } from '@/stores/workspace';
 import { useDisk, diskBuild } from '@/stores/disk';
 import DiskExplorer from './components/DiskExplorer.vue';
+import CleanupList from './components/CleanupList.vue';
+import { useCollection } from '@/stores/collection';
 import { useJobs } from '@/stores/jobs';
 import { useNotices } from '@/stores/notices';
 import { useTransfers } from '@/stores/transfers';
@@ -53,6 +55,7 @@ import { LAYOUT_LIMITS } from '@/model/session';
 
 const workspace = useWorkspace();
 const disk = useDisk();
+const collection = useCollection();
 const notices = useNotices();
 const jobs = useJobs();
 const layout = useLayout();
@@ -157,7 +160,7 @@ function typingIn(target: EventTarget | null): boolean {
 
 /** App-wide keys, for presses nothing closer to the focus handled. */
 function onKeydown(event: KeyboardEvent): void {
-  if (disk.visible) return;
+  if (disk.visible || collection.open) return;
   if (event.defaultPrevented || event.isComposing) {
     return;
   }
@@ -190,12 +193,13 @@ onBeforeUnmount(() => {
 <template>
   <main class="flex h-screen flex-col bg-bg font-sans text-base text-fg">
     <TitleBar />
+    <CleanupList v-if="diskBuild && collection.open" />
     <DiskExplorer
       v-if="diskBuild"
-      v-show="disk.visible"
+      v-show="disk.visible && !collection.open"
     />
     <div
-      v-show="!disk.visible"
+      v-show="!disk.visible && !collection.open"
       class="flex min-h-0 flex-1"
     >
       <aside

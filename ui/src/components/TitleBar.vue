@@ -1,7 +1,8 @@
 <script setup vapor lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { PanelLeft, PanelRight, SlidersHorizontal } from 'lucide';
-import { FolderTree, Columns2 } from 'lucide';
+import { FolderTree, Columns2, ListChecks } from 'lucide';
+import { useCollection } from '@/stores/collection';
 import { useDisk, diskBuild } from '@/stores/disk';
 import {
   PopoverContent,
@@ -34,6 +35,7 @@ import WorkspaceMenu from './WorkspaceMenu.vue';
 
 const windowButtons = useWindowButtons();
 const disk = useDisk();
+const collection = useCollection();
 const layout = useLayout();
 const settings = useSettings();
 const buttonStyle = computed(() => settings.settings.windowButtonStyle);
@@ -112,7 +114,7 @@ onBeforeUnmount(() => stopWatching?.());
         <button
           v-if="diskBuild"
           class="flex h-7 shrink-0 items-center gap-2 rounded-sm px-2 text-accent hover:bg-elevated"
-          @click="disk.visible=!disk.visible"
+          @click="collection.open=false; disk.visible=!disk.visible"
         >
           <LucideIcon :icon="disk.visible ? Columns2 : FolderTree" />
           {{ disk.visible ? 'Files' : 'Disk' }}
@@ -188,6 +190,22 @@ onBeforeUnmount(() => stopWatching?.());
         <span class="text-sm font-normal text-fg-muted">/ Phyle Disk</span>
       </div>
       <PaneToolbar v-else />
+      <button
+        v-if="diskBuild && !disk.visible && !collection.open"
+        class="mr-1 shrink-0 rounded-sm px-2 py-1 text-fg-muted hover:bg-elevated"
+        :disabled="collection.busy"
+        @click="collection.fromFiles()"
+      >
+        Collect
+      </button>
+      <button
+        v-if="diskBuild"
+        class="mr-2 flex shrink-0 items-center gap-2 rounded-sm px-2 py-1 text-accent hover:bg-elevated"
+        :aria-pressed="collection.open"
+        @click="collection.open=!collection.open"
+      >
+        <LucideIcon :icon="ListChecks" /> Cleanup list · {{ collection.items.length }}
+      </button>
       <BarDivider />
       <!-- The panel toggle sits at the edge, above the panel, as the sidebar's does on the left. -->
       <div class="flex shrink-0 items-center gap-1">
