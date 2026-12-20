@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import { commands, events, type AppChoices_Serialize, type SyncReport_Serialize } from '@/api/bindings';
 import { call, PhyleError } from '@/api/call';
 import { inDesktopApp } from '@/api/window';
+import { useToolRuns } from './toolRuns';
 import { useSurface } from './surface';
 import { toolTarget, type ToolEntry } from '@/model/customTools';
 import type { Entry } from '@/model/entry';
@@ -188,12 +189,13 @@ export const useLaunching = defineStore('launching', () => {
     if (!useSurface().files || !request || !inDesktopApp()) return;
     if (request.paths.some(path => !canChange(path)) || (request.input === 'folder' && !canChange(folder))) return;
     try {
-      await call(commands.launchTool({
+      const id = await call(commands.launchTool({
         ...request,
         mode: tool.mode === 'terminal'
           ? { kind: 'terminal', terminal: settings.settings.terminalCommand, hold: tool.hold ?? 'onFailure' }
-          : { kind: 'direct' },
+          : tool.mode === 'capture' ? { kind: 'capture', name: tool.name } : { kind: 'direct' },
       }));
+      if (id) await useToolRuns().launched(id);
     } catch (failure) {
       notices.failed(`Couldn’t run “${tool.name}”`, failure);
     }

@@ -20,6 +20,7 @@ const input = computed(() => props.tool.input ?? 'selection');
 const modes = [
   { value: 'direct', label: 'Direct launch' },
   { value: 'terminal', label: 'External terminal' },
+  { value: 'capture', label: 'Show output in Phyle' },
 ];
 const holds = [
   { value: 'never', label: 'Never' },
@@ -27,7 +28,7 @@ const holds = [
   { value: 'always', label: 'Always' },
 ];
 function setMode(value: string): void {
-  emit('change', { mode: value === 'terminal' ? value : 'direct' });
+  emit('change', { mode: value === 'terminal' || value === 'capture' ? value : 'direct' });
 }
 function setHold(value: string): void {
   emit('change', { hold: value === 'always' || value === 'never' ? value : 'onFailure' });
@@ -189,6 +190,12 @@ function setAppliesTo(value: string): void {
         @update:model-value="setHold"
       />
     </div>
+    <p
+      v-if="diskBuild && tool.mode === 'capture'"
+      class="col-span-2 text-xs text-fg-muted"
+    >
+      For commands that don’t need keyboard input. Phyle keeps output for this session and saves a summary in the Log.
+    </p>
     <TextField
       v-if="input === 'none'"
       :id="`${base}-cwd`"

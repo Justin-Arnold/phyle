@@ -5,6 +5,7 @@ import { createVaporApp, nextTick } from 'vue';
 import { commands, type JournalEntry_Serialize } from '@/api/bindings';
 import { useFolderCompare } from '@/stores/folderCompare';
 import { useJobs } from '@/stores/jobs';
+import { useToolRuns } from '@/stores/toolRuns';
 import { useJournal } from '@/stores/journal';
 import { useLaunching } from '@/stores/launching';
 import { useLayout } from '@/stores/layout';
@@ -737,6 +738,52 @@ describe('the log', () => {
       previous();
     };
   }
+
+  it('keeps completed output open, reopens it by journal ID and discards it on successful clear', async () => {
+    const run = { id: 'run-1', name: 'Status', stopping: false, failed: false, result: null, journalId: null };
+    const list = vi.spyOn(commands, 'toolRuns').mockResolvedValue([run]);
+    const read = vi.spyOn(commands, 'toolOutput').mockResolvedValue({ status: 'ok', data: {
+      text: 'session text', dropped: 100, total: 112, start: 100, end: 112,
+    } });
+    const tools = useToolRuns();
+    const output = () => document.querySelector('[aria-label="Command output"]')?.textContent;
+    const dismiss = () => document.querySelector<HTMLButtonElement>('[aria-label="Close output"]')?.click();
+    openLog();
+    try {
+      await tools.launched(run.id);
+      await expect.poll(output).toContain('session text');
+      expect(output()).toContain('Earlier output was discarded');
+      dismiss();
+      await expect.poll(() => buttonNamed('View output')).not.toBeNull();
+      expect(backend.callsOf('tool_stop')).toHaveLength(0);
+      buttonNamed('View output')?.click();
+      await expect.poll(output).toContain('Running');
+      buttonNamed('Stop')?.click();
+      await expect.poll(() => backend.callsOf('tool_stop')).toEqual([{ id: run.id }]);
+      backend.journal = [{ ...entry('summary'), operation: 'custom-tool', label: 'Status', kind: 'log' }];
+      list.mockResolvedValue([{ ...run, result: 'Stopped', journalId: 'summary' }]);
+      await tools.refresh();
+      await expect.poll(output).toContain('Stopped');
+      expect(useLayout().previewTab).toBe('log');
+      dismiss();
+      await expect.poll(() => buttonNamed('View output')).not.toBeNull();
+      buttonNamed('View output')?.click();
+      await expect.poll(output).toContain('session text');
+      backend.failJournalClear = true;
+      clear()?.click();
+      await expect.poll(() => useNotices().current?.text).toContain('busy');
+      expect(output()).toContain('session text');
+      backend.failJournalClear = false;
+      list.mockResolvedValue([]);
+      clear()?.click();
+      await expect.poll(output).toBeUndefined();
+      expect(useLayout().previewTab).toBe('log');
+    } finally {
+      list.mockRestore();
+      read.mockRestore();
+      tools.$dispose();
+    }
+  });
 
   it('clears earlier history immediately and leaves running and recoverable jobs in the Log', async () => {
     const interrupted = backend.jobs.interrupted(

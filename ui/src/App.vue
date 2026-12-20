@@ -26,6 +26,7 @@ import { useCollection } from '@/stores/collection';
 import { useJobs } from '@/stores/jobs';
 import { useNotices } from '@/stores/notices';
 import { useTransfers } from '@/stores/transfers';
+import { useToolRuns } from '@/stores/toolRuns';
 import { useLaunching } from '@/stores/launching';
 import { useLibrary } from '@/stores/library';
 import { useDrives } from '@/stores/drives';
@@ -134,6 +135,7 @@ onMounted(async () => {
   useWindowButtons().start();
   useSignIn().start();
   await settings.load();
+  if (diskBuild && inDesktopApp()) useToolRuns().start();
   // After the settings, so Network turned off never looks, even for a moment.
   useNetwork().start();
   // The accent and light or dark follow the settings as they change.

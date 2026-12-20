@@ -3,9 +3,11 @@ import { computed, onBeforeUnmount, onMounted } from 'vue';
 import { events } from '@/api/bindings';
 import { inDesktopApp } from '@/api/window';
 import { formatModified } from '@/model/format';
+import { useToolRuns } from '@/stores/toolRuns';
 import { useJournal } from '@/stores/journal';
 import { useSettings } from '@/stores/settings';
 
+const tools = useToolRuns();
 const journal = useJournal();
 const settings = useSettings();
 let closed = false;
@@ -41,6 +43,7 @@ const lines = computed(() =>
   journal.page.entries.map((entry) => {
     return {
       id: entry.id,
+      run: tools.byJournal.get(entry.id),
       label: entry.label,
       status: WORDS[entry.status] ?? 'Running',
       failed: entry.status === 'failed',
@@ -79,6 +82,13 @@ const lines = computed(() =>
           <span class="shrink-0 tabular-nums">{{ line.when }}</span>
           <span class="min-w-0 truncate">{{ line.detail || line.path }}</span>
         </span>
+        <button
+          v-if="line.run"
+          class="mt-1 self-start rounded-sm border border-line px-2 py-1 text-fg hover:bg-elevated"
+          @click="tools.show(line.run)"
+        >
+          View output
+        </button>
       </li>
     </ol>
   </div>

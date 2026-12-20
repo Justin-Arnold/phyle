@@ -1,4 +1,4 @@
-export type ToolMode = 'direct' | 'terminal';
+export type ToolMode = 'direct' | 'terminal' | 'capture';
 export type TerminalHold = 'never' | 'onFailure' | 'always';
 export type ToolInput = 'selection' | 'folder' | 'none';
 
@@ -171,7 +171,7 @@ function customTools(value: unknown): CustomTool[] {
         name: text(tool.name, 80).trim(),
         command: text(tool.command, 600).trim(),
         enabled: tool.enabled !== false,
-        mode: oneOf<ToolMode>(tool.mode, ['direct', 'terminal'], 'direct'),
+        mode: oneOf<ToolMode>(tool.mode, ['direct', 'terminal', 'capture'], 'direct'),
         hold: oneOf<TerminalHold>(tool.hold, ['never', 'onFailure', 'always'], 'onFailure'),
         input: oneOf<ToolInput>(tool.input, ['selection', 'folder', 'none'], 'selection'),
         workingDirectory: text(tool.workingDirectory, 4096).trim(),

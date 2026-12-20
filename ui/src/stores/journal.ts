@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import { computed, ref, shallowRef } from 'vue';
 import { commands, type JournalPage_Serialize } from '@/api/bindings';
 import { call } from '@/api/call';
+import { useToolRuns } from './toolRuns';
 import { useNotices } from './notices';
 
 /** Only the list is limited. The backend checks the whole journal for the button. */
@@ -34,6 +35,8 @@ export const useJournal = defineStore('journal', () => {
     clearing.value = true;
     try {
       page.value = await call(commands.journalClear(SHOWN));
+      const tools = useToolRuns();
+      if (tools.byJournal.size) await tools.refresh();
     } catch (failure) {
       notices.failed('Couldn’t clear the Log', failure);
     } finally {
