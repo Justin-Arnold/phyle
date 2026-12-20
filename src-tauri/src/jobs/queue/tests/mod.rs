@@ -1353,6 +1353,58 @@ fn measuring_is_never_journalled() {
 }
 
 #[test]
+fn clearing_and_pruning_preserve_a_real_retry_until_it_finishes() {
+    use crate::db::{Db, LogLine};
+    let scratch = Scratch::new("journal-live-retry");
+    let store = Db::open_scratch(scratch.join("phyle.db")).unwrap();
+    let (_, runner, sent) = scripted(&[("/a", &[DENIED]), ("/b", &[HALF_DONE])]);
+    let journal = DbJournal::start(store.journal_writer().unwrap(), || {});
+    let queue = Queue::new(runner, sent.clone(), Arc::new(journal), Jobs::default());
+    let retry = block_on(queue.run(copying(&["/a"]), None)).unwrap();
+    assert!(retry.can_retry && retry.can_retry_as_root);
+    let failed = block_on(queue.run(copying(&["/b"]), None)).unwrap();
+    assert!(!failed.can_retry && !failed.can_retry_as_root);
+    queue.flush_journal().unwrap();
+    let page = store.journal_clear(120).unwrap();
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(page.entries[0].id, retry.id);
+    assert!(!page.can_clear);
+    assert!(queue.state(&failed.id).is_some());
+
+    store
+        .journal_writer()
+        .unwrap()
+        .write(|batch| {
+            for _ in 0..=200 {
+                batch.log_line(
+                    LogLine {
+                        operation: "rename".into(),
+                        label: "Renamed".into(),
+                        detail: String::new(),
+                        path: None,
+                        failed: false,
+                    },
+                    i64::MAX,
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(store.journal_clear(120).unwrap().entries[0].id, retry.id);
+    assert_eq!(
+        retried(&queue, &sent, &retry.id, Some("test")).status,
+        JobStatus::Completed
+    );
+    queue.flush_journal().unwrap();
+    assert_eq!(
+        store.journal_list(120).unwrap().entries[0].status,
+        "completed"
+    );
+    assert!(store.journal_clear(120).unwrap().entries.is_empty());
+    assert!(queue.finish_journal(PATIENCE));
+}
+
+#[test]
 fn a_retry_writes_the_items_it_runs_again_at_their_places() {
     let (queue, _, sent, noted) = scripted_noted(&[("/b", &[FAILED]), ("/d", &[FAILED])]);
     let first = block_on(queue.run(copying(&["/a", "/b", "/c", "/d"]), None)).expect("ran");
