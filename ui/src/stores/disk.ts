@@ -8,7 +8,8 @@ export const diskBuild = typeof window !== 'undefined' && '__PHYLE_DISK__' in wi
 
 export const useDisk = defineStore('disk', () => {
   const visible = ref(diskBuild);
-  const duplicates = ref(false);
+  const tools = ['Disk Explorer', 'Duplicate Finder', 'Junk Finder'] as const;
+  const tool = ref<typeof tools[number]>('Disk Explorer');
   const root = ref('');
   const scanning = ref(false);
   const count = ref(0);
@@ -150,7 +151,8 @@ export const useDisk = defineStore('disk', () => {
       }
     } catch (e) { notices.show(say(e)); }
   }
-  return { visible, duplicates, root, scanning, count, error, hidden, logical, ranked, lastScan,
+  const junkPage = (id:number, offset:number) => call(commands.diskJunk(scanId,id,offset));
+  return { visible, tools, tool, junkPage, root, scanning, count, error, hidden, logical, ranked, lastScan,
     selected, trail, folder, branches, totals, files, fileCount, expanded, children,
     bytes, scan, stop, activate, toggle, reveal, more, focus, sort, rank };
 });

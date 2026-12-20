@@ -186,17 +186,25 @@ onBeforeUnmount(() => stopWatching?.());
         <LucideIcon
           :icon="FolderTree"
           class="text-accent"
-        /> {{ disk.duplicates ? 'Duplicate Finder' : 'Disk Explorer' }}
-        <span class="text-sm font-normal text-fg-muted">/ Phyle Disk</span>
+        /> Phyle Disk
       </div>
       <PaneToolbar v-else />
-      <button
+      <nav
         v-if="disk.visible && !collection.open"
-        class="mr-2 rounded-sm px-2 py-1 text-fg-muted hover:bg-elevated"
-        @click="disk.duplicates=!disk.duplicates"
+        aria-label="Disk tools"
+        class="mr-3 flex items-center gap-1"
       >
-        {{ disk.duplicates ? 'Disk Explorer' : 'Duplicate Finder' }}
-      </button>
+        <button
+          v-for="tool in disk.tools"
+          :key="tool"
+          class="rounded-sm px-2 py-1 text-fg-muted hover:bg-elevated"
+          :aria-pressed="disk.tool===tool"
+          :class="{'bg-elevated text-fg':disk.tool===tool}"
+          @click="disk.tool=tool"
+        >
+          {{ tool }}
+        </button>
+      </nav>
       <button
         v-if="diskBuild && !disk.visible && !collection.open"
         class="mr-1 shrink-0 rounded-sm px-2 py-1 text-fg-muted hover:bg-elevated"

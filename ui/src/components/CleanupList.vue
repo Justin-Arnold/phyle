@@ -34,7 +34,7 @@ const disk = useDisk();
         data-button
         @click="list.open=false"
       >
-        Back to {{ disk.visible ? (disk.duplicates ? 'Duplicate Finder' : 'Disk Explorer') : 'Files' }}
+        Back to {{ disk.visible ? disk.tool : 'Files' }}
       </button>
     </header>
     <div class="min-h-0 flex-1 overflow-y-auto">
