@@ -91,8 +91,8 @@ export const useDisk = defineStore('disk', () => {
   }
   async function scan(path: string) {
     if (scanning.value || !path) return;
-    const id = scanId = crypto.randomUUID();
-    version++;
+    // A session identifier also works on WebKit origins without randomUUID.
+    const id = scanId = `scan-${Date.now()}-${++version}`;
     scanning.value = true;
     root.value = path;
     error.value = '';

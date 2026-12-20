@@ -101,6 +101,11 @@ function navigate(event: KeyboardEvent){
   }
   if(preview.value || picking.value || !disk.folder) return;
   const active = disk.selected;
+  if (event.key.toLowerCase()==='c' && !event.ctrlKey && !event.metaKey && !event.altKey && active && !active.protected) {
+    event.preventDefault();
+    list.add(active);
+    return;
+  }
   if(event.key==='ArrowUp' || event.key==='ArrowDown'){
     const rows=lines.value.filter(l=>!l.more);
     const current=rows.findIndex(l=>l.item.id===active?.id);
@@ -553,7 +558,15 @@ function navigate(event: KeyboardEvent){
           </button>
           <button
             data-button
+            :disabled="list.busy"
+            @click="list.submit('permanent',disk.selected)"
+          >
+            <span class="text-danger">Delete permanently…</span>
+          </button>
+          <button
+            data-button
             data-primary
+            title="Add to cleanup list (C)"
             :disabled="list.busy"
             @click="list.add(disk.selected)"
           >
