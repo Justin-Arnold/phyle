@@ -36,6 +36,7 @@ pub mod backend;
 pub mod copier;
 pub mod db;
 pub mod desktop;
+pub mod disk;
 pub mod drives;
 pub mod error;
 pub mod events;
@@ -82,6 +83,7 @@ pub fn run() {
         .manage(Listings::default())
         .manage(EditSync::default())
         .manage(NameIndex::default())
+        .manage(disk::Scans::default())
         .manage(Jobs::default())
         .manage(MediaServer::default())
         .manage(FolderWatch::default())

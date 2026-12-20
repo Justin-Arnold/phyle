@@ -3,7 +3,7 @@
 //! ejecting them. Also what kind of storage a path is on, in [`storage`].
 
 mod block;
-mod mountinfo;
+pub(crate) mod mountinfo;
 mod naming;
 pub mod storage;
 mod udisks;

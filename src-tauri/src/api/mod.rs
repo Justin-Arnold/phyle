@@ -2,6 +2,7 @@
 //! argument names are the camelCase keys the UI sends, in snake_case.
 
 pub mod desktop;
+pub mod disk;
 pub mod drives;
 pub mod files;
 pub mod jobs;

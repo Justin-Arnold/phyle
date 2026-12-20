@@ -18,6 +18,10 @@ export const commands = {
 	/**  Stops the listing `listing`, even one that hasn't started yet. */
 	folderListStop: (listing: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("folder_list_stop", { listing }, options)),
 	folderHome: (options?: InvokeOptions) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("folder_home", undefined, options)),
+	diskScan: (id: string, path: string, options?: InvokeOptions) => typedError<DiskRow_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_scan", { id, path }, options)),
+	diskProgress: (id: string, stop: boolean, options?: InvokeOptions) => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("disk_progress", { id, stop }, options)),
+	diskPage: (id: string, folder: number, rank: boolean, logical: boolean, hidden: boolean, offset: number, options?: InvokeOptions) => typedError<DiskPage_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_page", { id, folder, rank, logical, hidden, offset }, options)),
+	diskInspect: (path: string, options?: InvokeOptions) => typedError<DiskRow_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_inspect", { path }, options)),
 	folderCreate: (path: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("folder_create", { path, sudoPassword }, options)),
 	fileCreate: (path: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("file_create", { path, sudoPassword }, options)),
 	entryExists: (path: string, options?: InvokeOptions) => typedError<boolean, CommandError_Serialize>(__TAURI_INVOKE("entry_exists", { path }, options)),
@@ -550,6 +554,58 @@ export type Difference_Serialize = {
 	left: CompareSide_Serialize | null,
 	right: CompareSide_Serialize | null,
 	status: CompareStatus,
+};
+
+export type DiskPage = DiskPage_Serialize | DiskPage_Deserialize;
+
+export type DiskPage_Deserialize = {
+	rows: DiskRow_Deserialize[],
+	total: number,
+	trail: DiskRow_Deserialize[],
+};
+
+export type DiskPage_Serialize = {
+	rows: DiskRow_Serialize[],
+	total: number,
+	trail: DiskRow_Serialize[],
+};
+
+export type DiskRow = DiskRow_Serialize | DiskRow_Deserialize;
+
+export type DiskRow_Deserialize = {
+	id: number,
+	parent?: number | null,
+	path: string,
+	name: string,
+	folder: boolean,
+	link: boolean,
+	mount: boolean,
+	hidden: boolean,
+	shared: boolean,
+	skipped: number,
+	files: number,
+	logical: number,
+	disk: number,
+	protected: boolean,
+	stamp: string,
+};
+
+export type DiskRow_Serialize = {
+	id: number,
+	parent: number | null,
+	path: string,
+	name: string,
+	folder: boolean,
+	link: boolean,
+	mount: boolean,
+	hidden: boolean,
+	shared: boolean,
+	skipped: number,
+	files: number,
+	logical: number,
+	disk: number,
+	protected: boolean,
+	stamp: string,
 };
 
 /**  Where a delete sends local items. */
