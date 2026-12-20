@@ -62,6 +62,74 @@ to permanent deletion. The shared Trash browser is a separate Files feature.
   if results are limited. Centre crops cover 50% or 75% on both axes.
   Excerpts must span the shorter recording and last at least ten seconds.
 
+## Sidebar and workspace
+
+Open **Tools → Disk Management** to return to your last disk tool. The arrow
+expands the group without changing views. Pick a tool to open it in the centre
+of the window. **Back to Files** restores the two panes with their tabs,
+selections and scroll positions. Choosing a location such as Downloads opens
+it in the last active pane. Your scan and cleanup list stay available.
+
+The top-left button toggles the sidebar. With the sidebar hidden, open
+**Places** to reach Tools. Info follows the visible workspace. Work and Log
+remain available. On narrower windows Phyle temporarily hides the right
+panel. Toggle it to open it over the disk tool. Returning to Files restores
+the previous panel layout.
+
+## Custom tools
+
+Use **Tools → Custom Tools → Manage tools** or open **Settings → Tools**.
+Commands are available in Files. The sidebar keeps them in order and disables
+incompatible commands. Choose the input independently of how the tool runs.
+
+| Input | Example command | Behaviour |
+| --- | --- | --- |
+| Selection | `wc -l %paths%` | Uses marked items or the focused item. Every item must match the kind and extension filters. Also available on compatible rows. |
+| Current folder | `git status --short` | Runs in the active folder without appending an argument. Use `code %path%` to pass the folder explicitly. Also available on empty space. |
+| No input | `btop` | Starts in Home or a configured local folder such as `~/Projects`. Takes no path arguments. Available from the sidebar even in archives. |
+
+Selection tools append the paths when there are no placeholders. Use
+`%path%` for the first item, `%paths%` as a separate word for all items,
+`%name%` for the first name and `%parent%` for the working folder.
+Phyle passes arguments directly. Quotes group words. Allow only commands
+you trust to run with your permissions.
+
+Mounted shares work like local paths. On built-in remote connections, select
+individual files. Phyle downloads only those files into a private working
+folder and syncs saved changes back. Keep Phyle open for uploads. Selection
+and Current folder are unavailable inside archives.
+
+### Run modes
+
+- **Direct launch** starts a separate program. Existing tools keep this mode
+  and Selection input.
+- **External terminal** accepts keyboard input. Choose **Never**, **On failure**
+  (the default) or **Always** to control when it waits for Enter. Use the
+  Terminal setting for a supported terminal such as
+  `alacritty --working-directory {dir}` or `kitty --directory {dir}`.
+  Leave out any command to execute. Phyle supplies it.
+- **Show output in Phyle** opens a noninteractive command in the right panel.
+  Output includes errors. Close the detail to let the command continue.
+  Choose **View output** in Work or, after completion, in Log. **Stop** ends
+  the command and children in its process group. Quitting with commands
+  running asks first. Stopping can leave partial changes. Phyle never
+  replays commands on restart. Direct launches and terminals stay independent.
+
+### Output and history
+
+For captured commands, the Log saves the name, timing and result. Expanded
+arguments and output stay out of the journal. Clear Log and automatic pruning
+discard each removed entry’s output. The Log shows 120 entries. Older entries keep their
+output until removal or a storage limit is reached. Closing Phyle discards all session output.
+
+Settings → Tools → Command output defaults to 10 MB per command and 50 MB
+across the session. Temporary storage is off by default. Enabling it adds
+a separate allowance of 200 MB by default. Phyle unlinks each private file
+before writing any output. Closing the file releases its storage, including
+when the process crashes. Phyle reports storage failures and keeps the latest
+text in memory. A notice identifies discarded output. Use **Earlier**,
+**Later** and **Latest** to read large results in pages.
+
 ## Verification
 
 Build without changing any launcher.
