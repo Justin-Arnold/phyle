@@ -80,6 +80,11 @@ describe('readSettings', () => {
     expect(fitColumns(700, saved)).toEqual({ size: 120, modified: 240 });
   });
 
+  it('only enables capped temporary storage with an explicit opt-in', () => {
+    expect(readSettings({ outputSpill: 'true' })).toMatchObject({ outputSpill: false, outputDisk: 200 });
+    expect(readSettings({ outputSpill: true, outputDisk: 800 })).toMatchObject({ outputSpill: true, outputDisk: 512 });
+  });
+
   it('bounds capture memory and restores defaults for invalid numbers', () => {
     expect(readSettings({ outputPerRun: -5, outputSession: 2000 })).toMatchObject({ outputPerRun: 1, outputSession: 1024 });
     expect(readSettings({ outputPerRun: NaN, outputSession: '1' })).toMatchObject({ outputPerRun: 10, outputSession: 50 });

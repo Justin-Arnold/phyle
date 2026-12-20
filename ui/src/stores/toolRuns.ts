@@ -104,9 +104,13 @@ export const useToolRuns = defineStore('toolRuns', () => {
 
   function start(): void {
     const settings = useSettings();
-    watch([() => settings.settings.outputPerRun, () => settings.settings.outputSession], async ([perRun, session]) => {
+    watch([
+      () => settings.settings.outputPerRun,
+      () => settings.settings.outputSession,
+      () => settings.settings.outputSpill ? settings.settings.outputDisk : 0,
+    ], async ([perRun, session, disk]) => {
       try {
-        await call(commands.toolLimits(perRun, session));
+        await call(commands.toolLimits(perRun, session, disk));
         await refresh();
       } catch (error) {
         notices.failed('Couldn’t apply output limits', error);

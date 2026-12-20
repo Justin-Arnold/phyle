@@ -53,6 +53,8 @@ export interface Settings {
   readonly editorCommand: string;
   /** The terminal command, with {dir} for the folder; '' tries the usual terminals. */
   readonly terminalCommand: string;
+  readonly outputSpill: boolean;
+  readonly outputDisk: number;
   readonly outputPerRun: number;
   readonly outputSession: number;
   readonly customTools: readonly CustomTool[];
@@ -111,6 +113,8 @@ export const defaultSettings: Settings = {
   parallelTransfers: 'auto',
   editorCommand: '',
   terminalCommand: '',
+  outputSpill: false,
+  outputDisk: 200,
   outputPerRun: 10,
   outputSession: 50,
   customTools: [],
@@ -209,6 +213,8 @@ export function readSettings(saved: unknown): Settings {
     parallelTransfers: oneOf(fields.parallelTransfers, ['auto', 'off'], defaultSettings.parallelTransfers),
     editorCommand: text(fields.editorCommand, 600),
     terminalCommand: text(fields.terminalCommand, 600),
+    outputSpill: flag(fields.outputSpill, false),
+    outputDisk: boundedNumber(fields.outputDisk, { min: 1, max: 512, initial: defaultSettings.outputDisk }),
     outputPerRun: boundedNumber(fields.outputPerRun, { min: 1, max: 256, initial: defaultSettings.outputPerRun }),
     outputSession: boundedNumber(fields.outputSession, { min: 1, max: 1024, initial: defaultSettings.outputSession }),
     customTools: customTools(fields.customTools),

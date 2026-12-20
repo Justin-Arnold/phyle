@@ -743,7 +743,7 @@ describe('the log', () => {
     const run = { id: 'run-1', name: 'Status', stopping: false, failed: false, result: null, journalId: null };
     const list = vi.spyOn(commands, 'toolRuns').mockResolvedValue([run]);
     const read = vi.spyOn(commands, 'toolOutput').mockResolvedValue({ status: 'ok', data: {
-      text: 'session text', dropped: 100, total: 112, start: 100, end: 112,
+      text: 'session text', storageFailed: true, dropped: 100, total: 112, start: 100, end: 112,
     } });
     const tools = useToolRuns();
     const output = () => document.querySelector('[aria-label="Command output"]')?.textContent;
@@ -753,6 +753,7 @@ describe('the log', () => {
       await tools.launched(run.id);
       await expect.poll(output).toContain('session text');
       expect(output()).toContain('Earlier output was discarded');
+      expect(output()).toContain('Temporary storage failed');
       dismiss();
       await expect.poll(() => buttonNamed('View output')).not.toBeNull();
       expect(backend.callsOf('tool_stop')).toHaveLength(0);

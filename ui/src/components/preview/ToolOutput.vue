@@ -62,6 +62,12 @@ watch(() => tools.page?.end, async () => {
       Couldn’t save the Log entry.
     </p>
     <p
+      v-if="tools.page?.storageFailed"
+      class="px-3 pb-2 text-xs text-danger"
+    >
+      Temporary storage failed. Keeping the latest output in memory.
+    </p>
+    <p
       v-if="tools.page?.dropped"
       class="px-3 pb-2 text-xs text-fg-muted"
     >

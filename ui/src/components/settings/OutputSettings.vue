@@ -1,14 +1,17 @@
 <script setup vapor lang="ts">
 import { useSettings } from '@/stores/settings';
+import { computed } from 'vue';
+import ToggleSwitch from './ToggleSwitch.vue';
 import SettingRow from './SettingRow.vue';
 
 const settings = useSettings();
-const limits = [
+const limits = computed(() => [
   { field: 'outputPerRun', label: 'Memory per command', max: 256 },
   { field: 'outputSession', label: 'Memory for all commands', max: 1024 },
-] as const;
+  ...settings.settings.outputSpill ? [{ field: 'outputDisk' as const, label: 'Temporary storage for all commands', max: 512 }] : [],
+] as const);
 
-function save(event: Event, field: typeof limits[number]['field']) {
+function save(event: Event, field: typeof limits.value[number]['field']) {
   const input = event.target as HTMLInputElement;
   if (Number.isFinite(input.valueAsNumber)) settings.update({ [field]: input.valueAsNumber });
   input.value = String(settings.settings[field]);
@@ -23,6 +26,19 @@ function save(event: Event, field: typeof limits[number]['field']) {
     <p class="mt-1 text-xs text-fg-muted">
       When a limit is reached, Phyle keeps the newest output. Log summaries are saved separately.
     </p>
+    <SettingRow
+      id="outputSpill"
+      label="Use temporary storage"
+      hint="Keep older output in private temporary files until Phyle quits or the Log entry is removed."
+    >
+      <ToggleSwitch
+        id="outputSpill"
+        :model-value="settings.settings.outputSpill"
+        aria-labelledby="outputSpill-label"
+        aria-describedby="outputSpill-hint"
+        @update:model-value="(value: boolean) => settings.update({ outputSpill: value })"
+      />
+    </SettingRow>
     <SettingRow
       v-for="limit in limits"
       :id="limit.field"

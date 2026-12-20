@@ -1,4 +1,5 @@
 //! Noninteractive, session-only tools. These never enter the file job queue.
+mod archive;
 mod output;
 mod process;
 
@@ -60,11 +61,12 @@ impl Captures {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn limits(&self, per_run: u32, session: u32) {
+    pub fn limits(&self, per_run: u32, session: u32, disk: u32) {
         let mut state = self.session();
         state.limits = Limits {
             per_run: per_run.clamp(1, 256) as usize * 1_000_000,
             session: session.clamp(1, 1024) as usize * 1_000_000,
+            disk: disk.min(512) as usize * 1_000_000,
         };
         state.trim();
     }
