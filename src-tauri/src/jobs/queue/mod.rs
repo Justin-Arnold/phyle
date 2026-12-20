@@ -989,14 +989,9 @@ impl Shared {
         // A resumed run cancelled before it reached an item leaves that
         // item's stage from the crash, so it's cleared up. A batch rename
         // has put its names back by now, so it has nothing to clear.
-        if let (JobStatus::Cancelled, Some(kept)) = (status, kept) {
-            if !matches!(entry.start.request, JobRequest::Rename(_)) {
-                let work = self
-                    .runner
-                    .discard(entry.id.clone(), entry.start.request.clone(), kept);
-                tauri::async_runtime::spawn(work);
-            }
-        }
+        let cleanup = kept.filter(|_| {
+            status == JobStatus::Cancelled && !matches!(entry.start.request, JobRequest::Rename(_))
+        });
 
         // A batch rename's tags move once every step is done.
         if let (JobStatus::Completed, JobRequest::Rename(rename)) = (status, &entry.start.request) {
@@ -1018,9 +1013,22 @@ impl Shared {
                 error: entry.error.as_ref().map(|error| error.message.clone()),
                 follow_up: if state.can_retry || state.can_retry_as_root {
                     JobFollowUp::Retry
+                } else if cleanup.is_some() {
+                    JobFollowUp::Cleanup
                 } else {
                     JobFollowUp::None
                 },
+            });
+        }
+        if let Some(kept) = cleanup {
+            let id = entry.id.clone();
+            let work = self
+                .runner
+                .discard(id.clone(), entry.start.request.clone(), kept);
+            let journal = self.journal.clone();
+            tauri::async_runtime::spawn(async move {
+                work.await;
+                journal.note(Note::Forget { id });
             });
         }
         entry.sent = Some((entry.status, entry.phase));

@@ -18,11 +18,12 @@ use crate::db::query::{Context, Sql};
 use crate::db::{configure, tags, Db};
 use crate::error::{Error, ErrorKind, Result};
 
-/// What the queue still needs after a failure.
+/// What the queue still needs after a failure or cancellation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobFollowUp {
     None,
     Retry,
+    Cleanup,
 }
 
 /// A job as it's first written, before it can start.
@@ -236,7 +237,7 @@ impl Batch<'_> {
                     ],
                 )
                 .ctx(WRITING)?;
-            if finished && parsed != Status::Interrupted {
+            if finished && parsed != Status::Interrupted && follow_up != JobFollowUp::Cleanup {
                 forget_items(self.conn, id)?;
                 if follow_up == JobFollowUp::None {
                     prune(self.conn)?;
@@ -319,7 +320,8 @@ impl Batch<'_> {
         self.done(insert_items(self.conn, id, items))
     }
 
-    /// A dismissal releases an interruption or a retry.
+    /// A dismissal releases an interruption or a retry. A cancellation's
+    /// items belong to the cleanup task even after the job leaves Work.
     pub fn dismiss(&self, id: &str, at: i64) -> Result<()> {
         self.done((|| {
             let changed = self.conn
@@ -349,7 +351,7 @@ impl Batch<'_> {
 
     /// Forgets a job's items, once nothing needs them.
     pub fn forget_items(&self, id: &str) -> Result<()> {
-        self.done(forget_items(self.conn, id))
+        self.done(forget_items(self.conn, id).and_then(|()| prune(self.conn)))
     }
 
     /// Moves the tag of each item that moved, from its old path to its new

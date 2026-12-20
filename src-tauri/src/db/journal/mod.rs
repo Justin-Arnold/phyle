@@ -23,10 +23,13 @@ pub(super) const KEPT_FINISHED: i64 = 200;
 
 // Only history can go. For a failed job, dismissed_at records when the
 // queue no longer offers either retry. Quick actions never have a retry.
+// A cancellation can still own stages to clean up after a crash.
 const CLEARABLE: &str = "finished_at IS NOT NULL AND (
     kind = 'log' OR status = 'completed'
     OR (status IN ('failed', 'interrupted') AND dismissed_at IS NOT NULL)
-    OR status = 'cancelled'
+    OR (status = 'cancelled' AND NOT EXISTS (
+        SELECT 1 FROM journal_items WHERE job_id = journal.id
+    ))
 )";
 
 const READING: &str = "Unable to read the operation journal";
