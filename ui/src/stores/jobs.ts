@@ -21,6 +21,7 @@ import { journalLogLine, type JournalLogLine } from '@/model/journal';
 import { parseLocation } from '@/model/paths';
 import { useDialogs } from './dialogs';
 import { useNotices } from './notices';
+import { confirmCleanup } from './cleanupReview';
 import { reloadShowing } from './pane';
 
 /** How many endings no one has asked for yet are kept, newest last. */
@@ -256,6 +257,13 @@ export const useJobs = defineStore('jobs', () => {
       }
     }
     try {
+      if (job.id.startsWith('cleanup-')) {
+        const review = await call(commands.diskReview(null, job.id));
+        if (await confirmCleanup(review, true)) {
+          await call(commands.diskResume(job.id, review.ready));
+        }
+        return;
+      }
       await call(commands.jobResume(job.id, password));
     } catch (failure) {
       useNotices().failed(`Couldn’t resume ${job.label}`, failure);

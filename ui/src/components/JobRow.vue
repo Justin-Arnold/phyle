@@ -155,7 +155,7 @@ const button =
             :class="button"
             @click="jobs.resumeInterrupted(job)"
           >
-            Resume
+            {{ job.id.startsWith('cleanup-') ? 'Review remaining' : 'Resume' }}
           </button>
           <button
             v-if="retryable"

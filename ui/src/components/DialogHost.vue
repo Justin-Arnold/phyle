@@ -204,7 +204,7 @@ const primary =
           </DialogTitle>
           <DialogDescription
             v-if="words.description"
-            class="mt-2 text-sm text-fg-muted"
+            class="mt-2 max-h-64 overflow-y-auto text-sm wrap-anywhere whitespace-pre-line text-fg-muted"
           >
             {{ words.description }}
           </DialogDescription>
