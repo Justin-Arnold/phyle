@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
-import { computed, ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
+import { useSurface } from './surface';
 import { defaultLayout, LAYOUT_LIMITS, type LayoutSession } from '@/model/session';
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -8,7 +9,34 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
 export const useLayout = defineStore('layout', () => {
   const layout = shallowRef<LayoutSession>(defaultLayout);
   /** The preview panel's tab: the item's info, the jobs at work, or the log. */
-  const previewTab = ref<'info' | 'work' | 'log'>('info');
+  type Tab = 'info' | 'work' | 'log';
+  const surface = useSurface();
+  const filesTab = ref<Tab>('info');
+  const diskTab = ref<Tab>('info');
+  const previewTab = computed({
+    get: () => surface.files ? filesTab.value : diskTab.value,
+    set: (value: Tab) => { (surface.files ? filesTab : diskTab).value = value; },
+  });
+  // Reserve room for the tree and ranking. Disk overrides live only until
+  // Back to Files, so automatic collapse never changes the saved layout.
+  const windowWidth = ref(0);
+  const diskWidth = ref<number>();
+  const diskVisible = ref<boolean>();
+  const previewWidth = computed(() => surface.files ? layout.value.previewWidth : diskWidth.value ?? layout.value.previewWidth);
+  const tight = computed(() => {
+    const sidebar = layout.value.sidebarVisible ? layout.value.sidebarWidth : 0;
+    return windowWidth.value > 0 && windowWidth.value - sidebar - previewWidth.value < 800;
+  });
+  const previewVisible = computed(() => surface.files ? layout.value.previewVisible
+    : diskVisible.value ?? (layout.value.previewVisible && !tight.value));
+  const overlay = computed(() => !surface.files && tight.value && previewVisible.value);
+  watch(() => surface.files, (files) => {
+    if (files) {
+      diskWidth.value = undefined;
+      diskVisible.value = undefined;
+      diskTab.value = 'info';
+    }
+  }, { flush: 'sync' });
   /** A file whose checksum the Info tab computes, ready to verify, once it shows that file. */
   const checksumWanted = ref<string | null>(null);
 
@@ -26,9 +54,14 @@ export const useLayout = defineStore('layout', () => {
       set({ sidebarWidth: Math.round(clamp(width, LAYOUT_LIMITS.sidebarWidth.min, LAYOUT_LIMITS.sidebarWidth.max)) }),
     resetSidebarWidth: () => set({ sidebarWidth: LAYOUT_LIMITS.sidebarWidth.initial }),
     previewTab,
-    previewVisible: computed(() => layout.value.previewVisible),
-    previewWidth: computed(() => layout.value.previewWidth),
-    togglePreview: () => set({ previewVisible: !layout.value.previewVisible }),
+    windowWidth,
+    overlay,
+    previewVisible,
+    previewWidth,
+    togglePreview: () => {
+      if (surface.files) set({ previewVisible: !layout.value.previewVisible });
+      else diskVisible.value = !previewVisible.value;
+    },
     /** Shows the preview panel on its Info tab. */
     showPreview: () => {
       previewTab.value = 'info';
@@ -41,8 +74,11 @@ export const useLayout = defineStore('layout', () => {
       set({ previewVisible: true });
       checksumWanted.value = path;
     },
-    setPreviewWidth: (width: number) =>
-      set({ previewWidth: Math.round(clamp(width, LAYOUT_LIMITS.previewWidth.min, LAYOUT_LIMITS.previewWidth.max)) }),
+    setPreviewWidth: (width: number) => {
+      const value = Math.round(clamp(width, LAYOUT_LIMITS.previewWidth.min, LAYOUT_LIMITS.previewWidth.max));
+      if (surface.files) set({ previewWidth: value });
+      else diskWidth.value = value;
+    },
     split: computed(() => layout.value.split),
     setSplit: (percent: number) => set({ split: clamp(percent, LAYOUT_LIMITS.split.min, LAYOUT_LIMITS.split.max) }),
     resetSplit: () => set({ split: LAYOUT_LIMITS.split.initial }),

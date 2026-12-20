@@ -119,7 +119,10 @@ async function acceptDropsFromOtherApps(): Promise<void> {
 const settings = useSettings();
 const session = useSession();
 
+const measure = () => { layout.windowWidth = window.innerWidth; };
 onMounted(async () => {
+  measure();
+  window.addEventListener('resize', measure);
   if (inDesktopApp()) {
     void acceptDropsFromOtherApps();
   }
@@ -197,6 +200,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener('resize', measure);
   stopDrops?.();
   window.removeEventListener('keydown', onKeydown);
   window.removeEventListener('mouseup', preventWebHistory, true);
@@ -206,7 +210,7 @@ onBeforeUnmount(() => {
 <template>
   <main class="flex h-screen flex-col bg-bg font-sans text-base text-fg">
     <TitleBar />
-    <div class="flex min-h-0 flex-1">
+    <div class="relative flex min-h-0 flex-1">
       <aside
         v-if="layout.sidebarVisible"
         class="flex shrink-0 flex-col bg-surface"
@@ -225,7 +229,7 @@ onBeforeUnmount(() => {
       <div
         v-if="diskBuild"
         v-show="!surface.files"
-        class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        class="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-auto"
       >
         <CleanupList v-if="collection.open" />
         <SimilarMedia
@@ -264,13 +268,14 @@ onBeforeUnmount(() => {
       </div>
       <template v-if="layout.previewVisible">
         <WidthHandle
+          v-if="!layout.overlay"
           :width="layout.previewWidth"
           :limits="LAYOUT_LIMITS.previewWidth"
           side="right"
           label="Preview panel width"
           @resize="(width: number) => layout.setPreviewWidth(width)"
         />
-        <PreviewPanel />
+        <PreviewPanel :class="{ 'absolute inset-y-0 right-0 z-(--layer-raised) border-l border-line shadow-overlay': layout.overlay }" />
       </template>
     </div>
     <JobStrip />
