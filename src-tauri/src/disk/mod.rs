@@ -14,6 +14,8 @@ use crate::drives::mountinfo::Mount;
 use crate::error::{Error, ErrorKind, Result};
 use crate::paths;
 
+pub mod cleanup;
+
 #[derive(Default)]
 pub struct Scans(Mutex<Option<Active>>);
 
@@ -310,6 +312,8 @@ impl Volumes {
                         )
                 })
                 || p.ends_with(".local/share/Trash")
+                || p.ends_with(".local/share/phyle-disk")
+                || p.ends_with(".local/share/applications/xyz.lab118.phyle.disk.desktop")
                 || p.ends_with(".local/share/flatpak")
         })
     }
