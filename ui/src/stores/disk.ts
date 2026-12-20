@@ -8,7 +8,7 @@ export const diskBuild = typeof window !== 'undefined' && '__PHYLE_DISK__' in wi
 
 export const useDisk = defineStore('disk', () => {
   const visible = ref(diskBuild);
-  const tools = ['Disk Explorer', 'Duplicate Finder', 'Junk Finder'] as const;
+  const tools = ['Disk Explorer', 'Duplicate Finder', 'Junk Finder', 'Nix'] as const;
   const tool = ref<typeof tools[number]>('Disk Explorer');
   const root = ref('');
   const scanning = ref(false);

@@ -17,6 +17,7 @@ import { useDisk, diskBuild } from '@/stores/disk';
 import DiskExplorer from './components/DiskExplorer.vue';
 import DuplicateFinder from './components/DuplicateFinder.vue';
 import JunkFinder from './components/JunkFinder.vue';
+import NixStorage from './components/NixStorage.vue';
 import CleanupList from './components/CleanupList.vue';
 import { useCollection } from '@/stores/collection';
 import { useJobs } from '@/stores/jobs';
@@ -196,6 +197,10 @@ onBeforeUnmount(() => {
   <main class="flex h-screen flex-col bg-bg font-sans text-base text-fg">
     <TitleBar />
     <CleanupList v-if="diskBuild && collection.open" />
+    <NixStorage
+      v-if="diskBuild"
+      v-show="disk.visible && disk.tool==='Nix' && !collection.open"
+    />
     <DuplicateFinder
       v-if="diskBuild"
       v-show="disk.visible && disk.tool==='Duplicate Finder' && !collection.open"
