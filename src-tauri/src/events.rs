@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, Runtime};
 use tauri_specta::{collect_events, Event, Events};
 
 use crate::desktop::{ButtonLayoutChanged, FolderChanged, QuitAsked, ShowAsked};
-use crate::jobs::queue::{JobChanged, TagsMoved};
+use crate::jobs::queue::{JobChanged, JournalChanged, TagsMoved};
 use crate::launch::{EditSyncDone, EditSyncFailed};
 use crate::network::NetworkChanged;
 use crate::remote::prompts::{RemotePrompt, RemotePromptClosed};
@@ -19,6 +19,7 @@ use crate::search::SearchBatch;
 
 /// A job's state changed: [`JobChanged`].
 pub const JOB_CHANGED: &str = "job:changed";
+pub const JOURNAL_CHANGED: &str = "journal:changed";
 /// A watched folder changed: [`FolderChanged`].
 pub const WATCH_CHANGED: &str = "watch:changed";
 /// A file opened from a remote was saved back to it: [`EditSyncDone`].
@@ -48,6 +49,10 @@ pub const REMOTE_PROMPT_CLOSED: &str = "remote:prompt-closed";
 
 impl Event for JobChanged {
     const NAME: &'static str = JOB_CHANGED;
+}
+
+impl Event for JournalChanged {
+    const NAME: &'static str = JOURNAL_CHANGED;
 }
 
 impl Event for FolderChanged {
@@ -106,6 +111,7 @@ impl Event for RemotePromptClosed {
 pub fn all() -> Events {
     collect_events![
         JobChanged,
+        JournalChanged,
         FolderChanged,
         EditSyncDone,
         EditSyncFailed,

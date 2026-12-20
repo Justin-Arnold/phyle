@@ -188,6 +188,7 @@ export const events = {
 	editSyncDone: makeEvent<EditSyncDone_Serialize, EditSyncDone_Deserialize>("edit-sync:done"),
 	editSyncFailed: makeEvent<EditSyncFailed_Serialize, EditSyncFailed_Deserialize>("edit-sync:failed"),
 	jobChanged: makeEvent<JobChanged_Serialize, JobChanged_Deserialize>("job:changed"),
+	journalChanged: makeEvent<JournalChanged, JournalChanged>("journal:changed"),
 	networkChanged: makeEvent<NetworkChanged_Serialize, NetworkChanged_Deserialize>("network:changed"),
 	quitAsked: makeEvent<QuitAsked, QuitAsked>("quit:asked"),
 	remoteHealth: makeEvent<RemoteHealthChanged_Serialize, RemoteHealthChanged_Deserialize>("remote:health"),
@@ -1240,6 +1241,9 @@ export type JobStatus =
 "cancelling" | "completed" | "failed" | "cancelled" | 
 /**  Cut short when Phyle last quit or crashed. It may resume. */
 "interrupted";
+
+/**  A committed change to the Log's entries or their eligibility for clearing. */
+export type JournalChanged = null;
 
 /**  A row as the Log shows it. */
 export type JournalEntry = JournalEntry_Serialize | JournalEntry_Deserialize;

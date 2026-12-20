@@ -153,7 +153,11 @@ fn a_row_another_version_wrote_never_resumes() {
 /// A store in its own folder, and a journal writing to it.
 fn journal_in(scratch: &Scratch) -> (Db, DbJournal) {
     let store = Db::open_scratch(scratch.join("phyle.db")).expect("open the store");
-    let journal = DbJournal::start(store.journal_writer().expect("open the writer"), || {});
+    let journal = DbJournal::start(
+        store.journal_writer().expect("open the writer"),
+        || {},
+        || {},
+    );
     (store, journal)
 }
 

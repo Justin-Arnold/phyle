@@ -59,7 +59,9 @@ use db::Db;
 use desktop::FolderWatch;
 use std::sync::Arc;
 
-use jobs::queue::{AppEmitter, AppRunner, DbJournal, Journal, NoJournal, TagsMoved};
+use jobs::queue::{
+    AppEmitter, AppRunner, DbJournal, Journal, JournalChanged, NoJournal, TagsMoved,
+};
 use jobs::{Jobs, Queue};
 use launch::EditSync;
 use network::Discovery;
@@ -120,9 +122,12 @@ pub fn run() {
             let journal: Arc<dyn Journal> = match db.journal_writer() {
                 Ok(writer) => {
                     let handle = app.handle().clone();
-                    Arc::new(DbJournal::start(writer, move || {
-                        events::emit(&handle, TagsMoved)
-                    }))
+                    let log = handle.clone();
+                    Arc::new(DbJournal::start(
+                        writer,
+                        move || events::emit(&handle, TagsMoved),
+                        move || events::emit(&log, JournalChanged),
+                    ))
                 }
                 Err(error) => {
                     eprintln!("phyle: jobs won't be journalled: {}", error.message);

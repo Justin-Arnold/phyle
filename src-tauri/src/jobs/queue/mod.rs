@@ -26,7 +26,8 @@ use futures::future::BoxFuture;
 use tokio::sync::oneshot;
 
 pub use journal::{
-    rebuilt, row_of, DbJournal, Journal, NoJournal, Note, StoredKind, StoredRequest, TagsMoved,
+    rebuilt, row_of, DbJournal, Journal, JournalChanged, NoJournal, Note, StoredKind,
+    StoredRequest, TagsMoved,
 };
 pub use places::{places_of, Place};
 pub use request::{

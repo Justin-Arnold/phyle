@@ -133,19 +133,27 @@ enum Message {
 #[derive(Debug, Clone, Serialize, specta::Type)]
 pub struct TagsMoved;
 
+/// A committed change to the Log's entries or their eligibility for clearing.
+#[derive(Debug, Clone, Serialize, specta::Type)]
+pub struct JournalChanged;
+
 /// The journal in the database, written on a thread of its own.
 pub struct DbJournal {
     sender: Sender<Message>,
 }
 
 impl DbJournal {
-    /// Starts writing to `writer` on a thread of its own. `tags_moved` is
-    /// called after each commit that moved tags.
-    pub fn start(writer: JournalWriter, tags_moved: impl Fn() + Send + 'static) -> Self {
+    /// Starts the writer thread. Notify the UI of tag moves and Log changes
+    /// only after a successful commit, when it can read the new values.
+    pub fn start(
+        writer: JournalWriter,
+        tags_moved: impl Fn() + Send + 'static,
+        journal_changed: impl Fn() + Send + 'static,
+    ) -> Self {
         let (sender, receiver) = mpsc::channel();
         let spawned = thread::Builder::new()
             .name("phyle-journal".into())
-            .spawn(move || serve(writer, receiver, tags_moved));
+            .spawn(move || serve(writer, receiver, tags_moved, journal_changed));
         if let Err(error) = spawned {
             eprintln!("phyle: the job journal couldn't start: {error}");
         }
@@ -226,7 +234,12 @@ impl Waiting {
     }
 }
 
-fn serve(mut writer: JournalWriter, receiver: Receiver<Message>, tags_moved: impl Fn()) {
+fn serve(
+    mut writer: JournalWriter,
+    receiver: Receiver<Message>,
+    tags_moved: impl Fn(),
+    journal_changed: impl Fn(),
+) {
     let mut waiting = Waiting::default();
     let mut progress_written: HashMap<String, Instant> = HashMap::new();
     let mut checkpointed = Instant::now();
@@ -252,7 +265,9 @@ fn serve(mut writer: JournalWriter, receiver: Receiver<Message>, tags_moved: imp
         });
         if waiting.due() || flushing || progress_due {
             let moves = writer.tag_moves();
-            commit(&mut writer, &mut waiting, &mut progress_written, flushing);
+            if commit(&mut writer, &mut waiting, &mut progress_written, flushing) {
+                journal_changed();
+            }
             if writer.tag_moves() != moves {
                 tags_moved();
             }
@@ -273,12 +288,13 @@ fn serve(mut writer: JournalWriter, receiver: Receiver<Message>, tags_moved: imp
 
 /// Writes what's waiting in one commit. Progress is written when it's due,
 /// when its job's status changes, and when `flushing`.
+/// Returns whether the Log needs refreshing. Progress alone doesn't change it.
 fn commit(
     writer: &mut JournalWriter,
     waiting: &mut Waiting,
     progress_written: &mut HashMap<String, Instant>,
     flushing: bool,
-) {
+) -> bool {
     let notes = std::mem::take(&mut waiting.notes);
     let mut progress = std::mem::take(&mut waiting.progress);
     let now = Instant::now();
@@ -328,6 +344,17 @@ fn commit(
     waiting.failed |= result.is_err();
     // A finished job's progress is never written again.
     progress_written.retain(|id, _| !notes.iter().any(|note| finishes(note, id)));
+    result.is_ok()
+        && notes.iter().any(|note| {
+            matches!(
+                note,
+                Note::Begin(_)
+                    | Note::Status { .. }
+                    | Note::Requeued { .. }
+                    | Note::Dismissed { .. }
+                    | Note::Forget { .. }
+            )
+        })
 }
 
 fn finishes(note: &Note, job: &str) -> bool {

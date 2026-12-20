@@ -970,6 +970,7 @@ export class FakeBackend {
           finishedAt: at,
         };
         this.journal.unshift(entry);
+        void emit('journal:changed', null);
         return entry;
       }
       case 'watch_folders':

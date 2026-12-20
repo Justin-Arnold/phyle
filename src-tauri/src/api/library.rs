@@ -17,7 +17,7 @@ use crate::db::{
     PrefKey, Recent, TagShift,
 };
 use crate::error::Result;
-use crate::jobs::Queue;
+use crate::jobs::{queue::JournalChanged, Queue};
 
 #[tauri::command]
 #[specta::specta]
@@ -171,8 +171,14 @@ pub async fn journal_clear(
 /// Logs something done at once rather than as a job, such as a rename.
 #[tauri::command]
 #[specta::specta]
-pub async fn journal_log(line: LogLine, store: State<'_, Db>) -> Result<JournalEntry> {
-    store.in_background(move |db| db.journal_log(line)).await
+pub async fn journal_log(
+    line: LogLine,
+    store: State<'_, Db>,
+    app: tauri::AppHandle,
+) -> Result<JournalEntry> {
+    let entry = store.in_background(move |db| db.journal_log(line)).await?;
+    crate::events::emit(&app, JournalChanged);
+    Ok(entry)
 }
 
 /// The JSON saved under `key`, or `null` if nothing was saved there.

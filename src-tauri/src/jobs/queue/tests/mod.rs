@@ -1358,7 +1358,7 @@ fn clearing_and_pruning_preserve_a_real_retry_until_it_finishes() {
     let scratch = Scratch::new("journal-live-retry");
     let store = Db::open_scratch(scratch.join("phyle.db")).unwrap();
     let (_, runner, sent) = scripted(&[("/a", &[DENIED]), ("/b", &[HALF_DONE])]);
-    let journal = DbJournal::start(store.journal_writer().unwrap(), || {});
+    let journal = DbJournal::start(store.journal_writer().unwrap(), || {}, || {});
     let queue = Queue::new(runner, sent.clone(), Arc::new(journal), Jobs::default());
     let retry = block_on(queue.run(copying(&["/a"]), None)).unwrap();
     assert!(retry.can_retry && retry.can_retry_as_root);
