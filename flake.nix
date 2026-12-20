@@ -15,6 +15,7 @@
     {
       packages = forAllSystems (pkgs: {
         phyle = pkgs.callPackage ./nix/package.nix { };
+        phyle-disk = pkgs.callPackage ./nix/package.nix { disk = true; };
         default = self.packages.${pkgs.stdenv.hostPlatform.system}.phyle;
       });
 

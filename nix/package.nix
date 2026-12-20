@@ -16,6 +16,8 @@
   samba,
   uid_wrapper,
   nss_wrapper,
+  librsvg,
+  disk ? false,
 }:
 
 let
@@ -30,7 +32,7 @@ let
   };
 in
 rustPlatform.buildRustPackage (finalAttrs: {
-  pname = "phyle";
+  pname = if disk then "phyle-disk" else "phyle";
   version = (lib.importJSON ../package.json).version;
 
   src = lib.fileset.toSource {
@@ -88,12 +90,46 @@ rustPlatform.buildRustPackage (finalAttrs: {
   # Only the library's unit tests; the binary needs a display.
   cargoTestFlags = [ "--lib" ];
 
-  # The D-Bus service file names the deb's path. Here Phyle is in the store.
-  postInstall = ''
-    substituteInPlace $out/share/dbus-1/services/org.freedesktop.FileManager1.service \
-      --replace-fail /usr/bin/phyle $out/bin/phyle
+  # Give the local build its own desktop identity without changing XDG_DATA_HOME.
+  preBuild = lib.optionalString disk ''
+    export PHYLE_DISK=1
+    substituteInPlace src-tauri/tauri.conf.json \
+      --replace-fail '"xyz.lab118.phyle"' '"xyz.lab118.phyle.disk"' \
+      --replace-fail '"Phyle"' '"Phyle Disk"'
+    substituteInPlace ui/index.html --replace-fail '<title>Phyle</title>' '<title>Phyle Disk</title>'
+    for size in 32 64 128 256 512; do
+      case "$size" in
+        512) name=icon ;;
+        256) name=128x128@2x ;;
+        *) name="''${size}x$size" ;;
+      esac
+      ${lib.getExe' librsvg "rsvg-convert"} -w "$size" -h "$size" src-tauri/icons/disk.svg > "src-tauri/icons/$name.png"
+    done
   '';
 
+  postInstall =
+    if disk then
+      ''
+        mv "$out/bin/phyle" "$out/bin/phyle-disk"
+        # Only the normal application can register for opening folders.
+        unlink "$out/share/dbus-1/services/org.freedesktop.FileManager1.service"
+        unlink "$out/share/metainfo/xyz.lab118.phyle.metainfo.xml"
+        mv "$out/share/applications/Phyle Disk.desktop" "$out/share/applications/xyz.lab118.phyle.disk.desktop"
+        substituteInPlace "$out/share/applications/xyz.lab118.phyle.disk.desktop" \
+          --replace-fail 'Exec=phyle %U' "Exec=$out/bin/phyle-disk" \
+          --replace-fail 'StartupWMClass=phyle' 'StartupWMClass=phyle-disk' \
+          --replace-fail 'Icon=phyle' "Icon=$out/share/icons/phyle-disk.svg" \
+          --replace-fail 'MimeType=inode/directory;' ""
+        install -Dm644 src-tauri/icons/disk.svg "$out/share/icons/phyle-disk.svg"
+        for icon in "$out"/share/icons/hicolor/*/apps/phyle.png; do
+          mv "$icon" "$(dirname "$icon")/phyle-disk.png"
+        done
+      ''
+    else
+      ''
+        substituteInPlace $out/share/dbus-1/services/org.freedesktop.FileManager1.service \
+          --replace-fail /usr/bin/phyle $out/bin/phyle
+      '';
   # The HTTP client loads the system's CA certificates when it's built, and
   # the build sandbox has none.
   preCheck = ''
@@ -107,7 +143,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     description = "A dual-pane file manager for Linux";
     homepage = "https://github.com/Justin-Arnold/phyle";
     license = lib.licenses.gpl3Only;
-    mainProgram = "phyle";
+    mainProgram = finalAttrs.pname;
     platforms = lib.platforms.linux;
   };
 })
