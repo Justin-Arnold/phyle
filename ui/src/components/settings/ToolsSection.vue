@@ -4,6 +4,8 @@ import { EDITOR_PRESETS, presetFor } from '@/model/editorPresets';
 import { useSettings } from '@/stores/settings';
 import ChoiceSelect from './ChoiceSelect.vue';
 import CustomToolsList from './CustomToolsList.vue';
+import { diskBuild } from '@/stores/surface';
+import OutputSettings from './OutputSettings.vue';
 import SettingRow from './SettingRow.vue';
 import TextField from './TextField.vue';
 
@@ -65,5 +67,6 @@ const commandHint = computed(() => {
     <div class="pt-4">
       <CustomToolsList />
     </div>
+    <OutputSettings v-if="diskBuild" />
   </div>
 </template>

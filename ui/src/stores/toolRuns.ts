@@ -4,6 +4,7 @@ import { commands, events, type OutputPage, type ToolRun_Serialize } from '@/api
 import { call } from '@/api/call';
 import { useLayout } from './layout';
 import { useNotices } from './notices';
+import { useSettings } from './settings';
 import { useSurface } from './surface';
 
 // The backend owns session data and retention. This store only holds the
@@ -102,6 +103,15 @@ export const useToolRuns = defineStore('toolRuns', () => {
   }
 
   function start(): void {
+    const settings = useSettings();
+    watch([() => settings.settings.outputPerRun, () => settings.settings.outputSession], async ([perRun, session]) => {
+      try {
+        await call(commands.toolLimits(perRun, session));
+        await refresh();
+      } catch (error) {
+        notices.failed('Couldn’t apply output limits', error);
+      }
+    }, { immediate: true });
     const listening = events.journalChanged.listen(() => {
       if (runs.value.length) void refresh();
     });
@@ -110,7 +120,6 @@ export const useToolRuns = defineStore('toolRuns', () => {
       clearTimeout(pending);
       void listening.then(unlisten => unlisten());
     });
-    void refresh();
   }
 
   return { page, active, current, byJournal, read, close, show, refresh, launched, stop, start };

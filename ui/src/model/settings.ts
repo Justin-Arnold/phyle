@@ -53,6 +53,8 @@ export interface Settings {
   readonly editorCommand: string;
   /** The terminal command, with {dir} for the folder; '' tries the usual terminals. */
   readonly terminalCommand: string;
+  readonly outputPerRun: number;
+  readonly outputSession: number;
   readonly customTools: readonly CustomTool[];
   readonly features: Features;
   readonly columnWidths: { readonly left: ColumnWidths; readonly right: ColumnWidths };
@@ -109,6 +111,8 @@ export const defaultSettings: Settings = {
   parallelTransfers: 'auto',
   editorCommand: '',
   terminalCommand: '',
+  outputPerRun: 10,
+  outputSession: 50,
   customTools: [],
   features: { workspaces: false, network: true },
   columnWidths: { left: readWidths({}), right: readWidths({}) },
@@ -128,15 +132,15 @@ function text(value: unknown, limit: number): string {
   return typeof value === 'string' ? value.slice(0, limit) : '';
 }
 
-function width(value: unknown, limits: { min: number; max: number; initial: number }): number {
+function boundedNumber(value: unknown, limits: { min: number; max: number; initial: number }): number {
   const number = typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : limits.initial;
   return Math.min(limits.max, Math.max(limits.min, number));
 }
 
 function readWidths(fields: Fields): ColumnWidths {
   return {
-    size: width(fields.size, COLUMN_LIMITS.size),
-    modified: width(fields.modified, COLUMN_LIMITS.modified),
+    size: boundedNumber(fields.size, COLUMN_LIMITS.size),
+    modified: boundedNumber(fields.modified, COLUMN_LIMITS.modified),
   };
 }
 
@@ -205,6 +209,8 @@ export function readSettings(saved: unknown): Settings {
     parallelTransfers: oneOf(fields.parallelTransfers, ['auto', 'off'], defaultSettings.parallelTransfers),
     editorCommand: text(fields.editorCommand, 600),
     terminalCommand: text(fields.terminalCommand, 600),
+    outputPerRun: boundedNumber(fields.outputPerRun, { min: 1, max: 256, initial: defaultSettings.outputPerRun }),
+    outputSession: boundedNumber(fields.outputSession, { min: 1, max: 1024, initial: defaultSettings.outputSession }),
     customTools: customTools(fields.customTools),
     features: {
       workspaces: flag(features.workspaces, defaultSettings.features.workspaces),

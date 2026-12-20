@@ -138,6 +138,7 @@ export const commands = {
 	launchTool: (request: ToolRequest_Deserialize, options?: InvokeOptions) => typedError<string | null, CommandError_Serialize>(__TAURI_INVOKE("launch_tool", { request }, options)),
 	toolRuns: (options?: InvokeOptions) => __TAURI_INVOKE<ToolRun_Serialize[]>("tool_runs", undefined, options),
 	toolOutput: (id: string, until: number | null, options?: InvokeOptions) => typedError<OutputPage | null, CommandError_Serialize>(__TAURI_INVOKE("tool_output", { id, until }, options)),
+	toolLimits: (perRun: number, session: number, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("tool_limits", { perRun, session }, options)),
 	toolStop: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("tool_stop", { id }, options),
 	launchReveal: (path: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_reveal", { path }, options)),
 	launchTerminal: (dir: string, command: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_terminal", { dir, command }, options)),

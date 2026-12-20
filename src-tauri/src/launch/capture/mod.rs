@@ -60,6 +60,15 @@ impl Captures {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    pub fn limits(&self, per_run: u32, session: u32) {
+        let mut state = self.session();
+        state.limits = Limits {
+            per_run: per_run.clamp(1, 256) as usize * 1_000_000,
+            session: session.clamp(1, 1024) as usize * 1_000_000,
+        };
+        state.trim();
+    }
+
     pub fn list(&self) -> Vec<ToolRun> {
         self.session()
             .runs

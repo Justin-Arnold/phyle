@@ -103,6 +103,7 @@ pub fn builder() -> Builder<Wry> {
             api::launch::launch_tool,
             api::launch::tool_runs,
             api::launch::tool_output,
+            api::launch::tool_limits,
             api::launch::tool_stop,
             api::launch::launch_reveal,
             api::launch::launch_terminal,

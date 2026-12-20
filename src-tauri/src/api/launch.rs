@@ -108,3 +108,14 @@ pub async fn tool_output(
 pub fn tool_stop(id: String, runs: State<'_, Captures>) {
     runs.stop(&id);
 }
+
+#[tauri::command]
+#[specta::specta]
+pub async fn tool_limits(per_run: u32, session: u32, runs: State<'_, Captures>) -> Result<()> {
+    let runs = runs.inner().clone();
+    crate::jobs::blocking(move || {
+        runs.limits(per_run, session);
+        Ok(())
+    })
+    .await
+}
