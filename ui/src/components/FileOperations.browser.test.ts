@@ -1,9 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { createPinia, setActivePinia } from 'pinia';
 import { createVaporApp, nextTick } from 'vue';
+import { commands, type JournalEntry_Serialize } from '@/api/bindings';
 import { useFolderCompare } from '@/stores/folderCompare';
 import { useJobs } from '@/stores/jobs';
+import { useJournal } from '@/stores/journal';
+import { useLayout } from '@/stores/layout';
 import { useOperations } from '@/stores/operations';
 import { useQuitting } from '@/stores/quitting';
 import { usePane } from '@/stores/pane';
@@ -15,7 +18,7 @@ import '@/theme/app.css';
 import DialogHost from './DialogHost.vue';
 import JobStrip from './JobStrip.vue';
 import PaneView from './PaneView.vue';
-import LogTab from './preview/LogTab.vue';
+import PreviewPanel from './preview/PreviewPanel.vue';
 
 const HOME = '/home/test';
 const DOCS = `${HOME}/docs`;
@@ -576,32 +579,98 @@ describe('quitting with jobs running', () => {
 });
 
 describe('the log', () => {
-  it('keeps what earlier sessions did', async () => {
-    backend.journal = [
-      {
-        id: 'copy-earlier',
-        kind: 'job',
-        operation: 'copy',
-        label: 'Copy 3 items',
-        detail: '',
-        path: null,
-        status: 'completed',
-        progress: null,
-        error: null,
-        createdAt: 1_000,
-        updatedAt: 2_000,
-        finishedAt: 2_000,
-      },
-    ];
-    await useJobs().start();
-    const host = document.createElement('div');
-    document.body.append(host);
-    const unmountLog = mount(LogTab, {}, host);
+  const entry = (id: string, status = 'completed'): JournalEntry_Serialize => ({
+    id, kind: 'job', operation: 'copy', label: id, detail: '', path: null,
+    status, progress: null, error: null, createdAt: 1_000, updatedAt: 2_000,
+    finishedAt: status === 'running' ? null : 2_000,
+  });
+  const clear = () => buttonNamed('Clear Log');
+  const log = () => document.querySelector('[aria-label=Log]')?.textContent ?? '';
 
-    await expect.poll(() => document.querySelector('[aria-label=Log]')?.textContent ?? '').toContain('Copy 3 items');
-    expect(backend.calls.some((call) => call.cmd === 'journal_list')).toBe(true);
-    unmountLog();
-    host.remove();
+  function openLog() {
+    useLayout().previewTab = 'log';
+    const stop = mount(PreviewPanel, {}, document.body);
+    const previous = unmount;
+    unmount = () => {
+      stop();
+      previous();
+    };
+  }
+
+  it('clears earlier history immediately and leaves running and recoverable jobs in the Log', async () => {
+    const interrupted = backend.jobs.interrupted(
+      { kind: 'copy', items: [{ from: `${HOME}/notes.txt`, to: `${DOCS}/notes.txt` }] },
+      'Resume me',
+      { id: 'resume-copy', canResume: true },
+    );
+    await useJobs().start();
+    backend.journal = [
+      entry('Copy 3 items'),
+      entry('Moving', 'running'),
+      entry('Retry me', 'failed'),
+      { ...entry(interrupted, 'interrupted'), label: 'Resume me' },
+    ];
+    backend.protectedJobs.add('Retry me');
+    backend.protectedJobs.add(interrupted);
+    openLog();
+    await expect.poll(log).toContain('Copy 3 items');
+    expect(clear()?.disabled).toBe(false);
+    expect(clear()?.closest('[role=tablist]')).toBeNull();
+    clear()?.click();
+    await expect.poll(clear).toHaveProperty('disabled', true);
+    expect(dialog()).toBeNull();
+    expect(log()).not.toContain('Copy 3 items');
+    for (const label of ['Moving', 'Retry me', 'Resume me']) {
+      expect(log()).toContain(label);
+    }
+    expect(backend.callsOf('journal_clear')).toHaveLength(1);
+    expect(backend.jobs.named('Resume me')?.canResume).toBe(true);
+    useLayout().previewTab = 'work';
+    await expect.poll(clear).toBeNull();
+    await expect.poll(() => document.querySelector('aside[aria-label=Preview]')?.textContent).toContain('Resume me');
+  });
+
+  it('can clear history older than the 120 visible rows and refreshes after a quick action', async () => {
+    backend.journal = Array.from({ length: 120 }, (_, index) => entry(`Job ${index}`, 'running'));
+    backend.journal.push(entry('Older entry'));
+    openLog();
+    await expect.poll(() => clear()?.disabled).toBe(false);
+    expect(log()).not.toContain('Older entry');
+    clear()?.click();
+    await expect.poll(() => backend.journal.length).toBe(120);
+    expect(clear()?.disabled).toBe(true);
+    useJobs().log({ operation: 'rename', label: 'Renamed notes.txt' });
+    await expect.poll(log).toContain('Renamed notes.txt');
+    expect(clear()?.disabled).toBe(false);
+  });
+
+  it('reports storage failure, allows another attempt and ignores old list responses', async () => {
+    backend.journal = [entry('Copy 3 items')];
+    backend.failJournalClear = true;
+    openLog();
+    await expect.poll(log).toContain('Copy 3 items');
+    clear()?.click();
+    await expect.poll(() => useNotices().current?.text).toContain('The journal is busy');
+    expect(log()).toContain('Copy 3 items');
+    expect(clear()?.disabled).toBe(false);
+
+    backend.failJournalClear = false;
+    const before = useJournal().page;
+    let release!: () => void;
+    const read = vi.spyOn(commands, 'journalList').mockImplementationOnce(() => new Promise((resolve) => {
+      release = () => resolve({ status: 'ok', data: before });
+    }));
+    try {
+      const pending = useJournal().refresh();
+      clear()?.click();
+      await expect.poll(() => useJournal().page.entries.length).toBe(0);
+      release();
+      await pending;
+      expect(log()).not.toContain('Copy 3 items');
+      expect(useJournal().page.entries).toHaveLength(0);
+    } finally {
+      read.mockRestore();
+    }
   });
 });
 
