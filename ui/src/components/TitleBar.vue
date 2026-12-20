@@ -186,13 +186,13 @@ onBeforeUnmount(() => stopWatching?.());
         <LucideIcon
           :icon="FolderTree"
           class="text-accent"
-        /> Phyle Disk
+        /><span class="truncate">Phyle Disk</span>
       </div>
       <PaneToolbar v-else />
       <nav
         v-if="disk.visible && !collection.open"
         aria-label="Disk tools"
-        class="mr-3 flex items-center gap-1"
+        class="mr-3 flex shrink-0 items-center gap-1 text-sm"
       >
         <button
           v-for="tool in disk.tools"
