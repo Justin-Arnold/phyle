@@ -8,6 +8,20 @@ use tauri::State;
 
 #[tauri::command]
 #[specta::specta]
+pub async fn disk_choose(app: tauri::AppHandle, destination: bool) -> Result<Option<String>> {
+    super::library::choose_folder(
+        app,
+        if destination {
+            "Move to folder"
+        } else {
+            "Choose a folder to scan"
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn disk_scan(id: String, path: String, scans: State<'_, Scans>) -> Result<DiskRow> {
     if !crate::identity::DISK {
         return Err(Error::new(

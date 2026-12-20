@@ -73,12 +73,9 @@ fn choose(title: &str, kind: gtk::FileChooserAction) -> Option<PathBuf> {
     picked
 }
 
-pub fn select_folder() -> Option<String> {
-    choose(
-        "Choose a folder for migration backups",
-        gtk::FileChooserAction::SelectFolder,
-    )
-    .and_then(|p| p.into_os_string().into_string().ok())
+pub fn select_folder(title: &str) -> Option<String> {
+    choose(title, gtk::FileChooserAction::SelectFolder)
+        .and_then(|p| p.into_os_string().into_string().ok())
 }
 
 const RESTORE_NOTICE: &str =

@@ -234,10 +234,17 @@ pub async fn backup_settings_save(
 #[tauri::command]
 #[specta::specta]
 pub async fn backup_folder_choose(app: tauri::AppHandle) -> Result<Option<String>> {
+    choose_folder(app, "Choose a folder for migration backups").await
+}
+
+pub(super) async fn choose_folder(
+    app: tauri::AppHandle,
+    title: &'static str,
+) -> Result<Option<String>> {
     use crate::error::{Error, ErrorKind};
     let (send, receive) = tokio::sync::oneshot::channel();
     app.run_on_main_thread(move || {
-        let _ = send.send(crate::db::recovery::select_folder());
+        let _ = send.send(crate::db::recovery::select_folder(title));
     })
     .map_err(|e| Error::new(ErrorKind::Io, e.to_string()))?;
     receive

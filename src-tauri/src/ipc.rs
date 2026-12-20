@@ -20,6 +20,7 @@ pub fn builder() -> Builder<Wry> {
             api::files::folder_list_stop,
             api::files::folder_home,
             api::disk::disk_scan,
+            api::disk::disk_choose,
             api::disk::disk_progress,
             api::disk::disk_page,
             api::disk::disk_inspect,

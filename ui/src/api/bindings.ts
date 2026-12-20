@@ -19,6 +19,7 @@ export const commands = {
 	folderListStop: (listing: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("folder_list_stop", { listing }, options)),
 	folderHome: (options?: InvokeOptions) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("folder_home", undefined, options)),
 	diskScan: (id: string, path: string, options?: InvokeOptions) => typedError<DiskRow_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_scan", { id, path }, options)),
+	diskChoose: (destination: boolean, options?: InvokeOptions) => typedError<string | null, CommandError_Serialize>(__TAURI_INVOKE("disk_choose", { destination }, options)),
 	diskProgress: (id: string, stop: boolean, options?: InvokeOptions) => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("disk_progress", { id, stop }, options)),
 	diskPage: (id: string, folder: number, rank: boolean, logical: boolean, hidden: boolean, offset: number, options?: InvokeOptions) => typedError<DiskPage_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_page", { id, folder, rank, logical, hidden, offset }, options)),
 	diskInspect: (path: string, options?: InvokeOptions) => typedError<DiskRow_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_inspect", { path }, options)),
