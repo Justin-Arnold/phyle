@@ -288,6 +288,71 @@ fn clearing_checks_the_entire_journal_and_keeps_only_work_we_still_need() {
 }
 
 #[test]
+fn pruning_on_restart_keeps_cleanup_and_interruptions_but_releases_old_failures() {
+    let scratch = Scratch::new("journal-keep-cleanup");
+    {
+        let store = fresh(&scratch);
+        write_job(&store, "cleanup", "cancelling");
+        write_job(&store, "resume", "running");
+        let mut writer = store.journal_writer().unwrap();
+        writer
+            .write(|batch| {
+                batch.insert_job(&job("retry"))?;
+                batch.set_status("retry", "failed", None, JobFollowUp::Retry, 300)?;
+                for i in 0..=KEPT_FINISHED {
+                    batch.log_line(line("Renamed"), 400 + i)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(count_rows(&store, "journal"), KEPT_FINISHED + 3);
+        assert!(status_of(&store, "retry").is_some());
+    }
+
+    let store = reopen(&scratch);
+    assert_eq!(status_of(&store, "retry"), None);
+    assert_eq!(count_rows(&store, "journal"), KEPT_FINISHED + 2);
+    store.journal_log(line("Another rename")).unwrap();
+    let page = store.journal_clear(120).unwrap();
+    assert_eq!(page.entries.len(), 2);
+    assert!(!page.can_clear);
+    assert_eq!(store.stranded_jobs().unwrap()[0].items.len(), 2);
+    assert_eq!(store.interrupted_jobs().unwrap()[0].items.len(), 2);
+    store
+        .journal_writer()
+        .unwrap()
+        .write(|batch| batch.forget_items("cleanup"))
+        .unwrap();
+    assert!(store.journal_list(120).unwrap().can_clear);
+    assert_eq!(store.journal_clear(120).unwrap().entries[0].id, "resume");
+    assert_eq!(status_of(&store, "cleanup"), None);
+    drop(store);
+    assert_eq!(
+        reopen(&scratch).interrupted_jobs().unwrap()[0].items.len(),
+        2
+    );
+}
+
+#[test]
+fn dismissing_a_cancelled_job_does_not_release_items_before_cleanup_finishes() {
+    let scratch = Scratch::new("journal-resume-cleanup");
+    let store = fresh(&scratch);
+    let mut writer = store.journal_writer().unwrap();
+    writer
+        .write(|batch| {
+            batch.insert_job(&job("resumed"))?;
+            batch.set_status("resumed", "cancelled", None, JobFollowUp::Cleanup, 200)?;
+            batch.dismiss("resumed", 300)
+        })
+        .unwrap();
+    assert!(!store.journal_clear(120).unwrap().can_clear);
+    assert_eq!(store.stranded_jobs().unwrap()[0].items.len(), 2);
+    writer.write(|batch| batch.forget_items("resumed")).unwrap();
+    assert!(store.journal_list(120).unwrap().can_clear);
+    assert!(store.journal_clear(120).unwrap().entries.is_empty());
+}
+
+#[test]
 fn a_failed_clear_rolls_back_all_removals() {
     let scratch = Scratch::new("journal-clear-rollback");
     let store = fresh(&scratch);
