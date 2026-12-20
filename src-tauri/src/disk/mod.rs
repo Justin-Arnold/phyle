@@ -182,7 +182,7 @@ impl Tree {
                     i = n.end;
                     continue;
                 }
-                if !n.folder && !n.link && !n.mount && n.skipped == 0 {
+                if !n.folder && n.files == 1 && !n.mount && n.skipped == 0 {
                     items.push(i)
                 }
                 i += 1;
@@ -345,7 +345,10 @@ enum Step {
 /// Walk without following links. Child hashes include the name so a
 /// reviewed directory cannot absorb newly created or renamed files.
 pub fn scan(path: &Path, progress: &Progress) -> Result<Tree> {
-    let volumes = Volumes::read()?;
+    scan_on(path, progress, &Volumes::read()?)
+}
+
+fn scan_on(path: &Path, progress: &Progress, volumes: &Volumes) -> Result<Tree> {
     let root = if path == Path::new("/") {
         path.to_owned()
     } else {
@@ -533,6 +536,79 @@ mod tests {
         assert_ne!(a.stamp, inspect(&d).unwrap().stamp);
         fs::write(d.join("folder/.phyle-move-x.tmp"), "data").unwrap();
         assert!(inspect(&d).unwrap().protected);
+    }
+
+    #[test]
+    fn disconnected_mount_cannot_substitute_its_underlying_directory() {
+        let d = Scratch::new("mount");
+        let share = d.join("mounted");
+        fs::create_dir(&share).unwrap();
+        let path = share.join("entry");
+        fs::write(&path, "same data").unwrap();
+        let mut mounted = Volumes::read().unwrap();
+        mounted.mounts.insert(
+            share.clone(),
+            (
+                "101 2 0:42 / /mnt/share rw - cifs //server/share rw".into(),
+                false,
+                false,
+            ),
+        );
+        let progress = Progress::default();
+        let parent = scan_on(&d, &progress, &mounted).unwrap();
+        assert!(parent.row(1).mount && parent.row(0).protected);
+        assert_eq!(parent.row(0).files, 0);
+        let network = scan_on(&share, &progress, &mounted).unwrap();
+        let before = network.row(1);
+        assert_eq!(before.files, 1);
+        let action = cleanup::Cleanup {
+            action: cleanup::CleanupAction::Trash,
+            destination: None,
+            items: vec![cleanup::CheckedPath {
+                path: before.path,
+                stamp: before.stamp,
+            }],
+        };
+        assert!(action.check(&action.items[0]).is_err());
+        assert!(path.exists());
+    }
+
+    #[test]
+    #[ignore = "manual scan benchmark"]
+    fn large_scan_and_cancellation() {
+        use std::time::Instant;
+        let d = Scratch::new("large-scan");
+        for i in 0..100 {
+            let dir = d.join(i.to_string());
+            fs::create_dir(&dir).unwrap();
+            for j in 0..500 {
+                fs::File::create(dir.join(j.to_string())).unwrap();
+            }
+        }
+        let started = Instant::now();
+        let tree = scan(&d, &Progress::default()).unwrap();
+        let first = tree.page(0, true, true, true, 0).unwrap();
+        assert_eq!((first.total, first.rows.len()), (50_000, 200));
+        let status = fs::read_to_string("/proc/self/status").unwrap();
+        eprintln!(
+            "First page in {:?}, {}",
+            started.elapsed(),
+            status
+                .lines()
+                .find(|s| s.starts_with("VmHWM"))
+                .unwrap_or_default()
+        );
+        let progress = Progress::default();
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| scan(&d, &progress));
+            while progress.count.load(Ordering::Relaxed) < 100 && !worker.is_finished() {
+                std::thread::yield_now();
+            }
+            let stopped = Instant::now();
+            progress.stop.store(true, Ordering::Relaxed);
+            assert!(worker.join().unwrap().is_err());
+            eprintln!("Cancelled in {:?}", stopped.elapsed());
+        });
     }
 
     #[test]
