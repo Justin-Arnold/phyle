@@ -1,6 +1,8 @@
 <script setup vapor lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { PanelLeft, PanelRight, SlidersHorizontal } from 'lucide';
+import { FolderTree, Columns2 } from 'lucide';
+import { useDisk, diskBuild } from '@/stores/disk';
 import {
   PopoverContent,
   PopoverPortal,
@@ -31,6 +33,7 @@ import WindowControls from './WindowControls.vue';
 import WorkspaceMenu from './WorkspaceMenu.vue';
 
 const windowButtons = useWindowButtons();
+const disk = useDisk();
 const layout = useLayout();
 const settings = useSettings();
 const buttonStyle = computed(() => settings.settings.windowButtonStyle);
@@ -48,7 +51,7 @@ const buttonsRight = computed(() => (desktop ? windowButtons.buttons.right : [])
  */
 const DIVIDER_SPACE = 8;
 const startStyle = computed(() => {
-  if (!layout.sidebarVisible) {
+  if (!layout.sidebarVisible || disk.visible) {
     return undefined;
   }
   return { width: `${layout.sidebarWidth + DIVIDER_SPACE}px` };
@@ -106,7 +109,18 @@ onBeforeUnmount(() => stopWatching?.());
           :maximized="maximized"
         />
         <BarDivider v-if="buttonsLeft.length > 0" />
-        <div class="flex min-w-0 items-center gap-1">
+        <button
+          v-if="diskBuild"
+          class="flex h-7 shrink-0 items-center gap-2 rounded-sm px-2 text-accent hover:bg-elevated"
+          @click="disk.visible=!disk.visible"
+        >
+          <LucideIcon :icon="disk.visible ? Columns2 : FolderTree" />
+          {{ disk.visible ? 'Files' : 'Disk' }}
+        </button>
+        <div
+          v-if="!disk.visible"
+          class="flex min-w-0 items-center gap-1"
+        >
           <IconButton
             :icon="PanelLeft"
             :label="layout.sidebarVisible ? 'Hide the sidebar' : 'Show the sidebar'"
@@ -156,13 +170,24 @@ onBeforeUnmount(() => stopWatching?.());
           />
         </div>
         <span
-          v-if="layout.sidebarVisible"
+          v-if="layout.sidebarVisible && !disk.visible"
           data-window-drag
           class="min-w-0 flex-1 self-stretch"
         />
         <BarDivider />
       </div>
-      <PaneToolbar />
+      <div
+        v-if="disk.visible"
+        class="flex min-w-0 flex-1 items-center gap-2 px-2 font-semibold"
+        data-window-drag
+      >
+        <LucideIcon
+          :icon="FolderTree"
+          class="text-accent"
+        /> Disk Explorer
+        <span class="text-sm font-normal text-fg-muted">/ Phyle Disk</span>
+      </div>
+      <PaneToolbar v-else />
       <BarDivider />
       <!-- The panel toggle sits at the edge, above the panel, as the sidebar's does on the left. -->
       <div class="flex shrink-0 items-center gap-1">
@@ -173,6 +198,7 @@ onBeforeUnmount(() => stopWatching?.());
           @press="run('app.settings')"
         />
         <IconButton
+          v-if="!disk.visible"
           :icon="PanelRight"
           :label="layout.previewVisible ? 'Hide the preview panel' : 'Show the preview panel'"
           :keys="keysOf('preview.toggle')"
