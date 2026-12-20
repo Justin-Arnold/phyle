@@ -14,7 +14,7 @@ import { paneCommandById, paneKeymap } from '@/commands/pane';
 import type { Entry } from '@/model/entry';
 import { formatChord, keysFor, parseChord } from '@/model/keymap';
 import { archiveRoot, canExtract } from '@/model/archives';
-import { toolsFor } from '@/model/customTools';
+import { toolTarget } from '@/model/customTools';
 import { parseLocation } from '@/model/paths';
 import { ICONS } from '@/model/icons';
 import type { OpenWithPick } from '@/stores/launching';
@@ -27,6 +27,7 @@ import { useSettings } from '@/stores/settings';
 
 const props = defineProps<{
   /** The menu for an item, or for the folder's empty space. */
+  folder: string;
   kind: 'entry' | 'background' | 'column';
   newItems: readonly CreateKind[];
   /** The item the menu is for. */
@@ -156,7 +157,12 @@ function onContentKeydown(event: KeyboardEvent): void {
 }
 
 /** The custom tools that fit the selection, for the Tools submenu. */
-const tools = computed(() => (props.kind === 'entry' ? toolsFor(settings.settings.customTools, props.entries) : []));
+const tools = computed(() => {
+  if (props.kind === 'column') return [];
+  const input = props.kind === 'entry' ? 'selection' : 'folder';
+  return settings.settings.customTools.filter(tool =>
+    (tool.input ?? 'selection') === input && toolTarget(tool, props.entries, props.folder) !== null);
+});
 
 const item =
   'flex h-7 items-center gap-6 rounded-sm px-2 outline-none data-highlighted:bg-selection data-disabled:text-fg-faint';

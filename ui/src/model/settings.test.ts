@@ -88,7 +88,10 @@ describe('readSettings', () => {
         'not a tool',
       ],
     });
-    expect(settings.customTools).toEqual([
+    expect(settings.customTools.map(({ input, workingDirectory }) => [input, workingDirectory])).toEqual([
+      ['selection', ''], ['selection', ''],
+    ]);
+    expect(settings.customTools).toMatchObject([
       { id: 'resize', name: 'Resize', command: 'magick {paths}', enabled: true, appliesTo: 'both', extensions: ['jpg', 'png'] },
       { id: 'resize-2', name: 'Again', command: 'x', enabled: false, appliesTo: 'folders', extensions: [] },
     ]);

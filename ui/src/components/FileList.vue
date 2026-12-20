@@ -632,8 +632,8 @@ function onMenuCloseAutoFocus(event: Event): void {
     }
     if (id?.startsWith('tool:')) {
       const tool = settings.settings.customTools.find((each) => each.id === id.slice('tool:'.length));
-      if (tool) {
-        void launching.runTool(tool, pane.selectedPaths, pane.location);
+      if (tool && isActive.value) {
+        void launching.runTool(tool, selectedEntries.value, pane.location);
       }
       return;
     }
@@ -854,6 +854,7 @@ onBeforeUnmount(() => {
     </ContextMenuTrigger>
     <FileMenu
       :kind="menuKind"
+      :folder="pane.location"
       :new-items="newItems"
       :entry="menuKind === 'entry' ? pane.focused : null"
       :entries="menuKind === 'entry' ? selectedEntries : []"

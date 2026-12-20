@@ -1,10 +1,14 @@
-/** A tool run on the selection from the file menu. */
+export type ToolInput = 'selection' | 'folder' | 'none';
+
+/** Old tools default to running directly on selected items. */
 export interface CustomTool {
   readonly id: string;
   readonly name: string;
   /** The command, with the selected paths passed to it. */
   readonly command: string;
   readonly enabled: boolean;
+  readonly input?: ToolInput;
+  readonly workingDirectory?: string;
   readonly appliesTo: 'both' | 'files' | 'folders';
   /** Lowercase extensions without the dot; empty means any file. */
   readonly extensions: readonly string[];
@@ -163,6 +167,8 @@ function customTools(value: unknown): CustomTool[] {
         name: text(tool.name, 80).trim(),
         command: text(tool.command, 600).trim(),
         enabled: tool.enabled !== false,
+        input: oneOf<ToolInput>(tool.input, ['selection', 'folder', 'none'], 'selection'),
+        workingDirectory: text(tool.workingDirectory, 4096).trim(),
         appliesTo: oneOf(tool.appliesTo, ['both', 'files', 'folders'], 'both'),
         extensions: parseExtensions(tool.extensions),
       };

@@ -54,16 +54,73 @@ async fn stage_selection(
     Ok((local_paths, Some(workspace.to_string_lossy().into_owned())))
 }
 
+#[derive(serde::Deserialize, specta::Type, PartialEq, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolInput {
+    Selection,
+    Folder,
+    None,
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolRequest {
+    command: String,
+    paths: Vec<String>,
+    cwd: Option<String>,
+    input: ToolInput,
+}
+
 pub async fn run(
     app: AppHandle,
     remotes: &Remotes,
     edit_sync: &EditSync,
-    command: String,
-    paths: Vec<String>,
-    cwd: Option<String>,
+    request: ToolRequest,
 ) -> Result<()> {
-    let (paths, cwd) = stage_selection(&app, remotes, edit_sync, paths, cwd).await?;
-    jobs::blocking(move || Runner::Tool.run(&command, &paths, cwd.as_deref())).await
+    let ToolRequest {
+        command,
+        paths,
+        cwd,
+        input,
+    } = request;
+    let (paths, cwd) = if input == ToolInput::Selection {
+        stage_selection(&app, remotes, edit_sync, paths, cwd).await?
+    } else {
+        (paths, cwd)
+    };
+    jobs::blocking(move || {
+        let prepared = Runner::Tool.prepare(&command, &paths, cwd.as_deref(), input)?;
+        prepared.spawn(Runner::Tool)
+    })
+    .await
+}
+
+struct Prepared {
+    words: Vec<String>,
+    folder: PathBuf,
+    subject: String,
+}
+
+impl Prepared {
+    fn command(&self) -> Command {
+        let mut cmd = Command::new(&self.words[0]);
+        cmd.args(&self.words[1..]).current_dir(&self.folder);
+        cmd
+    }
+
+    fn spawn(self, runner: Runner) -> Result<()> {
+        let mut child = self
+            .command()
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| runner.failed_to_start(error).at(self.subject))?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
 }
 
 /// The editor command from settings, trimmed; `None` when it is blank.
@@ -157,64 +214,85 @@ impl Runner {
     /// first item's folder) when that is a folder. Without placeholders the
     /// paths are appended as arguments. Doesn't wait for it to finish.
     fn run(self, command: &str, paths: &[String], cwd: Option<&str>) -> Result<()> {
-        let command = command.trim();
+        self.prepare(command, paths, cwd, ToolInput::Selection)?
+            .spawn(self)
+    }
 
-        if command.is_empty() {
+    fn prepare(
+        self,
+        command: &str,
+        paths: &[String],
+        cwd: Option<&str>,
+        input: ToolInput,
+    ) -> Result<Prepared> {
+        if command.trim().is_empty() {
             return Err(self.empty());
         }
-
-        let local_paths = paths
-            .iter()
-            .map(|path| self.local(path))
-            .collect::<Result<Vec<_>>>()?;
-        let Some(first) = local_paths.first() else {
-            return Err(self.no_items());
+        let words = self.split(command.trim())?;
+        let (targets, folder) = match input {
+            ToolInput::Selection => {
+                let local = paths
+                    .iter()
+                    .map(|p| self.local(p))
+                    .collect::<Result<Vec<_>>>()?;
+                let first = local.first().ok_or_else(|| self.no_items())?;
+                let folder = self.folder(cwd, first)?.unwrap_or_else(|| first.clone());
+                (local, folder)
+            }
+            ToolInput::Folder | ToolInput::None => {
+                if !paths.is_empty() {
+                    return Err(Self::error("This tool does not take a selection.".into()));
+                }
+                let cwd = cwd.filter(|s| !s.trim().is_empty());
+                if input == ToolInput::Folder && cwd.is_none() {
+                    return Err(Self::error("Open a local folder first.".into()));
+                }
+                let folder = self.local(cwd.unwrap_or("~"))?;
+                let targets = if input == ToolInput::Folder {
+                    vec![folder.clone()]
+                } else {
+                    if has_placeholders(&words) {
+                        return Err(Self::error(
+                            "No input tools cannot use path placeholders.".into(),
+                        ));
+                    }
+                    Vec::new()
+                };
+                (targets, folder)
+            }
         };
-        let folder = self.folder(cwd, first)?;
         let fill = Fill {
-            paths: local_paths
+            paths: targets
                 .iter()
-                .map(|path| path.to_string_lossy().into_owned())
+                .map(|p| p.to_string_lossy().into_owned())
                 .collect(),
-            name: first
-                .file_name()
+            name: targets
+                .first()
+                .and_then(|path| path.file_name())
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned(),
-            parent: folder
-                .as_ref()
-                .map(|folder| folder.to_string_lossy().into_owned())
-                .unwrap_or_default(),
+            parent: folder.to_string_lossy().into_owned(),
         };
-        let first_path = fill.paths[0].clone();
-        let words = self.split(command)?;
+        let subject = fill.paths.first().unwrap_or(&fill.parent).clone();
         let mut filled = fill.apply(&words);
-
-        if !has_placeholders(&words) {
+        if input == ToolInput::Selection && !has_placeholders(&words) {
             filled.extend(fill.paths);
         }
-
-        let Some((program, args)) = filled
-            .split_first()
-            .filter(|(program, _)| !program.trim().is_empty())
-        else {
-            return Err(self.empty().at(first_path));
-        };
-        let mut child = Command::new(program);
-        child
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-
-        if let Some(folder) = folder.filter(|folder| folder.is_dir()) {
-            child.current_dir(folder);
+        if filled.first().is_none_or(|word| word.trim().is_empty()) {
+            return Err(self.empty().at(subject));
         }
-
-        child
-            .spawn()
-            .map_err(|error| self.failed_to_start(error).at(first_path))?;
-        Ok(())
+        if !folder.is_absolute() || !folder.is_dir() {
+            return Err(Self::error(
+                "The working folder is unavailable. Choose an existing local folder.".into(),
+            )
+            .at(fill.parent));
+        }
+        Ok(Prepared {
+            words: filled,
+            folder,
+            subject,
+        })
     }
 
     /// A local item's path, with `~` expanded.

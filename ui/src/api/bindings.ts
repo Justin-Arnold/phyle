@@ -135,7 +135,7 @@ export const commands = {
 	launchWith: (request: LaunchRequest_Deserialize, options?: InvokeOptions) => typedError<LaunchConfirmation | null, CommandError_Serialize>(__TAURI_INVOKE("launch_with", { request }, options)),
 	launchResetDefault: (key: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_reset_default", { key }, options)),
 	launchEditor: (path: string, editorCommand: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_editor", { path, editorCommand }, options)),
-	launchTool: (command: string, paths: string[], cwd: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_tool", { command, paths, cwd }, options)),
+	launchTool: (request: ToolRequest_Deserialize, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_tool", { request }, options)),
 	launchReveal: (path: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_reveal", { path }, options)),
 	launchTerminal: (dir: string, command: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_terminal", { dir, command }, options)),
 	foldersCompare: (left: string, right: string, options: CompareOptions_Deserialize | null, _options?: InvokeOptions) => typedError<Comparison_Serialize, CommandError_Serialize>(__TAURI_INVOKE("folders_compare", { left, right, options }, _options)),
@@ -2568,6 +2568,24 @@ export type TagShift = {
  *  job moved, so the UI reads them again.
  */
 export type TagsMoved = null;
+
+export type ToolInput = "selection" | "folder" | "none";
+
+export type ToolRequest = ToolRequest_Serialize | ToolRequest_Deserialize;
+
+export type ToolRequest_Deserialize = {
+	command: string,
+	paths: string[],
+	cwd?: string | null,
+	input: ToolInput,
+};
+
+export type ToolRequest_Serialize = {
+	command: string,
+	paths: string[],
+	cwd: string | null,
+	input: ToolInput,
+};
 
 export type Tracking = {
 	enabled: boolean,

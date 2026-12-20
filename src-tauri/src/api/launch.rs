@@ -66,13 +66,11 @@ pub async fn launch_editor(
 #[specta::specta]
 pub async fn launch_tool(
     app: AppHandle,
-    command: String,
-    paths: Vec<String>,
-    cwd: Option<String>,
+    request: tools::ToolRequest,
     remotes: State<'_, Remotes>,
     edit_sync: State<'_, EditSync>,
 ) -> Result<()> {
-    tools::run(app, &remotes, &edit_sync, command, paths, cwd).await
+    tools::run(app, &remotes, &edit_sync, request).await
 }
 
 #[tauri::command]

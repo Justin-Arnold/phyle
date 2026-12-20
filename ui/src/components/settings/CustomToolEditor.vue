@@ -1,5 +1,7 @@
 <script setup vapor lang="ts">
 import { computed, ref, watch } from 'vue';
+import { diskBuild } from '@/stores/surface';
+import { inputProblem } from '@/model/customTools';
 import { parseExtensions, type CustomTool } from '@/model/settings';
 import ChoiceSelect from './ChoiceSelect.vue';
 import TextField from './TextField.vue';
@@ -13,11 +15,26 @@ const emit = defineEmits<{ change: [change: Partial<CustomTool>]; remove: [] }>(
 const name = ref('');
 const command = ref('');
 const extensions = ref('');
+const cwd = ref('');
+const input = computed(() => props.tool.input ?? 'selection');
+const inputs = [
+  { value: 'selection', label: 'Selection' },
+  { value: 'folder', label: 'Current folder' },
+  { value: 'none', label: 'No input' },
+];
+function setInput(value: string): void {
+  emit('change', { input: value === 'folder' || value === 'none' ? value : 'selection' });
+}
+function setCwd(value: string): void {
+  cwd.value = value;
+  emit('change', { workingDirectory: value });
+}
 
 watch(
   () => props.tool.id,
   () => {
     name.value = props.tool.name;
+    cwd.value = props.tool.workingDirectory ?? '';
     command.value = props.tool.command;
     extensions.value = props.tool.extensions.join(', ');
   },
@@ -27,7 +44,7 @@ watch(
 const base = computed(() => `tool-${props.tool.id}`);
 const title = computed(() => name.value.trim() || `Tool ${props.index + 1}`);
 const nameError = computed(() => (name.value.trim() === '' ? 'Give the tool a name.' : ''));
-const commandError = computed(() => (command.value.trim() === '' ? 'Give the tool a command to run.' : ''));
+const commandError = computed(() => (command.value.trim() === '' ? 'Give the tool a command to run.' : inputProblem(props.tool)));
 
 const APPLIES_TO = [
   { value: 'both', label: 'Files and folders' },
@@ -106,7 +123,38 @@ function setAppliesTo(value: string): void {
       :maxlength="80"
       @update:model-value="setName"
     />
-    <div class="flex min-w-0 flex-col gap-1">
+    <div
+      v-if="diskBuild"
+      class="flex min-w-0 flex-col gap-1"
+    >
+      <label
+        :id="`${base}-input-label`"
+        :for="`${base}-input`"
+        class="text-sm text-fg"
+      >Input</label>
+      <ChoiceSelect
+        :id="`${base}-input`"
+        :model-value="input"
+        :options="inputs"
+        :labelledby="`${base}-input-label`"
+        @update:model-value="setInput"
+      />
+    </div>
+    <TextField
+      v-if="input === 'none'"
+      :id="`${base}-cwd`"
+      class="col-span-2"
+      label="Working folder"
+      placeholder="Home"
+      :model-value="cwd"
+      hint="Optional local folder, such as ~/Projects"
+      mono
+      @update:model-value="setCwd"
+    />
+    <div
+      v-if="input === 'selection'"
+      class="flex min-w-0 flex-col gap-1"
+    >
       <label
         :id="`${base}-applies-label`"
         :for="`${base}-applies`"
@@ -127,13 +175,13 @@ function setAppliesTo(value: string): void {
       placeholder="magick mogrify -resize 50% %paths%"
       :model-value="command"
       :error="commandError"
-      :hint="COMMAND_HINT"
+      :hint="input === 'none' ? 'Runs independently of the active pane.' : input === 'folder' ? 'Runs in the active folder. Use %path% to pass its path as an argument.' : COMMAND_HINT"
       :maxlength="600"
       mono
       @update:model-value="setCommand"
     />
     <TextField
-      v-if="tool.appliesTo !== 'folders'"
+      v-if="input === 'selection' && tool.appliesTo !== 'folders'"
       :id="`${base}-extensions`"
       label="Extensions"
       placeholder="jpg, png"

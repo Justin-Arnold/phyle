@@ -289,7 +289,7 @@ describe('custom tools and the terminal', () => {
     await expect.poll(() => menuItem('Word count')).not.toBeNull();
     expect(menuItem('Shrink PDF')).toBeNull();
     menuItem('Word count')?.click();
-    await expect.poll(() => backend.callsOf('launch_tool')).toEqual([{ command: 'wc', paths: [`${HOME}/report.txt`], cwd: HOME }]);
+    await expect.poll(() => backend.callsOf('launch_tool')).toEqual([{ request: { command: 'wc', input: 'selection', paths: [`${HOME}/report.txt`], cwd: HOME } }]);
   });
 
   it('opens a terminal in the pane’s folder with Ctrl+`', async () => {

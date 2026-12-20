@@ -337,3 +337,40 @@ fn an_editor_command_of_only_empty_quotes_fails_naming_the_file() {
         )
     );
 }
+
+#[test]
+fn folder_inputs_set_cwd_without_implicit_arguments() {
+    let root = crate::backend::scratch::Scratch::new("tool-folder");
+    let path = root.join("two words");
+    std::fs::create_dir(&path).unwrap();
+    let cwd = path.to_str();
+    let prepare = |cmd| {
+        Runner::Tool
+            .prepare(cmd, &[], cwd, ToolInput::Folder)
+            .unwrap()
+    };
+    let git = prepare("git status");
+    assert_eq!(git.words, ["git", "status"]);
+    assert_eq!(git.folder, path);
+    assert_eq!(prepare("code %path%").words, ["code", cwd.unwrap()]);
+    assert_eq!(
+        Runner::Tool
+            .prepare("x", &[cwd.unwrap().into()], Some("/"), ToolInput::Selection)
+            .unwrap()
+            .words,
+        ["x", cwd.unwrap()]
+    );
+}
+
+#[test]
+fn no_input_uses_home_or_an_existing_local_directory() {
+    let prepare = |cmd, cwd| Runner::Tool.prepare(cmd, &[], cwd, ToolInput::None);
+    assert_eq!(
+        prepare("btop", None).unwrap().folder,
+        paths::home().unwrap()
+    );
+    assert_eq!(prepare("btop", Some("/")).unwrap().words, ["btop"]);
+    assert!(prepare("btop %name%", None).is_err());
+    assert!(prepare("btop", Some("remote://s/path")).is_err());
+    assert!(prepare("btop", Some("/does-not-exist-phyle-tool-test")).is_err());
+}

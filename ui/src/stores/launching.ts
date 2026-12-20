@@ -2,7 +2,8 @@ import { defineStore } from 'pinia';
 import { commands, events, type AppChoices_Serialize, type SyncReport_Serialize } from '@/api/bindings';
 import { call, PhyleError } from '@/api/call';
 import { inDesktopApp } from '@/api/window';
-import { commonParent } from '@/model/customTools';
+import { useSurface } from './surface';
+import { toolTarget, type ToolEntry } from '@/model/customTools';
 import type { Entry } from '@/model/entry';
 import type { CustomTool } from '@/model/settings';
 import { nameOf, parentOf, parseLocation } from '@/model/paths';
@@ -182,14 +183,12 @@ export const useLaunching = defineStore('launching', () => {
     }
   }
 
-  /** Runs a custom tool on the selected items, from the folder they share. */
-  async function runTool(tool: CustomTool, paths: readonly string[], folder: string): Promise<void> {
-    const wanted = paths.filter(canChange);
-    if (wanted.length === 0) {
-      return;
-    }
+  async function runTool(tool: CustomTool, entries: readonly ToolEntry[], folder: string): Promise<void> {
+    const request = toolTarget(tool, entries, folder);
+    if (!useSurface().files || !request || !inDesktopApp()) return;
+    if (request.paths.some(path => !canChange(path)) || (request.input === 'folder' && !canChange(folder))) return;
     try {
-      await call(commands.launchTool(tool.command, [...wanted], commonParent(wanted, folder)));
+      await call(commands.launchTool(request));
     } catch (failure) {
       notices.failed(`Couldn’t run “${tool.name}”`, failure);
     }
