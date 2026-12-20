@@ -178,6 +178,46 @@ fn a_row_written_is_in_the_store_when_the_write_returns() {
 }
 
 #[test]
+fn clearing_sees_earlier_completions_and_keeps_a_requeued_job_until_it_finishes() {
+    let scratch = Scratch::new("journal-order");
+    let (store, journal) = journal_in(&scratch);
+    let retry = copy_row("retry", "/a");
+    let items = retry.items.clone();
+    assert!(journal.write(Note::Begin(retry)));
+    assert!(journal.write(Note::Begin(copy_row("done", "/b"))));
+    let complete = |id: &str| Note::Status {
+        id: id.into(),
+        status: JobStatus::Completed,
+        error: None,
+        follow_up: JobFollowUp::None,
+    };
+
+    journal.note(Note::Status {
+        id: "retry".into(),
+        status: JobStatus::Failed,
+        error: Some("Access denied".into()),
+        follow_up: JobFollowUp::Retry,
+    });
+    journal.note(Note::Requeued {
+        id: "retry".into(),
+        items,
+    });
+    journal.note(complete("done"));
+    assert!(journal.flush());
+    let page = store.journal_clear(120).unwrap();
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(page.entries[0].id, "retry");
+    assert_eq!(page.entries[0].status, "queued");
+    assert!(!page.can_clear);
+
+    journal.note(complete("retry"));
+    assert!(journal.flush());
+    assert!(store.journal_list(120).unwrap().can_clear);
+    assert!(store.journal_clear(120).unwrap().entries.is_empty());
+    assert!(journal.finish(Duration::from_secs(5)));
+}
+
+#[test]
 fn shutdown_reports_a_failed_journal_write() {
     let scratch = Scratch::new("journal-failed");
     let (_store, journal) = journal_in(&scratch);

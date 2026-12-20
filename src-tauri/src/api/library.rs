@@ -17,6 +17,7 @@ use crate::db::{
     PrefKey, Recent, TagShift,
 };
 use crate::error::Result;
+use crate::jobs::Queue;
 
 #[tauri::command]
 #[specta::specta]
@@ -148,6 +149,23 @@ pub async fn recents_clear(store: State<'_, Db>) -> Result<()> {
 #[specta::specta]
 pub async fn journal_list(limit: u32, store: State<'_, Db>) -> Result<JournalPage> {
     store.in_background(move |db| db.journal_list(limit)).await
+}
+
+/// Clears eligible history and returns the newest surviving entries.
+#[tauri::command]
+#[specta::specta]
+pub async fn journal_clear(
+    limit: u32,
+    store: State<'_, Db>,
+    queue: State<'_, Queue>,
+) -> Result<JournalPage> {
+    let queue = queue.inner().clone();
+    store
+        .in_background(move |db| {
+            queue.flush_journal()?;
+            db.journal_clear(limit)
+        })
+        .await
 }
 
 /// Logs something done at once rather than as a job, such as a rename.

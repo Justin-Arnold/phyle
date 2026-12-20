@@ -199,6 +199,17 @@ impl Db {
         self.run(|conn| with_tx(conn, READING, |tx| page(tx, limit)))
     }
 
+    /// Read back the surviving entries in the same transaction as the delete.
+    /// The display limit never restricts which entries are cleared.
+    pub fn journal_clear(&self, limit: u32) -> Result<JournalPage> {
+        self.run(|conn| {
+            with_tx(conn, "Unable to clear the operation journal", |tx| {
+                trim(tx, 0).ctx("Unable to clear the operation journal")?;
+                page(tx, limit)
+            })
+        })
+    }
+
     /// Logs `line`, done now, and returns it as stored.
     pub fn journal_log(&self, line: LogLine) -> Result<JournalEntry> {
         let line = line.checked()?;

@@ -97,6 +97,11 @@ pub trait Journal: Send + Sync + 'static {
     /// it couldn't be. Blocks, so the queue calls it off the async threads.
     fn write(&self, note: Note) -> bool;
 
+    /// Wait for earlier notes. Only the database journal buffers writes.
+    fn flush(&self) -> bool {
+        true
+    }
+
     /// Drain and close the writer on exit. Never publish a copy after a failed write.
     fn finish(&self, within: Duration) -> bool;
 }
@@ -119,6 +124,7 @@ impl Journal for NoJournal {
 enum Message {
     Note(Note),
     Write(Note, SyncSender<bool>),
+    Flush(SyncSender<bool>),
     Finish(SyncSender<bool>),
 }
 
@@ -158,6 +164,11 @@ impl Journal for DbJournal {
             return false;
         }
         written.recv().unwrap_or(false)
+    }
+
+    fn flush(&self) -> bool {
+        let (done, flushed) = mpsc::sync_channel(1);
+        self.sender.send(Message::Flush(done)).is_ok() && flushed.recv().unwrap_or(false)
     }
 
     fn finish(&self, within: Duration) -> bool {
@@ -201,6 +212,7 @@ impl Waiting {
                 self.notes.push(note);
                 self.acks.push(ack);
             }
+            Message::Flush(ack) => self.acks.push(ack),
             Message::Finish(done) => self.finish = Some(done),
         }
     }

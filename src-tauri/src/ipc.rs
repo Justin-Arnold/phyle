@@ -56,6 +56,7 @@ pub fn builder() -> Builder<Wry> {
             api::library::recents_remove,
             api::library::recents_clear,
             api::library::journal_list,
+            api::library::journal_clear,
             api::library::journal_log,
             api::library::backup_settings,
             api::library::backup_settings_save,

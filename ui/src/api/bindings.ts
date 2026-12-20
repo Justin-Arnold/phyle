@@ -75,6 +75,8 @@ export const commands = {
 	recentsClear: (options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("recents_clear", undefined, options)),
 	/**  The newest `limit` journal entries, newest first: what the Log shows. */
 	journalList: (limit: number, options?: InvokeOptions) => typedError<JournalPage_Serialize, CommandError_Serialize>(__TAURI_INVOKE("journal_list", { limit }, options)),
+	/**  Clears eligible history and returns the newest surviving entries. */
+	journalClear: (limit: number, options?: InvokeOptions) => typedError<JournalPage_Serialize, CommandError_Serialize>(__TAURI_INVOKE("journal_clear", { limit }, options)),
 	/**  Logs something done at once rather than as a job, such as a rename. */
 	journalLog: (line: LogLine_Deserialize, options?: InvokeOptions) => typedError<JournalEntry_Serialize, CommandError_Serialize>(__TAURI_INVOKE("journal_log", { line }, options)),
 	backupSettings: (options?: InvokeOptions) => typedError<BackupSettings_Serialize, CommandError_Serialize>(__TAURI_INVOKE("backup_settings", undefined, options)),

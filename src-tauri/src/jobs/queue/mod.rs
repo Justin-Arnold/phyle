@@ -667,6 +667,18 @@ impl Queue {
         Ok(board.entries[index].state(false))
     }
 
+    /// Wait for earlier status changes without holding the queue or database lock.
+    pub fn flush_journal(&self) -> Result<()> {
+        if self.shared.journal.flush() {
+            Ok(())
+        } else {
+            Err(Error::new(
+                ErrorKind::Db,
+                "Couldn't save pending job changes.",
+            ))
+        }
+    }
+
     /// A busy or failed shutdown leaves recovery to this build on restart.
     pub fn finish_journal(&self, within: Duration) -> bool {
         self.halt();

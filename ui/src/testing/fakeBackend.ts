@@ -147,6 +147,7 @@ export class FakeBackend {
   /** The journal, newest first: what `journal_list` returns and `journal_log` adds to. */
   journal: JournalEntry_Serialize[] = [];
   readonly protectedJobs = new Set<string>();
+  failJournalClear = false;
   /** Whether `paths` share a device with `folder`, as `paths_same_device` answers. */
   sameDevice: (paths: readonly string[], folder: string) => boolean = () => true;
   /** The job queue: set `jobs.hold` to keep jobs running until `jobs.release()`. */
@@ -940,8 +941,15 @@ export class FakeBackend {
         });
         return { results, scannedEntries: this.items.size, matchedEntries: results.length };
       }
-      case 'journal_list': {
+      case 'journal_list':
+      case 'journal_clear': {
         const clearable = (entry: JournalEntry_Serialize) => entry.finishedAt !== null && !this.protectedJobs.has(entry.id);
+        if (cmd === 'journal_clear') {
+          if (this.failJournalClear) {
+            return fail('db', 'The journal is busy');
+          }
+          this.journal = this.journal.filter((entry) => !clearable(entry));
+        }
         return { entries: this.journal.slice(0, args.limit as number), canClear: this.journal.some(clearable) };
       }
       case 'journal_log': {
