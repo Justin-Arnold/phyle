@@ -653,3 +653,23 @@ fn counting_stops_at_a_cancel() {
 
     assert_eq!(error.kind, ErrorKind::Cancelled);
 }
+
+#[test]
+fn tool_downloads_a_single_remote_file_and_rejects_a_directory() {
+    let remote = Scratch::new("tools-remote");
+    let local = Scratch::new("tools-copies");
+    fs::create_dir(remote.join("photos")).unwrap();
+    fs::write(remote.join("photos/selected"), b"selected").unwrap();
+    fs::write(remote.join("photos/other"), b"other").unwrap();
+    let source = folder_remote(&remote);
+    tauri::async_runtime::block_on(async {
+        assert!(require_file(&source, &at("photos")).await.is_err());
+        let selected = at("photos/selected");
+        require_file(&source, &selected).await.unwrap();
+        download_file(&source, &selected, &local.join("selected"))
+            .await
+            .unwrap();
+    });
+    assert_eq!(fs::read(local.join("selected")).unwrap(), b"selected");
+    assert_eq!(fs::read_dir(&*local).unwrap().count(), 1);
+}

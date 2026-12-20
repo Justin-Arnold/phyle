@@ -54,7 +54,7 @@ impl Target {
 
 /// What the worker is told.
 enum Command {
-    Watch(Vec<Target>),
+    Watch(Vec<Tracked>),
     /// Something happened at these paths.
     Changed(Vec<PathBuf>),
     /// Something happened, the watcher couldn't say where.
@@ -91,7 +91,7 @@ impl EditSync {
         }
 
         let _ = self.worker.send(
-            Command::Watch(targets),
+            Command::Watch(baseline(targets)),
             "Remote edit sync is unavailable",
             |sender, receiver| {
                 let app = app.clone();
@@ -106,6 +106,17 @@ impl EditSync {
     pub fn forget_remote(&self, id: &str) {
         self.worker.send_if_running(Command::Forget(id.to_string()));
     }
+}
+
+fn baseline(targets: Vec<Target>) -> Vec<Tracked> {
+    let now = Instant::now();
+    targets
+        .into_iter()
+        .filter_map(|target| {
+            let stamp = Stamp::of(&target.copy)?;
+            Some(Tracked::new(target, stamp, now))
+        })
+        .collect()
 }
 
 /// The worker: takes commands, rescans now and then, drops expired copies
@@ -337,13 +348,9 @@ impl Tracker {
     }
 
     /// Starts watching each target whose copy is a file, and its folder.
-    fn add(&mut self, targets: Vec<Target>, mut watcher: Option<&mut RecommendedWatcher>) {
-        let now = Instant::now();
-
-        for target in targets {
-            let Some(stamp) = Stamp::of(&target.copy) else {
-                continue;
-            };
+    fn add(&mut self, targets: Vec<Tracked>, mut watcher: Option<&mut RecommendedWatcher>) {
+        for tracked in targets {
+            let target = &tracked.target;
 
             if let Some(folder) = target.copy.parent().map(Path::to_path_buf) {
                 if self.folders.insert(folder.clone()) {
@@ -353,8 +360,7 @@ impl Tracker {
                 }
             }
 
-            self.by_path
-                .insert(target.copy.clone(), Tracked::new(target, stamp, now));
+            self.by_path.insert(target.copy.clone(), tracked);
         }
     }
 

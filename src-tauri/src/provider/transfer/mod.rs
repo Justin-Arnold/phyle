@@ -931,6 +931,31 @@ async fn copy_folder_down(
     Ok(())
 }
 
+/// Selection tools may never turn a selected file into a recursive transfer.
+pub(crate) async fn require_file(source: &dyn Provider, from: &RemoteRef) -> Result<()> {
+    if !source.stat(&from.inner).await?.is_file() {
+        return Err(Error::new(ErrorKind::Tool, "Choose individual remote files.").at(from.uri()));
+    }
+    Ok(())
+}
+
+/// Keep the file-only operation even if the server changes after preflight.
+pub(crate) async fn download_file(
+    source: &dyn Provider,
+    from: &RemoteRef,
+    to: &Path,
+) -> Result<()> {
+    copy_file_down(
+        source,
+        from,
+        &from.inner,
+        to,
+        false,
+        &TransferControl::default(),
+    )
+    .await
+}
+
 async fn copy_file_down(
     source: &dyn Provider,
     from: &RemoteRef,

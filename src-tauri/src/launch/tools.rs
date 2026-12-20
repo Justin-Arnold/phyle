@@ -12,6 +12,7 @@ use crate::jobs;
 use crate::location::Location;
 use crate::opened;
 use crate::paths;
+use crate::provider::{transfer, Role};
 use crate::remote::{staging, RemoteRef, Remotes};
 
 use super::edit_sync::{EditSync, Target};
@@ -19,9 +20,40 @@ use super::tokenize::{self, Unsplittable};
 
 const PLACEHOLDERS: [&str; 4] = ["%path%", "%paths%", "%name%", "%parent%"];
 
-/// Runs the custom tool `command` on `paths`, from `cwd` or the first item's
-/// folder. Remote items, and a remote `cwd`, are downloaded to a fresh
-/// folder first; the downloaded files are synced back when they change.
+/// Only the requested regular files enter the workspace. In particular, a
+/// remote parent is never an instruction to download a directory tree.
+async fn stage_selection(
+    app: &AppHandle,
+    remotes: &Remotes,
+    edit_sync: &EditSync,
+    paths: Vec<String>,
+    cwd: Option<String>,
+) -> Result<(Vec<String>, Option<String>)> {
+    if !paths.iter().any(|p| Location::is_remote(p)) {
+        return Ok((paths, cwd));
+    }
+    let mut inputs = Vec::new();
+    for path in paths {
+        let remote = RemoteRef::parse(&path).ok_or_else(|| Runner::Tool.item_not_local(&path))?;
+        let source = remotes.provider(&remote.remote, Role::Transfer).await?;
+        transfer::require_file(source.as_ref(), &remote).await?;
+        inputs.push((source, remote));
+    }
+    let workspace = opened::new_folder(opened::Kind::Workspace, None)?;
+    let mut local_paths = Vec::new();
+    let mut synced = Vec::new();
+    for (source, remote) in inputs {
+        let copy = paths::unique_child(&workspace, &staging::leaf_name(&remote, "remote-item"));
+        transfer::download_file(source.as_ref(), &remote, &copy).await?;
+        opened::private_file(&copy)?;
+        local_paths.push(copy.to_string_lossy().into_owned());
+        synced.push(Target { copy, remote });
+    }
+    // Record the downloaded version before even a short-lived command can edit it.
+    edit_sync.watch(app, synced);
+    Ok((local_paths, Some(workspace.to_string_lossy().into_owned())))
+}
+
 pub async fn run(
     app: AppHandle,
     remotes: &Remotes,
@@ -30,51 +62,8 @@ pub async fn run(
     paths: Vec<String>,
     cwd: Option<String>,
 ) -> Result<()> {
-    let has_remote = paths.iter().any(|path| Location::is_remote(path))
-        || cwd.as_deref().and_then(RemoteRef::parse).is_some();
-
-    if !has_remote {
-        return jobs::blocking(move || Runner::Tool.run(&command, &paths, cwd.as_deref())).await;
-    }
-
-    // The tool runs after this function returns. Keep the workspace until
-    // startup cleanup, even when one of its edit watches ends earlier.
-    let workspace = opened::new_folder(opened::Kind::Workspace, None)?;
-    let mut local_paths = Vec::with_capacity(paths.len());
-    let mut synced = Vec::new();
-
-    for path in paths {
-        let Some(remote_path) = RemoteRef::parse(&path) else {
-            local_paths.push(path);
-            continue;
-        };
-        let local =
-            paths::unique_child(&workspace, &staging::leaf_name(&remote_path, "remote-item"));
-        remotes.download(remote_path.clone(), &local, true).await?;
-
-        if local.is_file() {
-            opened::private_file(&local)?;
-            synced.push(Target {
-                copy: local.clone(),
-                remote: remote_path,
-            });
-        }
-        local_paths.push(local.to_string_lossy().into_owned());
-    }
-
-    let local_cwd = match cwd.as_deref().map(|cwd| (cwd, RemoteRef::parse(cwd))) {
-        Some((_, Some(remote_path))) => {
-            let local = paths::unique_child(&workspace, &staging::leaf_name(&remote_path, "cwd"));
-            remotes.download(remote_path, &local, true).await?;
-            Some(local.to_string_lossy().into_owned())
-        }
-        Some((cwd, None)) => Some(cwd.to_string()),
-        None => None,
-    };
-
-    jobs::blocking(move || Runner::Tool.run(&command, &local_paths, local_cwd.as_deref())).await?;
-    edit_sync.watch(&app, synced);
-    Ok(())
+    let (paths, cwd) = stage_selection(&app, remotes, edit_sync, paths, cwd).await?;
+    jobs::blocking(move || Runner::Tool.run(&command, &paths, cwd.as_deref())).await
 }
 
 /// The editor command from settings, trimmed; `None` when it is blank.

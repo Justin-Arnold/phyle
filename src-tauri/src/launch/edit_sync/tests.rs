@@ -79,7 +79,7 @@ fn adding_remote_edit_watches_records_the_current_signature_and_parent_folder() 
     let mut tracker = Tracker::default();
     let before = Instant::now();
 
-    tracker.add(vec![target(&file), target(&missing)], None);
+    tracker.add(baseline(vec![target(&file), target(&missing)]), None);
 
     assert_eq!(
         tracker.by_path.keys().cloned().collect::<Vec<_>>(),
@@ -166,7 +166,7 @@ fn remote_edit_commands_dispatch_to_the_matching_helper() {
     std::fs::write(&file, b"hello").expect("write file");
     let mut tracker = Tracker::default();
 
-    tracker.apply(Command::Watch(vec![target(&file)]), None);
+    tracker.apply(Command::Watch(baseline(vec![target(&file)])), None);
     assert!(tracker.by_path.contains_key(&file));
     assert!(changed(&tracker).is_empty());
 
@@ -308,4 +308,17 @@ fn an_ended_watch_removes_its_copy_unless_it_holds_changes_not_uploaded() {
     assert!(tracker.by_path.is_empty());
 
     opened::discard(&unsent);
+}
+
+#[test]
+fn short_command_edit_before_watcher_starts_is_seen() {
+    let root = crate::backend::scratch::Scratch::new("fast-edit");
+    let file = root.join("file.txt");
+    std::fs::write(&file, b"before").unwrap();
+    let command = Command::Watch(baseline(vec![target(&file)]));
+    std::fs::write(&file, b"after").unwrap();
+    let mut tracker = Tracker::default();
+    tracker.apply(command, None);
+    tracker.rescan(Instant::now());
+    assert_eq!(changed(&tracker), vec![file]);
 }
