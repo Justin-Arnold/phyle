@@ -12,6 +12,30 @@ use tauri::State;
 
 #[tauri::command]
 #[specta::specta]
+pub async fn disk_nix_roots() -> Result<disk::nix::NixInfo> {
+    jobs::blocking(disk::nix::inventory).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn disk_nix_closure(path: String, stamp: String) -> Result<disk::nix::NixClosure> {
+    jobs::blocking(move || disk::nix::closure(&path, &stamp)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn disk_nix_remove(path: String, stamp: String) -> Result<()> {
+    jobs::blocking(move || disk::nix::remove_old(&path, &stamp)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn disk_nix_garbage(approved: Option<String>) -> Result<disk::nix::NixGarbage> {
+    jobs::blocking(move || disk::nix::garbage(approved)).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn disk_junk(
     id: String,
     folder: u32,

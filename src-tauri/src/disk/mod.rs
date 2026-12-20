@@ -17,6 +17,7 @@ use crate::paths;
 pub mod cleanup;
 pub mod duplicates;
 pub mod junk;
+pub mod nix;
 
 #[derive(Default)]
 pub struct Scans(Mutex<Option<Active>>);
@@ -317,6 +318,9 @@ impl Volumes {
                 || p.ends_with(".local/share/phyle-disk")
                 || p.ends_with(".local/share/applications/xyz.lab118.phyle.disk.desktop")
                 || p.ends_with(".local/share/flatpak")
+                || p.ends_with(".local/state/nix/profiles")
+                || p.ends_with(".nix-profile")
+                || p.ends_with(".local/state/home-manager/gcroots")
         })
     }
 }

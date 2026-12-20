@@ -29,6 +29,10 @@ export const commands = {
 	diskCompare: (id: string, folders: string[], libraries: string[], options?: InvokeOptions) => typedError<DuplicateReport_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_compare", { id, folders, libraries }, options)),
 	diskMatches: (id: string, offset: number, options?: InvokeOptions) => typedError<DuplicateReport_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_matches", { id, offset }, options)),
 	diskJunk: (id: string, folder: number, offset: number, options?: InvokeOptions) => typedError<JunkPage_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_junk", { id, folder, offset }, options)),
+	diskNixRoots: (options?: InvokeOptions) => typedError<NixInfo_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_nix_roots", undefined, options)),
+	diskNixClosure: (path: string, stamp: string, options?: InvokeOptions) => typedError<NixClosure, CommandError_Serialize>(__TAURI_INVOKE("disk_nix_closure", { path, stamp }, options)),
+	diskNixRemove: (path: string, stamp: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("disk_nix_remove", { path, stamp }, options)),
+	diskNixGarbage: (approved: string | null, options?: InvokeOptions) => typedError<NixGarbage_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_nix_garbage", { approved }, options)),
 	diskCompareProgress: (id: string, stop: boolean, options?: InvokeOptions) => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("disk_compare_progress", { id, stop }, options)),
 	folderCreate: (path: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("folder_create", { path, sudoPassword }, options)),
 	fileCreate: (path: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("file_create", { path, sudoPassword }, options)),
@@ -1728,6 +1732,68 @@ export type NewBookmark_Serialize = {
 	icon: string | null,
 	color: string | null,
 	sortOrder: number | null,
+};
+
+export type NixClosure = {
+	dependencies: NixDependency[],
+	bytes: number,
+	total: number,
+};
+
+export type NixDependency = {
+	path: string,
+	bytes: number,
+	parents: number,
+};
+
+export type NixGarbage = NixGarbage_Serialize | NixGarbage_Deserialize;
+
+export type NixGarbage_Deserialize = {
+	count: number,
+	sample: string[],
+	stamp: string,
+	result?: string | null,
+};
+
+export type NixGarbage_Serialize = {
+	count: number,
+	sample: string[],
+	stamp: string,
+	result: string | null,
+};
+
+export type NixInfo = NixInfo_Serialize | NixInfo_Deserialize;
+
+export type NixInfo_Deserialize = {
+	roots: NixRoot_Deserialize[],
+	system: boolean,
+	standalone: boolean,
+};
+
+export type NixInfo_Serialize = {
+	roots: NixRoot_Serialize[],
+	system: boolean,
+	standalone: boolean,
+};
+
+export type NixRoot = NixRoot_Serialize | NixRoot_Deserialize;
+
+export type NixRoot_Deserialize = {
+	path: string,
+	store: string,
+	owner: string,
+	generation?: number | null,
+	reason: string,
+	stamp: string,
+};
+
+export type NixRoot_Serialize = {
+	path: string,
+	store: string,
+	owner: string,
+	generation: number | null,
+	reason: string,
+	stamp: string,
 };
 
 /**  What a finished job did. */
