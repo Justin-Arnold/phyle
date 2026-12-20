@@ -29,6 +29,8 @@ export const commands = {
 	diskCompare: (id: string, folders: string[], libraries: string[], options?: InvokeOptions) => typedError<DuplicateReport_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_compare", { id, folders, libraries }, options)),
 	diskMatches: (id: string, offset: number, options?: InvokeOptions) => typedError<DuplicateReport_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_matches", { id, offset }, options)),
 	diskJunk: (id: string, folder: number, offset: number, options?: InvokeOptions) => typedError<JunkPage_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_junk", { id, folder, offset }, options)),
+	diskMedia: (id: string, folder: number, mode: string, partial: boolean, loose: boolean, options?: InvokeOptions) => typedError<MediaMatches_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_media", { id, folder, mode, partial, loose }, options)),
+	diskMediaProgress: (id: string, stop: boolean, options?: InvokeOptions) => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("disk_media_progress", { id, stop }, options)),
 	diskTracking: (action: string, options?: InvokeOptions) => typedError<Tracking, CommandError_Serialize>(__TAURI_INVOKE("disk_tracking", { action }, options)),
 	diskApps: (options?: InvokeOptions) => typedError<AppInventory_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_apps", undefined, options)),
 	diskUninstall: (stamp: string, options?: InvokeOptions) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("disk_uninstall", { stamp }, options)),
@@ -1684,6 +1686,44 @@ export type MatchedBy = "content" | "name" | "both";
 
 export type Measure = {
 	paths: string[],
+};
+
+export type MediaMatches = MediaMatches_Serialize | MediaMatches_Deserialize;
+
+export type MediaMatches_Deserialize = {
+	pairs: MediaPair_Deserialize[],
+	checked: number,
+	skipped: string[],
+	omitted: number,
+	limited: boolean,
+};
+
+export type MediaMatches_Serialize = {
+	pairs: MediaPair_Serialize[],
+	checked: number,
+	skipped: string[],
+	omitted: number,
+	limited: boolean,
+};
+
+export type MediaPair = MediaPair_Serialize | MediaPair_Deserialize;
+
+export type MediaPair_Deserialize = {
+	left: DiskRow_Deserialize,
+	right: DiskRow_Deserialize,
+	score: number,
+	start_left: number | null,
+	start_right: number | null,
+	reason: string,
+};
+
+export type MediaPair_Serialize = {
+	left: DiskRow_Serialize,
+	right: DiskRow_Serialize,
+	score: number,
+	start_left: number | null,
+	start_right: number | null,
+	reason: string,
 };
 
 /**  What's found, sent whenever it changes while Phyle is looking. */

@@ -17,6 +17,7 @@
   uid_wrapper,
   nss_wrapper,
   librsvg,
+  ffmpeg-headless,
   disk ? false,
 }:
 
@@ -93,6 +94,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
   # Give the local build its own desktop identity without changing XDG_DATA_HOME.
   preBuild = lib.optionalString disk ''
     export PHYLE_DISK=1
+    export PHYLE_FFMPEG=${lib.getExe' ffmpeg-headless "ffmpeg"}
     substituteInPlace src-tauri/tauri.conf.json \
       --replace-fail '"xyz.lab118.phyle"' '"xyz.lab118.phyle.disk"' \
       --replace-fail '"Phyle"' '"Phyle Disk"'

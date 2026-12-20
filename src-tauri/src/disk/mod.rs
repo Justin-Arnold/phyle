@@ -19,6 +19,7 @@ pub mod applications;
 pub mod cleanup;
 pub mod duplicates;
 pub mod junk;
+pub mod media;
 pub mod nix;
 
 #[derive(Default)]

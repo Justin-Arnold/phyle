@@ -12,6 +12,32 @@ use tauri::State;
 
 #[tauri::command]
 #[specta::specta]
+pub async fn disk_media(
+    id: String,
+    folder: u32,
+    mode: String,
+    partial: bool,
+    loose: bool,
+    scans: State<'_, Scans>,
+    search: State<'_, disk::media::MediaSearch>,
+) -> Result<disk::media::MediaMatches> {
+    let tree = scans.tree(&id)?;
+    let progress = search.0.begin(id);
+    jobs::blocking(move || tree.media(folder, &mode, partial, loose, &progress)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn disk_media_progress(
+    id: String,
+    stop: bool,
+    search: State<'_, disk::media::MediaSearch>,
+) -> Result<u64> {
+    Ok(search.0.progress(&id, stop))
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn disk_tracking(action: String) -> Result<disk::activity::Tracking> {
     jobs::blocking(move || disk::activity::control(&action)).await
 }

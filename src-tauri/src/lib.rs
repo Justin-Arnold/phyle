@@ -87,6 +87,7 @@ pub fn run() {
         .manage(EditSync::default())
         .manage(NameIndex::default())
         .manage(disk::Scans::default())
+        .manage(disk::media::MediaSearch::default())
         .manage(disk::duplicates::Comparisons::default())
         .manage(Jobs::default())
         .manage(MediaServer::default())
