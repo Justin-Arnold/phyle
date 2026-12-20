@@ -28,6 +28,7 @@ pub struct JobStart {
 #[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum JobRequest {
+    Cleanup(crate::disk::cleanup::Cleanup),
     Copy(Transfer),
     Move(Transfer),
     Delete(Delete),
@@ -147,6 +148,8 @@ impl Rename {
 impl JobRequest {
     pub fn kind(&self) -> JobKind {
         match self {
+            Self::Cleanup(c) if c.destination.is_some() => JobKind::Move,
+            Self::Cleanup(_) => JobKind::Delete,
             Self::Copy(_) => JobKind::Copy,
             Self::Move(_) => JobKind::Move,
             Self::Delete(_) => JobKind::Delete,
@@ -172,6 +175,12 @@ impl JobRequest {
         match self {
             Self::Copy(transfer) | Self::Move(transfer) => items(&transfer.items),
             Self::Delete(delete) => delete.paths.clone(),
+            Self::Cleanup(c) => c
+                .items
+                .iter()
+                .chain(c.destination.iter())
+                .map(|p| p.path.clone())
+                .collect(),
             Self::Restore(restore) => restore.paths.clone(),
             Self::Sync(sync) => {
                 let mut paths = sync.trash.clone();
@@ -218,6 +227,7 @@ impl JobRequest {
         match self {
             Self::Copy(transfer) | Self::Move(transfer) => transfer.items.len(),
             Self::Delete(delete) => delete.paths.len(),
+            Self::Cleanup(c) => c.items.len(),
             Self::Restore(restore) => restore.paths.len(),
             Self::Sync(sync) => sync.trash.len() + sync.items.len(),
             Self::Archive(archive) => archive.paths.len(),

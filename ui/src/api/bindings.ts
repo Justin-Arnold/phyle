@@ -23,6 +23,9 @@ export const commands = {
 	diskProgress: (id: string, stop: boolean, options?: InvokeOptions) => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("disk_progress", { id, stop }, options)),
 	diskPage: (id: string, folder: number, rank: boolean, logical: boolean, hidden: boolean, offset: number, options?: InvokeOptions) => typedError<DiskPage_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_page", { id, folder, rank, logical, hidden, offset }, options)),
 	diskInspect: (path: string, options?: InvokeOptions) => typedError<DiskRow_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_inspect", { path }, options)),
+	diskDestination: (path: string, options?: InvokeOptions) => typedError<CheckedPath, CommandError_Serialize>(__TAURI_INVOKE("disk_destination", { path }, options)),
+	diskReview: (batch: Cleanup_Deserialize | null, jobId: string | null, options?: InvokeOptions) => typedError<CleanupReview_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_review", { batch, jobId }, options)),
+	diskResume: (jobId: string, approved: string[], options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("disk_resume", { jobId, approved }, options)),
 	folderCreate: (path: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("folder_create", { path, sudoPassword }, options)),
 	fileCreate: (path: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("file_create", { path, sudoPassword }, options)),
 	entryExists: (path: string, options?: InvokeOptions) => typedError<boolean, CommandError_Serialize>(__TAURI_INVOKE("entry_exists", { path }, options)),
@@ -383,6 +386,11 @@ export type Category_Deserialize = "directory" | "folder" | "archive" | "image" 
 /**  The group the UI files a hit under, and filters by. */
 export type Category_Serialize = "directory" | "archive" | "image" | "video" | "audio" | "config" | "code" | "spreadsheet" | "presentation" | "document" | "file";
 
+export type CheckedPath = {
+	path: string,
+	stamp: string,
+};
+
 /**  One file's checksum. */
 export type Checksum = {
 	algorithm: string,
@@ -401,6 +409,38 @@ export type ChecksumPair = {
 	leftBytes: number,
 	rightBytes: number,
 	equal: boolean,
+};
+
+export type Cleanup = Cleanup_Serialize | Cleanup_Deserialize;
+
+export type CleanupAction = "move" | "trash" | "permanent";
+
+export type CleanupReview = CleanupReview_Serialize | CleanupReview_Deserialize;
+
+export type CleanupReview_Deserialize = {
+	action: CleanupAction,
+	destination?: string | null,
+	ready: string[],
+	held: string[],
+};
+
+export type CleanupReview_Serialize = {
+	action: CleanupAction,
+	destination: string | null,
+	ready: string[],
+	held: string[],
+};
+
+export type Cleanup_Deserialize = {
+	action: CleanupAction,
+	destination?: CheckedPath | null,
+	items: CheckedPath[],
+};
+
+export type Cleanup_Serialize = {
+	action: CleanupAction,
+	destination: CheckedPath | null,
+	items: CheckedPath[],
 };
 
 /**  Files found on the clipboard. */
@@ -1139,6 +1179,8 @@ export type JobRequest = JobRequest_Serialize | JobRequest_Deserialize;
 
 /**  What a job does. */
 export type JobRequest_Deserialize = {
+	kind: "cleanup",
+} & Cleanup_Deserialize | {
 	kind: "copy",
 } & Transfer_Deserialize | {
 	kind: "move",
@@ -1171,6 +1213,8 @@ export type JobRequest_Deserialize = {
 
 /**  What a job does. */
 export type JobRequest_Serialize = {
+	kind: "cleanup",
+} & Cleanup_Serialize | {
 	kind: "copy",
 } & Transfer_Serialize | {
 	kind: "move",

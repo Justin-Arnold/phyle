@@ -8,6 +8,7 @@
 //! wait. A paused job gives up its places, and once resumed waits its turn
 //! again if they're taken.
 
+mod cleanup;
 mod journal;
 mod places;
 mod request;
@@ -208,6 +209,16 @@ impl Queue {
                 "Only items on this computer can be worked on as an administrator.",
             ));
         }
+        let cleanup = matches!(start.request, JobRequest::Cleanup(_));
+        if let JobRequest::Cleanup(c) = &start.request {
+            if !crate::identity::DISK || sudo.is_some() {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "Cleanup requires Phyle Disk and cannot run as root.",
+                ));
+            }
+            c.validate()?;
+        }
         let places = self.shared.runner.places(&start.request).await;
         let shared = &self.shared;
         let (id, created_at) = {
@@ -219,7 +230,11 @@ impl Queue {
             let created_at = now();
             let id = format!(
                 "{}-{}{:x}-{}",
-                start.request.kind().word(),
+                if cleanup {
+                    "cleanup"
+                } else {
+                    start.request.kind().word()
+                },
                 if crate::identity::DISK { "disk-" } else { "" },
                 created_at,
                 board.made
@@ -239,6 +254,12 @@ impl Queue {
             }
             None => false,
         };
+        if cleanup && !journalled {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Could not record the cleanup job. No files changed.",
+            ));
+        }
 
         let mut board = shared.lock();
         if board.closing {
@@ -618,6 +639,15 @@ impl Queue {
     /// What's left of it is worked out as it starts. A refused password
     /// leaves it interrupted.
     pub async fn resume_interrupted(&self, id: &str, sudo: Option<String>) -> Result<JobState> {
+        self.resume_reviewed(id, sudo, None).await
+    }
+
+    pub async fn resume_reviewed(
+        &self,
+        id: &str,
+        sudo: Option<String>,
+        approved: Option<HashSet<String>>,
+    ) -> Result<JobState> {
         let request = {
             let board = self.shared.lock();
             if board.closing {
@@ -631,6 +661,15 @@ impl Queue {
                 return Err(Error::new(
                     ErrorKind::InvalidInput,
                     "Only a job that was interrupted can be resumed.",
+                ));
+            }
+            let cleanup = matches!(entry.start.request, JobRequest::Cleanup(_));
+            if cleanup != approved.is_some()
+                || (cleanup && (!crate::identity::DISK || sudo.is_some()))
+            {
+                return Err(Error::new(
+                    ErrorKind::InvalidInput,
+                    "Review remaining cleanup work before continuing.",
                 ));
             }
             if entry.as_root && sudo.is_none() {
@@ -652,6 +691,14 @@ impl Queue {
         let entry = &mut board.entries[index];
         entry.places = places;
         entry.resuming = true;
+        if let Some(approved) = approved {
+            let kept = Arc::make_mut(entry.kept.as_mut().expect("interrupted job"));
+            for item in &mut kept.items {
+                if item.phase == ItemPhase::Pending && !approved.contains(&item.source) {
+                    item.phase = ItemPhase::Skipped;
+                }
+            }
+        }
         entry.run = None;
         entry.retrying = None;
         if sudo.is_some() {
@@ -667,6 +714,21 @@ impl Queue {
         shared.schedule(&mut board);
         shared.flush(&mut board);
         Ok(board.entries[index].state(false))
+    }
+
+    pub fn cleanup_remaining(
+        &self,
+        id: &str,
+    ) -> Option<(crate::disk::cleanup::Cleanup, Arc<Kept>)> {
+        let board = self.shared.lock();
+        let entry = &board.entries[board.position(id)?];
+        if entry.status != JobStatus::Interrupted || !entry.resumable {
+            return None;
+        }
+        let JobRequest::Cleanup(batch) = &entry.start.request else {
+            return None;
+        };
+        Some((batch.clone(), entry.kept.clone()?))
     }
 
     /// Wait for earlier status changes without holding the queue or database lock.
@@ -1142,7 +1204,7 @@ impl Sink for Shared {
             let entry = &board.entries[index];
             (
                 entry.journalled,
-                matches!(entry.start.request, JobRequest::Move(_)),
+                entry.start.request.kind() == JobKind::Move,
             )
         };
         if journalled {

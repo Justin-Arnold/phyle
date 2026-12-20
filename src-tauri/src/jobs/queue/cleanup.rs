@@ -1,0 +1,198 @@
+//! Keep cleanup's original checks on restart. Each item still goes through
+//! the usual transfer engine and its journal, including staged moves.
+use std::path::Path;
+use std::sync::Arc;
+
+use super::{Kept, Outcome};
+use crate::copier::Symlinks;
+use crate::db::ItemPhase;
+use crate::disk::cleanup::{Cleanup, CleanupAction};
+use crate::error::{Error, ErrorKind, Result};
+use crate::jobs::{self, JobCtx};
+use crate::model::{BatchReport, ItemReport};
+use crate::remote::Remotes;
+use crate::transfer::{self, BatchItem, Disposal};
+
+pub(super) async fn run(
+    job: &JobCtx,
+    remotes: &Remotes,
+    batch: Cleanup,
+    kept: Option<&Kept>,
+) -> Result<Outcome> {
+    batch.validate()?;
+    let batch = Arc::new(batch);
+    let mut items = Vec::with_capacity(batch.items.len());
+    let mut cancelled = false;
+    for (index, item) in batch.items.iter().enumerate() {
+        let from = item.path.clone();
+        let to = batch.target(item);
+        let phase = kept.and_then(|k| k.items.get(index)).map(|i| i.phase);
+        if phase == Some(ItemPhase::Done) {
+            items.push(ItemReport::done(index, from, to));
+            continue;
+        }
+        if cancelled || job.wait(Some(Path::new(&from))).await.is_err() {
+            cancelled = true;
+            items.push(ItemReport::unstarted(index, from, to));
+            continue;
+        }
+        let check = Arc::clone(&batch);
+        let ready = if kept.is_some() && phase != Some(ItemPhase::Pending) {
+            Err(Error::new(
+                ErrorKind::InvalidInput,
+                "The previous attempt may have changed this item. Review both locations.",
+            )
+            .at(&from))
+        } else {
+            jobs::blocking(move || check.check(&check.items[index])).await
+        };
+        if let Err(error) = ready {
+            let report = ItemReport::error(index, from, to, error, false);
+            job.ended(&report);
+            items.push(report);
+            continue;
+        }
+
+        job.meter().reset();
+        let result = match batch.action {
+            CleanupAction::Move => {
+                let moving = BatchItem {
+                    from: from.clone(),
+                    to: to.clone().expect("validated destination"),
+                    overwrite: false,
+                    symlink_mode: Symlinks::Preserve,
+                };
+                transfer::relocate(job, remotes, vec![moving], None, Some(1)).await
+            }
+            action => {
+                let disposal = if action == CleanupAction::Trash {
+                    Disposal::Trash
+                } else {
+                    Disposal::Permanent
+                };
+                transfer::delete(job, remotes, vec![from.clone()], disposal, None).await
+            }
+        };
+        let report = match result {
+            Ok(report) => report,
+            Err(mut error) => match error.batch.take() {
+                Some(report) => report,
+                None => {
+                    cancelled = error.kind == ErrorKind::Cancelled;
+                    let item = ItemReport::error(index, from, to, error, true);
+                    job.ended(&item);
+                    items.push(item);
+                    continue;
+                }
+            },
+        };
+        cancelled = report.cancelled;
+        for mut entry in report.items {
+            entry.index = index;
+            items.push(entry);
+        }
+    }
+    transfer::settle(BatchReport::new(items, cancelled)).map(|report| Outcome::Batch { report })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::scratch::Scratch;
+    use crate::db::StoredItem;
+    use crate::disk::{
+        cleanup::{destination, CheckedPath},
+        inspect,
+    };
+    use std::fs;
+
+    fn checked(path: &Path) -> CheckedPath {
+        let row = inspect(path).unwrap();
+        CheckedPath {
+            path: row.path,
+            stamp: row.stamp,
+        }
+    }
+
+    #[tokio::test]
+    async fn replacement_survives_while_independent_work_completes() {
+        let d = Scratch::new("cleanup");
+        let a = d.join("a");
+        let b = d.join("b");
+        fs::write(&a, "old").unwrap();
+        fs::write(&b, "ok").unwrap();
+        let batch = Cleanup {
+            action: CleanupAction::Permanent,
+            destination: None,
+            items: vec![checked(&a), checked(&b)],
+        };
+        fs::rename(&a, d.join("moved")).unwrap();
+        fs::write(&a, "new").unwrap();
+        let job = JobCtx::detached(jobs::Jobs::default(), None);
+        let err = run(&job, &Remotes::default(), batch, None)
+            .await
+            .unwrap_err();
+        let report = err.batch.unwrap();
+        assert_eq!(report.failed_count(), 1);
+        assert_eq!(report.items[1].index, 1);
+        assert_eq!(fs::read_to_string(a).unwrap(), "new");
+        assert!(!b.exists());
+    }
+
+    #[tokio::test]
+    async fn resume_only_runs_pending_moves() {
+        let d = Scratch::new("resume-cleanup");
+        fs::create_dir(d.join("out")).unwrap();
+        let paths = ["done", "placing", "pending"].map(|name| d.join(name));
+        for p in &paths {
+            fs::write(p, "data").unwrap();
+        }
+        let batch = Cleanup {
+            action: CleanupAction::Move,
+            destination: Some(destination(&d.join("out")).unwrap()),
+            items: paths.iter().map(|p| checked(p)).collect(),
+        };
+        let phases = [ItemPhase::Done, ItemPhase::Placing, ItemPhase::Pending];
+        let kept = Kept {
+            cursor: None,
+            items: batch
+                .items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| StoredItem {
+                    position: i as u32,
+                    source: item.path.clone(),
+                    target: batch.target(item),
+                    options: None,
+                    phase: phases[i],
+                    stage_ino: None,
+                    snapshot: None,
+                    error: None,
+                })
+                .collect(),
+        };
+        let job = JobCtx::detached(jobs::Jobs::default(), None);
+        use crate::jobs::queue::{rebuilt, row_of, JobRequest, JobStart};
+        let start = JobStart {
+            request: JobRequest::Cleanup(batch),
+            label: "Move".into(),
+            detail: String::new(),
+            immediate: false,
+        };
+        let recorded = row_of("cleanup-disk-1", &start, false, 1).unwrap();
+        let mut kept = kept;
+        for (item, row) in kept.items.iter_mut().zip(&recorded.items) {
+            item.options.clone_from(&row.options);
+        }
+        let request = recorded.request.unwrap();
+        let Some(JobRequest::Cleanup(restored)) = rebuilt(&request, &kept.items) else {
+            panic!("missing review")
+        };
+        let result = run(&job, &Remotes::default(), restored, Some(&kept)).await;
+        kept.items[2].options = None;
+        assert!(rebuilt(&request, &kept.items).is_none());
+        assert_eq!(result.unwrap_err().batch.unwrap().failed_count(), 1);
+        assert!(paths[0].exists() && paths[1].exists());
+        assert!(!paths[2].exists() && d.join("out/pending").exists());
+    }
+}

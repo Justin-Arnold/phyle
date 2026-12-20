@@ -141,7 +141,7 @@ pub(super) fn collate(
 /// cancel first; else the one error as it is; else one
 /// [`ErrorKind::Partial`] counting the unfinished items and naming the first
 /// error.
-pub(super) fn settle(batch: BatchReport) -> Result<BatchReport> {
+pub(crate) fn settle(batch: BatchReport) -> Result<BatchReport> {
     if batch.all_done() {
         return Ok(batch);
     }

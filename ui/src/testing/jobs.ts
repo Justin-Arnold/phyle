@@ -293,7 +293,9 @@ export class FakeJobs {
     return {
       state: {
         id: `${start.request.kind}-${this.made}`,
-        kind: start.request.kind,
+        kind: start.request.kind === 'cleanup'
+          ? (start.request.action === 'move' ? 'move' : 'delete')
+          : start.request.kind,
         label: start.label,
         detail: start.detail ?? '',
         status: 'queued',

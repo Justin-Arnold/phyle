@@ -100,6 +100,7 @@ pub async fn execute(
     let batch = |report| Outcome::Batch { report };
 
     match request {
+        JobRequest::Cleanup(c) => super::cleanup::run(job, remotes, c, None).await,
         JobRequest::Copy(copy) => {
             transfer::copy(job, remotes, copy.items, sudo, copy.max_concurrency)
                 .await

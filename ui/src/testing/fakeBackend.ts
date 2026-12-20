@@ -551,6 +551,16 @@ export class FakeBackend {
   /** What a job does to the tree. */
   private work(request: JobRequest_Deserialize, sudo: string | null): Worked {
     switch (request.kind) {
+      case 'cleanup': {
+        const paths = request.items.map(item => item.path);
+        if (request.action !== 'move') {
+          return { outcome: { kind: 'batch', report: this.remove(paths, request.action) } };
+        }
+        const items = paths.map(from => ({
+          from, to: `${request.destination!.path}/${nameOf(from)}`, overwrite: false, symlinkMode: 'preserve' as const,
+        }));
+        return { outcome: { kind: 'batch', report: this.transfer('move', items, null) } };
+      }
       case 'copy':
       case 'move':
         return { outcome: { kind: 'batch', report: this.transfer(request.kind, request.items, sudo) } };

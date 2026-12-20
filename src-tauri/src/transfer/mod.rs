@@ -17,6 +17,7 @@ mod entries;
 mod local_runner;
 mod remote_runner;
 mod report;
+pub(crate) use report::settle;
 #[cfg(test)]
 mod tests;
 

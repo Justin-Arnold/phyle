@@ -96,6 +96,9 @@ pub async fn resume(
     kept: &Kept,
     sudo: Option<String>,
 ) -> Result<Outcome> {
+    if let JobRequest::Cleanup(c) = request {
+        return super::cleanup::run(job, remotes, c, Some(kept)).await;
+    }
     if let JobRequest::Rename(rename) = request {
         let from = rename_from(remotes, &rename, kept.cursor.as_deref()).await;
         return Ok(Outcome::Renamed {

@@ -27,6 +27,7 @@ use crate::copier::Symlinks;
 use crate::db::{
     Batch, ItemPhase, ItemRow, JobFollowUp, JobRow, JournalWriter, StoredItem, StoredJob,
 };
+use crate::disk::cleanup::{CheckedPath, Cleanup, CleanupAction};
 use crate::error::Result;
 use crate::jobs::Positions;
 use crate::transfer::{BatchItem, Disposal};
@@ -413,6 +414,10 @@ pub struct StoredRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum StoredKind {
+    Cleanup {
+        action: CleanupAction,
+        destination: Option<CheckedPath>,
+    },
     #[serde(rename_all = "camelCase")]
     Copy {
         max_concurrency: Option<u32>,
@@ -523,6 +528,21 @@ pub fn positions(request: &JobRequest) -> Positions {
 /// What's kept of `request`, and its items in order; `None` for a measure.
 fn stored(request: &JobRequest) -> Option<(StoredKind, Vec<ItemRow>)> {
     Some(match request {
+        JobRequest::Cleanup(c) => (
+            StoredKind::Cleanup {
+                action: c.action,
+                destination: c.destination.clone(),
+            },
+            c.items
+                .iter()
+                .map(|item| ItemRow {
+                    position: 0,
+                    source: item.path.clone(),
+                    target: c.target(item),
+                    options: Some(serde_json::to_string(item).expect("path and stamp")),
+                })
+                .collect(),
+        ),
         JobRequest::Copy(transfer) => (
             StoredKind::Copy {
                 max_concurrency: transfer.max_concurrency,
@@ -646,6 +666,32 @@ pub fn rebuilt(request: &str, items: &[StoredItem]) -> Option<JobRequest> {
     let paths = |items: &[StoredItem]| items.iter().map(|item| item.source.clone()).collect();
 
     Some(match stored.kind {
+        StoredKind::Cleanup {
+            action,
+            destination,
+        } => {
+            let batch = Cleanup {
+                action,
+                destination,
+                items: items
+                    .iter()
+                    .map(|item| {
+                        let path: CheckedPath =
+                            serde_json::from_str(item.options.as_deref()?).ok()?;
+                        (path.path == item.source).then_some(path)
+                    })
+                    .collect::<Option<Vec<_>>>()?,
+            };
+            batch.validate().ok()?;
+            if items
+                .iter()
+                .zip(&batch.items)
+                .any(|(row, path)| row.target != batch.target(path))
+            {
+                return None;
+            }
+            JobRequest::Cleanup(batch)
+        }
         StoredKind::Copy { max_concurrency } => JobRequest::Copy(Transfer {
             items: batch(items)?,
             max_concurrency,
