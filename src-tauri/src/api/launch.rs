@@ -21,8 +21,8 @@ pub async fn launch_default(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn launch_choices(path: String, store: State<'_, Db>) -> Result<AppChoices> {
-    open::choices(&store, path).await
+pub async fn launch_choices(paths: Vec<String>, store: State<'_, Db>) -> Result<AppChoices> {
+    open::choices(&store, paths).await
 }
 
 #[tauri::command]
@@ -41,14 +41,12 @@ pub async fn launch_reset_default(key: String, store: State<'_, Db>) -> Result<(
 #[specta::specta]
 pub async fn launch_with(
     app: AppHandle,
-    path: String,
-    app_id: String,
-    remember: bool,
+    request: open::LaunchRequest,
     store: State<'_, Db>,
     remotes: State<'_, Remotes>,
     edit_sync: State<'_, EditSync>,
-) -> Result<()> {
-    open::with_app(app, &store, &remotes, &edit_sync, path, app_id, remember).await
+) -> Result<Option<open::LaunchConfirmation>> {
+    open::with_app(app, &store, &remotes, &edit_sync, request).await
 }
 
 #[tauri::command]

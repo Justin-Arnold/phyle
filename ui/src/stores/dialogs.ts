@@ -82,7 +82,8 @@ export interface ConflictReply {
 /** Picks an app to open a file with. */
 export interface OpenWithRequest {
   readonly kind: 'open-with';
-  /** The file's name, for the title. */
+  /** The name of the first file and total selected count, for the title. */
+  readonly count: number;
   readonly name: string;
   readonly choices: AppChoices_Serialize;
   /** Offers showing the file in the desktop's file manager instead. */

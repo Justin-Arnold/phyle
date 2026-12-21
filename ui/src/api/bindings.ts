@@ -107,9 +107,9 @@ export const commands = {
 	 */
 	networkConnectAddress: (id: string, kind: ServiceKind, port: number, options?: InvokeOptions) => typedError<string | null, CommandError_Serialize>(__TAURI_INVOKE("network_connect_address", { id, kind, port }, options)),
 	launchDefault: (path: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_default", { path }, options)),
-	launchChoices: (path: string, options?: InvokeOptions) => typedError<AppChoices_Serialize, CommandError_Serialize>(__TAURI_INVOKE("launch_choices", { path }, options)),
+	launchChoices: (paths: string[], options?: InvokeOptions) => typedError<AppChoices_Serialize, CommandError_Serialize>(__TAURI_INVOKE("launch_choices", { paths }, options)),
 	launchIcon: (appId: string, options?: InvokeOptions) => typedError<string | null, CommandError_Serialize>(__TAURI_INVOKE("launch_icon", { appId }, options)),
-	launchWith: (path: string, appId: string, remember: boolean, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_with", { path, appId, remember }, options)),
+	launchWith: (request: LaunchRequest_Deserialize, options?: InvokeOptions) => typedError<LaunchConfirmation | null, CommandError_Serialize>(__TAURI_INVOKE("launch_with", { request }, options)),
 	launchResetDefault: (key: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_reset_default", { key }, options)),
 	launchEditor: (path: string, editorCommand: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_editor", { path, editorCommand }, options)),
 	launchTool: (command: string, paths: string[], cwd: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_tool", { command, paths, cwd }, options)),
@@ -1342,6 +1342,28 @@ export type KeyFile_Serialize = {
 	encrypted: boolean,
 	/**  A public key alone, which signs through the agent. */
 	publicOnly: boolean,
+};
+
+export type LaunchConfirmation = {
+	appId: string,
+	appName: string,
+	count: number,
+};
+
+export type LaunchRequest = LaunchRequest_Serialize | LaunchRequest_Deserialize;
+
+export type LaunchRequest_Deserialize = {
+	paths: string[],
+	appId: string,
+	remember: boolean,
+	confirmed?: LaunchConfirmation | null,
+};
+
+export type LaunchRequest_Serialize = {
+	paths: string[],
+	appId: string,
+	remember: boolean,
+	confirmed: LaunchConfirmation | null,
 };
 
 export type LeftItem = {

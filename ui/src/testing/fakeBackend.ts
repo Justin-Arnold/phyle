@@ -17,6 +17,7 @@ import type {
   ItemReport_Serialize,
   JobRequest_Deserialize,
   JournalEntry_Serialize,
+  LaunchRequest,
   LogLine_Deserialize,
   NetworkServer_Serialize,
   RemoteChanges_Deserialize,
@@ -658,13 +659,18 @@ export class FakeBackend {
       case 'launch_reset_default':
         this.savedApp = null;
         return null;
-      case 'launch_with':
-        if (args.remember) {
-          this.savedApp = args.appId as string;
+      case 'launch_with': {
+        const request = args.request as LaunchRequest;
+        if (request.paths.length >= 10 && !request.confirmed) {
+          return { appName: 'Text Editor', appId: request.appId, count: request.paths.length };
+        }
+        if (request.remember) {
+          this.savedApp = request.appId;
         }
         return null;
+      }
       case 'launch_choices': {
-        const hasSystem = !this.noRecommendations && !this.withoutApp.has(args.path as string);
+        const hasSystem = !this.noRecommendations && !this.withoutApp.has((args.paths as string[])[0]!);
         return {
           fileType: { key: 'mime:text/plain', label: 'Plain text document', mimeType: 'text/plain', extension: 'txt' },
           otherApps: [{ id: 'kate.desktop', name: 'Kate', isSystemDefault: false, isRememberedDefault: false }],

@@ -100,7 +100,7 @@ const primary =
 <template>
   <div>
     <DialogTitle class="text-md font-semibold wrap-anywhere text-fg">
-      Open “{{ request.name }}” with
+      {{ request.count > 1 ? `Open ${request.count} files with` : `Open “${request.name}” with` }}
     </DialogTitle>
     <DialogDescription class="mt-1 text-sm text-fg-muted">
       <template v-if="request.noDefault">

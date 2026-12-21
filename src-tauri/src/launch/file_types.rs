@@ -51,6 +51,14 @@ impl FileType {
         Self::new(extension, mime)
     }
 
+    /// Parent handlers can be shared even across different formats. A
+    /// multi-file operation needs actual type equivalence.
+    pub fn matches(&self, other: &Self) -> bool {
+        recognised(&self.mime_type)
+            && recognised(&other.mime_type)
+            && gio::content_type_equals(&self.mime_type, &other.mime_type)
+    }
+
     pub fn preference_key(old: &str) -> String {
         if let Some(ext) = old.strip_prefix("ext:") {
             return Self::of_name(&format!("file.{ext}")).key;

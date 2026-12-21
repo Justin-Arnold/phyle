@@ -311,7 +311,7 @@ const commandContext: PaneCommandContext = {
       void navigator.clipboard?.writeText(text).catch(() => {});
     }
   },
-  openWith: () => focusedEntry(launching.openWith),
+  openWith: () => void launching.openWith(selectedEntries.value),
   edit: () => focusedEntry(launching.edit),
   reveal: () => focusedEntry(launching.reveal),
   openEntry,
@@ -561,10 +561,8 @@ const favoriteChange = computed(() => library.menuChange(shortcutEntries.value, 
 let afterMenu: string | FavoriteChange | (() => Promise<void>) | null = null;
 
 function pickApp(pick: OpenWithPick): void {
-  const entry = pane.focused;
-  if (entry) {
-    afterMenu = () => launching.openWith(entry, { pick });
-  }
+  const entries = selectedEntries.value;
+  afterMenu = () => launching.openWith(entries, { pick });
 }
 
 function pickCommand(id: string): void {

@@ -76,31 +76,42 @@ export const useLaunching = defineStore('launching', () => {
       await call(commands.launchDefault(entry.path));
     } catch (failure) {
       if (failure instanceof PhyleError && failure.code === 'no_default_app') {
-        await openWith(entry, { noDefault: true });
+        await openWith([entry], { noDefault: true });
         return;
       }
       notices.failed(`Couldn’t open ${quoted(entry.path)}`, failure);
     }
   }
 
-  /** Asks which app to open a file with, and opens it. */
-  async function openWith(entry: Pick<Entry, 'name' | 'kind' | 'path'>, options: { noDefault?: boolean; pick?: OpenWithPick } = {}): Promise<void> {
-    if (!canChange(entry.path) || entry.kind === 'directory') {
+  /** Keep the original selection while menus, prompts and downloads run. */
+  async function openWith(
+    entries: readonly Pick<Entry, 'name' | 'kind' | 'path'>[],
+    options: { noDefault?: boolean; pick?: OpenWithPick } = {},
+  ): Promise<void> {
+    const entry = entries[0];
+    if (!entry || entries.some((item) => !canChange(item.path))) {
       return;
     }
+    if (entries.some((item) => item.kind === 'directory')) {
+      notices.show('Select files only.', 'error');
+      return;
+    }
+    const paths = entries.map((item) => item.path);
+    const target = paths.length === 1 ? quoted(entry.path) : `${paths.length} files`;
     let choices;
     try {
-      choices = options.pick?.choices ?? await call(commands.launchChoices(entry.path));
+      choices = options.pick?.choices ?? await call(commands.launchChoices(paths));
     } catch (failure) {
-      notices.failed(`Couldn’t list the apps for ${quoted(entry.path)}`, failure);
+      notices.failed(`Couldn’t list the apps for ${target}`, failure);
       return;
     }
     const reply = options.pick?.appId
       ? { kind: 'app' as const, appId: options.pick.appId, remember: false }
       : await dialogs.openWith({
           name: entry.name,
+          count: paths.length,
           choices,
-          canReveal: parseLocation(entry.path)?.kind === 'local',
+          canReveal: paths.length === 1 && parseLocation(entry.path)?.kind === 'local',
           noDefault: options.noDefault ?? false,
         });
     if (reply === null) {
@@ -119,11 +130,25 @@ export const useLaunching = defineStore('launching', () => {
       await reveal(entry);
       return;
     }
-    downloading(entry.path);
+    const request = { paths, appId: reply.appId, remember: reply.remember };
     try {
-      await call(commands.launchWith(entry.path, reply.appId, reply.remember));
+      if (paths.length === 1) {
+        downloading(entry.path);
+      }
+      let confirmed = await call(commands.launchWith({ ...request, confirmed: null }));
+      while (confirmed) {
+        const consent = await dialogs.confirm({
+          title: `Open ${confirmed.count} files with ${confirmed.appName}?`,
+          description: `This app requires ${confirmed.count} separate launches and may open a window for each file.`,
+          confirmLabel: 'Open files',
+        });
+        if (!consent) {
+          return;
+        }
+        confirmed = await call(commands.launchWith({ ...request, confirmed }));
+      }
     } catch (failure) {
-      notices.failed(`Couldn’t open ${quoted(entry.path)}`, failure);
+      notices.failed(`Couldn’t open ${target}`, failure);
     }
   }
 

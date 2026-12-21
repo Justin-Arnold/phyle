@@ -6,6 +6,7 @@ import { commands, type JournalEntry_Serialize } from '@/api/bindings';
 import { useFolderCompare } from '@/stores/folderCompare';
 import { useJobs } from '@/stores/jobs';
 import { useJournal } from '@/stores/journal';
+import { useLaunching } from '@/stores/launching';
 import { useLayout } from '@/stores/layout';
 import { useOperations } from '@/stores/operations';
 import { useQuitting } from '@/stores/quitting';
@@ -528,6 +529,43 @@ describe('the file menu', () => {
 });
 
 describe('open with', () => {
+  it('uses the whole selection in display order and keeps it while the chooser is open', async () => {
+    const paths = [`${HOME}/b.txt`, `${HOME}/notes.txt`];
+    const pane = usePane('left');
+    await focusLeft(paths[1]!);
+    pane.select((sel) => ({ ...sel, picked: new Set([...paths].reverse()) }));
+    useWorkspace().activeCommands()?.openWith();
+    await expect.poll(() => dialog()?.textContent).toContain('Open 2 files with');
+    expect(backend.callsOf('launch_choices')).toEqual([{ paths }]);
+    pane.focusPath(DOCS);
+    await userEvent.keyboard('{Enter}');
+    await expect.poll(() => backend.callsOf('launch_with')).toEqual([
+      { request: { paths, appId: 'org.gnome.TextEditor.desktop', remember: false, confirmed: null } },
+    ]);
+  });
+
+  it.each([true, false])('confirms separate launches before opening a batch, approve=%s', async (approve) => {
+    const entries = Array.from({ length: 10 }, (_, i) => ({
+      kind: 'file' as const, name: `${i}.txt`, path: `${HOME}/${i}.txt`,
+    }));
+    const pending = useLaunching().openWith(entries);
+    await expect.poll(() => dialog()?.textContent).toContain('Open 10 files with');
+    await userEvent.click(dialog()!.querySelector<HTMLInputElement>('input[type=checkbox]')!);
+    await userEvent.click(buttonNamed('Open', dialog()!)!);
+    await expect.poll(() => dialog()?.textContent).toContain('10 separate launches');
+    expect(backend.savedApp).toBeNull();
+    await userEvent.click(buttonNamed(approve ? 'Open files' : 'Cancel', dialog()!)!);
+    await pending;
+    expect(backend.callsOf('launch_with')).toHaveLength(approve ? 2 : 1);
+    expect(backend.savedApp).toBe(approve ? 'org.gnome.TextEditor.desktop' : null);
+    if (approve) {
+      expect(backend.callsOf('launch_with')[1]).toMatchObject({
+        request: { confirmed: { appName: 'Text Editor', count: 10 }, paths: entries.map((entry) => entry.path) },
+      });
+    }
+  });
+
+
   it('finds other apps without expanding, restores the old list and never opens hidden choices', async () => {
     await focusLeft(`${HOME}/notes.txt`);
     useWorkspace().activeCommands()?.openWith();
@@ -549,7 +587,7 @@ describe('open with', () => {
     expect(dialog()?.textContent).toContain('Kate');
     await userEvent.fill(search()!, 'kate');
     await userEvent.keyboard('{Enter}');
-    await expect.poll(() => backend.callsOf('launch_with')).toMatchObject([{ appId: 'kate.desktop', remember: false }]);
+    await expect.poll(() => backend.callsOf('launch_with')).toMatchObject([{ request: { appId: 'kate.desktop', remember: false } }]);
   });
 
   it('waits for Show other apps when the file has no recommendations', async () => {
@@ -564,7 +602,7 @@ describe('open with', () => {
     expect(kate.textContent).toContain('Kate');
     await userEvent.click(kate);
     await userEvent.click(buttonNamed('Open', dialog()!)!);
-    await expect.poll(() => backend.callsOf('launch_with')).toMatchObject([{ appId: 'kate.desktop' }]);
+    await expect.poll(() => backend.callsOf('launch_with')).toMatchObject([{ request: { appId: 'kate.desktop' } }]);
   });
 
   it('starts checked on a direct request with no default and resets explicitly without launching', async () => {
@@ -596,7 +634,7 @@ describe('open with', () => {
     await expect.poll(() => document.activeElement?.textContent ?? '').toContain('Text Editor');
     await userEvent.keyboard('{ArrowDown}{Enter}');
     await expect.poll(() => backend.callsOf('launch_with')).toEqual([
-      { path: `${HOME}/notes.txt`, appId: 'code.desktop', remember: false },
+      { request: { paths: [`${HOME}/notes.txt`], appId: 'code.desktop', remember: false, confirmed: null } },
     ]);
   });
 
@@ -610,7 +648,7 @@ describe('open with', () => {
     await expect.poll(() => document.activeElement?.textContent ?? '').toContain('Text Editor');
     await userEvent.keyboard('{Enter}');
     await expect.poll(() => backend.callsOf('launch_with')).toEqual([
-      { path: `${HOME}/notes.txt`, appId: 'org.gnome.TextEditor.desktop', remember: true },
+      { request: { paths: [`${HOME}/notes.txt`], appId: 'org.gnome.TextEditor.desktop', remember: true, confirmed: null } },
     ]);
     expect(useNotices().current).toBeNull();
   });

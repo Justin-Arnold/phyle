@@ -2,6 +2,13 @@
 //! it lives: an archive entry is extracted first and a remote file
 //! downloaded first, then kept in sync with its remote while it is open.
 
+mod selection;
+#[cfg(test)]
+mod tests;
+
+use selection::Selection;
+pub use selection::{LaunchConfirmation, LaunchRequest};
+
 use std::path::{Path, PathBuf};
 
 use tauri::AppHandle;
@@ -15,6 +22,7 @@ use crate::provider::{self, Role};
 use crate::remote::{RemoteRef, Remotes};
 
 use super::apps::{self, AppChoices};
+use super::desktop_entry::DesktopEntry;
 use super::edit_sync::{EditSync, Target};
 use super::file_types::FileType;
 use super::tools;
@@ -44,13 +52,15 @@ pub async fn by_default(
     Ok(())
 }
 
-/// The apps that can open `path`, and which one is its default. A remote
-/// file isn't downloaded for this.
-pub async fn choices(store: &Db, path: String) -> Result<AppChoices> {
-    let item = Item::new(path)?;
-    let file_type = item.selection_type();
-    let remembered = store.default_app(&file_type.key)?;
-    Ok(AppChoices::for_type(file_type, remembered))
+/// Inspect the whole selection once, without staging any remote files.
+pub async fn choices(store: &Db, paths: Vec<String>) -> Result<AppChoices> {
+    let store = store.clone();
+    jobs::blocking(move || {
+        let format = Selection::read(paths)?.format;
+        let remembered = store.default_app(&format.key)?;
+        Ok(AppChoices::for_type(format, remembered))
+    })
+    .await
 }
 
 /// Opens `path` with `editor_command`, or with its default app when no
@@ -80,40 +90,63 @@ pub async fn in_editor(
     Ok(())
 }
 
-/// An explicit choice only changes preferences when the user asks to save it.
+/// Re-read the application and selection on confirmation. Do not fetch
+/// remote files, extract members or save a preference until approved.
 pub async fn with_app(
     app: AppHandle,
     store: &Db,
     remotes: &Remotes,
     edit_sync: &EditSync,
-    path: String,
-    app_id: String,
-    remember: bool,
-) -> Result<()> {
-    let item = Item::new(path)?;
-    let copy = item.fetch(remotes).await?;
-    let (file_type, remembered) = item.remembered(store, Some(&copy.path))?;
-    let choices = AppChoices::for_type(file_type.clone(), remembered);
-    let Some(chosen) = choices
-        .apps
-        .iter()
-        .chain(&choices.other_apps)
-        .find(|choice| choice.id == app_id)
-    else {
-        return Err(Error::new(
-            ErrorKind::Launch,
-            "The selected app is no longer available.",
-        )
-        .at(item.path));
-    };
-
-    apps::open_in_app(&copy.path, &app_id)?;
-
-    copy.keep_synced(&app, edit_sync);
-    if remember && !file_type.key.is_empty() {
-        store.set_default_app(&file_type.key, &app_id, &chosen.name)?;
+    request: LaunchRequest,
+) -> Result<Option<LaunchConfirmation>> {
+    let LaunchRequest {
+        paths,
+        app_id,
+        remember,
+        confirmed,
+    } = request;
+    let db = store.clone();
+    let (selection, entry) = jobs::blocking(move || {
+        let selection = Selection::read(paths)?;
+        let unavailable = || {
+            Error::new(
+                ErrorKind::Launch,
+                "The selected app is no longer available.",
+            )
+        };
+        let entry = DesktopEntry::by_id(&app_id).ok_or_else(unavailable)?;
+        if entry.unlisted {
+            let default = db.default_app(&selection.format.key)?;
+            let choices = AppChoices::for_type(selection.format.clone(), default);
+            if !choices.apps.iter().any(|app| app.id == entry.id) {
+                return Err(unavailable());
+            }
+        }
+        Ok((selection, entry))
+    })
+    .await?;
+    if let Some(prompt) =
+        selection::needs_confirmation(&entry, selection.items.len(), confirmed.as_ref())
+    {
+        return Ok(Some(prompt));
     }
-    Ok(())
+
+    let mut copies = Vec::with_capacity(selection.items.len());
+    for item in &selection.items {
+        copies.push(item.fetch(remotes).await?);
+    }
+    selection.verify_copies(&copies)?;
+    selection::dispatch(
+        copies,
+        entry.accepts_many(),
+        |paths| apps::launch(&entry, paths),
+        |copy| copy.keep_synced(&app, edit_sync),
+    )?;
+
+    if remember && !selection.format.key.is_empty() {
+        store.set_default_app(&selection.format.key, &entry.id, &entry.name)?;
+    }
+    Ok(None)
 }
 
 /// Shows `path` in the desktop's file manager; for an archive entry, the

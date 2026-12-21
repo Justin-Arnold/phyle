@@ -193,7 +193,7 @@ const item =
         >
           <OpenWithMenu
             v-if="each.id === 'entry.open-with' && entry"
-            :path="entry.path"
+            :entries="entries"
             @pick="emit('openWith', $event)"
           />
           <ContextMenuItem

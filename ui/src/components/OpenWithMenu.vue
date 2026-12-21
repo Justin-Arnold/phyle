@@ -10,10 +10,11 @@ import {
 } from 'reka-ui/vapor';
 import { commands, type AppChoices_Serialize } from '@/api/bindings';
 import { call } from '@/api/call';
+import type { Entry } from '@/model/entry';
 import type { OpenWithPick } from '@/stores/launching';
 import AppIcon from './AppIcon.vue';
 
-const props = defineProps<{ path: string }>();
+const props = defineProps<{ entries: readonly Entry[] }>();
 const emit = defineEmits<{ pick: [pick: OpenWithPick] }>();
 const open = ref(false);
 const choices = shallowRef<AppChoices_Serialize>();
@@ -22,16 +23,20 @@ const item = 'flex min-h-7 items-center gap-2 rounded-sm px-2 py-1 outline-none 
 
 // Only query when the submenu opens. Discard late results after closing
 // or changing the selection, including when keyboard focus moves quickly.
-watch([open, () => props.path], async ([visible, path], _, onCleanup) => {
+watch([open, () => props.entries], async ([visible, entries], _, onCleanup) => {
   choices.value = undefined;
   issue.value = '';
   if (!visible) {
     return;
   }
+  if (entries.some((entry) => entry.kind === 'directory')) {
+    issue.value = 'Select files only.';
+    return;
+  }
   let current = true;
   onCleanup(() => { current = false; });
   try {
-    const result = await call(commands.launchChoices(path));
+    const result = await call(commands.launchChoices(entries.map((entry) => entry.path)));
     if (current) {
       choices.value = result;
     }

@@ -226,7 +226,7 @@ describe('archives', () => {
     await expect.poll(() => menuItem('Visual Studio Code')).not.toBeNull();
     menuItem('Visual Studio Code')?.click();
     await expect.poll(() => backend.callsOf('launch_with')).toEqual([
-      { path: `${HOME}/report.txt`, appId: 'code.desktop', remember: false },
+      { request: { paths: [`${HOME}/report.txt`], appId: 'code.desktop', remember: false, confirmed: null } },
     ]);
     expect(dialog()).toBeNull();
   });
@@ -249,7 +249,7 @@ describe('archives', () => {
     await expect.poll(() => menuItem('Choose application…')).not.toBeNull();
     menuItem('Choose application…')?.click();
     await expect.poll(() => dialog()?.textContent).toContain('bundle.zip');
-    await expect.poll(() => backend.callsOf('launch_choices')).toEqual([{ path: `${HOME}/bundle.zip` }]);
+    await expect.poll(() => backend.callsOf('launch_choices')).toEqual([{ paths: [`${HOME}/bundle.zip`] }]);
   });
 
   it('opens a local archive as a folder on double-click in column view', async () => {
