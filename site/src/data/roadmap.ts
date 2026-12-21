@@ -188,8 +188,8 @@ const milestones: Milestone[] = [
 		items: [
 			{
 				id: 'trash',
-				lead: 'A Trash view:',
-				text: 'where each item came from and when it was deleted, with Restore, Delete forever and Empty Trash.',
+				lead: 'Trash below File System in the sidebar.',
+				text: 'See where each item came from and when it was deleted, with Restore, Delete forever and Empty Trash.',
 			},
 			{
 				id: 'two-way-sync',
