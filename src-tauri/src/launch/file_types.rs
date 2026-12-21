@@ -12,8 +12,8 @@ const UNKNOWN_MIME: &str = "application/octet-stream";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FileType {
-    /// What a remembered app is stored under: `ext:<extension>` or
-    /// `mime:<type>`.
+    /// Preferences follow the format. Only unrecognised extensions need a
+    /// name-based key. An untyped, extensionless file has no preference.
     pub key: String,
     pub label: String,
     pub mime_type: String,
@@ -51,11 +51,25 @@ impl FileType {
         Self::new(extension, mime)
     }
 
+    pub fn preference_key(old: &str) -> String {
+        if let Some(ext) = old.strip_prefix("ext:") {
+            return Self::of_name(&format!("file.{ext}")).key;
+        }
+        if let Some(mime) = old.strip_prefix("mime:") {
+            return format!("mime:{}", canonical(mime));
+        }
+        old.to_string()
+    }
+
     fn new(extension: Option<String>, mime: &str) -> Self {
         let mime_type = canonical(mime);
-        let key = match &extension {
-            Some(ext) => format!("ext:{ext}"),
-            None => format!("mime:{mime_type}"),
+        let key = if mime_type == UNKNOWN_MIME {
+            extension
+                .as_ref()
+                .map(|ext| format!("ext:{ext}"))
+                .unwrap_or_default()
+        } else {
+            format!("mime:{mime_type}")
         };
         let label = if mime_type == UNKNOWN_MIME {
             extension

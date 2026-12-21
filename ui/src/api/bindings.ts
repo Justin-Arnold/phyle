@@ -842,8 +842,8 @@ export type FileType = FileType_Serialize | FileType_Deserialize;
 
 export type FileType_Deserialize = {
 	/**
-	 *  What a remembered app is stored under: `ext:<extension>` or
-	 *  `mime:<type>`.
+	 *  Preferences follow the format. Only unrecognised extensions need a
+	 *  name-based key. An untyped, extensionless file has no preference.
 	 */
 	key: string,
 	label: string,
@@ -853,8 +853,8 @@ export type FileType_Deserialize = {
 
 export type FileType_Serialize = {
 	/**
-	 *  What a remembered app is stored under: `ext:<extension>` or
-	 *  `mime:<type>`.
+	 *  Preferences follow the format. Only unrecognised extensions need a
+	 *  name-based key. An untyped, extensionless file has no preference.
 	 */
 	key: string,
 	label: string,

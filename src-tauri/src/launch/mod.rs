@@ -13,3 +13,15 @@ pub mod tools;
 
 pub use apps::AppChoices;
 pub use edit_sync::{EditSync, EditSyncDone, EditSyncFailed, SyncReport};
+
+/// Upgrade legacy defaults when the desktop owns the store. Most starts
+/// need no scan of installed applications.
+pub(crate) fn upgrade_defaults(store: &crate::db::Db) -> crate::error::Result<()> {
+    let installed = std::cell::OnceCell::new();
+    store.merge_default_apps(file_types::FileType::preference_key, |id| {
+        installed
+            .get_or_init(desktop_entry::DesktopEntry::installed)
+            .iter()
+            .any(|entry| entry.id == id)
+    })
+}

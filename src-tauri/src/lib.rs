@@ -98,6 +98,7 @@ pub fn run() {
                 Ok(db::Startup::Handoff(socket)) => hand_off(&socket, &given),
                 Err(error) => db::recovery::opening_failed(error),
             };
+            launch::upgrade_defaults(&db).map_err(|error| std::io::Error::other(error.message))?;
             app.state::<desktop::Shows>()
                 .add(given.iter().filter_map(|path| desktop::Show::given(path)));
             std::thread::Builder::new()
