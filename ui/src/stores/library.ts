@@ -152,6 +152,17 @@ export const useLibrary = defineStore('library', () => {
     return changeFavorites({ action: 'remove', ids: [id] });
   }
 
+  async function renameFavorite(id: string, name: string): Promise<void> {
+    try {
+      const saved = await call(commands.favoriteRename(id, name));
+      favorites.value = favorites.value.map((item) =>
+        item.id === id ? { ...item, name: saved.name, updatedAt: saved.updatedAt } : item,
+      );
+    } catch (failure) {
+      notices.failed('Couldn’t rename the shortcut', failure);
+    }
+  }
+
   /** The star reflects only the built-in Favorites group. */
   function favoriteAt(path: string, home: string): Bookmark_Serialize | null {
     return shortcutAt(DEFAULT_GROUP_ID, path, home);
@@ -311,6 +322,7 @@ export const useLibrary = defineStore('library', () => {
     dropFavorites,
     dropExternalFavorites,
     removeFavorite,
+    renameFavorite,
     favoriteAt,
     shortcutAt,
     toggleFavorite,

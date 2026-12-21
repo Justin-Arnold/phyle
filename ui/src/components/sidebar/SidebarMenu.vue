@@ -87,15 +87,17 @@ const rowGroups = computed<Item[][]>(() => {
     }
     case 'favorite': {
       const shortcut = library.favorites.find((item) => item.id === target.id);
+      const rename = [{ action: 'rename-favorite', label: 'Rename shortcut…' }];
       const remove = { action: 'remove-favorite', label: shortcut?.groupId === DEFAULT_GROUP_ID ? 'Remove from Favorites' : 'Remove from group' };
       if (shortcut?.isFile) {
         return [
           [{ action: 'show', label: 'Show in containing folder' }, { action: 'open', label: 'Open in default application' }],
           [copy],
+          rename,
           [remove],
         ];
       }
-      return [open, [copy], [remove]];
+      return [open, [copy], rename, [remove]];
     }
     case 'recent':
       return [open, [copy], [{ action: 'remove-recent', label: 'Remove from recent' }]];

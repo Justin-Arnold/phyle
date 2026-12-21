@@ -664,6 +664,98 @@ describe('workspaces', () => {
   });
 });
 
+describe('shortcut labels', () => {
+  it('renames the chosen file from its keyboard menu without changing its type or opening it', async () => {
+    const path = HOME + '/todo.txt';
+    const id = backend.favorite(path, 'favorites', true);
+    await useLibrary().load();
+    rowButton('Favorites', 'todo.txt')!.focus();
+    await userEvent.keyboard('{Shift>}{F10}{/Shift}');
+    await expect.poll(() => menuItem('Rename shortcut')).not.toBeNull();
+    menuItem('Rename shortcut')!.click();
+    await expect.poll(editor).not.toBeNull();
+    expect(editor()?.value).toBe('todo.txt');
+    await userEvent.keyboard('  Tasks  {Enter}');
+    await expect.poll(() => rowButton('Favorites', 'Tasks')?.title).toBe(path);
+    expect(rowIcon('Favorites', 'Tasks')?.dataset.icon).toBe('file-text');
+    expect(backend.callsOf('favorite_rename')).toEqual([{ id, name: 'Tasks' }]);
+    expect(backend.callsOf('launch_default')).toHaveLength(0);
+    expect(useLibrary().favoriteAt(path, HOME)?.id).toBe(id);
+    rowButton('Favorites', 'Tasks')!.click();
+    await expect.poll(() => usePane('left').selectedPaths).toEqual([path]);
+  });
+
+  it('copies and moves labels independently and allows matching names in one group', async () => {
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    const library = useLibrary();
+    await library.load();
+    const path = HOME + '/docs';
+    const id = library.favoriteAt(path, HOME)!.id;
+    openMenu(rowButton('Favorites', 'docs'));
+    await expect.poll(() => menuItem('Rename shortcut')).not.toBeNull();
+    menuItem('Rename shortcut')!.click();
+    await expect.poll(editor).not.toBeNull();
+    await userEvent.keyboard('music{Enter}');
+    await expect.poll(() => backend.favoriteNames()).toEqual(['music', 'music', 'notes']);
+    await library.copyFavorite(id, 'work', 0);
+    const copy = library.shortcutAt('work', path, HOME)!;
+    expect(copy.name).toBe('music');
+    expect(copy.id).not.toBe(id);
+    rowButton('Work', 'music')!.focus();
+    await userEvent.keyboard('{F2}');
+    await expect.poll(editor).not.toBeNull();
+    await userEvent.keyboard('Records');
+    await userEvent.click(rowButton('Favorites', 'notes')!);
+    await expect.poll(() => rowButton('Work', 'Records')?.title).toBe(path);
+    await expect.poll(() => usePane('left').location).toBe(HOME + '/notes');
+    await library.moveFavorite(id, 'work', 0);
+    expect(library.favoriteAt(path, HOME)?.name).toBe('music');
+    expect(backend.favoriteNames('work')).toEqual(['Records']);
+    await library.removeFavorite(id);
+    await library.moveFavorite(copy.id, 'favorites', 0);
+    expect(backend.favoriteNames()).toEqual(['Records', 'music', 'notes']);
+    expect(backend.favoriteNames('work')).toEqual([]);
+  });
+
+  it('does not open a sidebar menu or start a drag when editing shortcut text', async () => {
+    rowButton('Favorites', 'docs')!.focus();
+    await userEvent.keyboard('{F2}');
+    await expect.poll(editor).not.toBeNull();
+    const input = editor()!;
+    openMenu(input);
+    await nextTick();
+    expect(menu()).toBeNull();
+    input.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+    const select = new Event('selectstart', { bubbles: true, cancelable: true });
+    input.dispatchEvent(select);
+    input.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    expect(select.defaultPrevented).toBe(false);
+    await userEvent.keyboard('New name{Escape}');
+    expect(backend.callsOf('favorite_rename')).toHaveLength(0);
+    expect(document.activeElement).toBe(rowButton('Favorites', 'docs'));
+  });
+
+  it('keeps the saved name after an invalid edit or a failed write', async () => {
+    rowButton('Favorites', 'docs')!.focus();
+    await userEvent.keyboard('{F2}');
+    await expect.poll(editor).not.toBeNull();
+    await userEvent.keyboard('  {Enter}');
+    expect(editor()?.getAttribute('aria-invalid')).toBe('true');
+    rowButton('Favorites', 'notes')!.focus();
+    await expect.poll(editor).toBeNull();
+    expect(useNotices().current?.text).toContain('Enter a shortcut name');
+    expect(backend.callsOf('favorite_rename')).toHaveLength(0);
+    backend.failFavoriteChange = true;
+    rowButton('Favorites', 'docs')!.focus();
+    await userEvent.keyboard('{F2}');
+    await expect.poll(editor).not.toBeNull();
+    await userEvent.keyboard('Failed{Enter}');
+    await expect.poll(() => useNotices().current?.text).toContain('Couldn’t rename the shortcut');
+    expect(rowButton('Favorites', 'docs')).not.toBeNull();
+    expect(backend.favoriteNames()).toEqual(['docs', 'music', 'notes']);
+  });
+});
+
 describe('file and folder favourites', () => {
   const todo = `${HOME}/todo.txt`;
   const file = () => document.querySelector<HTMLElement>(`[data-pane=left] [data-path="${todo}"]`);

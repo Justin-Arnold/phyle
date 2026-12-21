@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { activeDrag } from '@/interaction/drag';
 import { ICONS, type IconName } from '@/model/icons';
 import LucideIcon from '../LucideIcon.vue';
+import SidebarNameEditor from './SidebarNameEditor.vue';
 import type { SidebarItemKind } from './kinds';
 
 const props = withDefaults(
@@ -12,6 +13,7 @@ const props = withDefaults(
     itemId: string;
     label: string;
     icon: IconName;
+    editing?: boolean;
     /** The icon's colour, a text utility, such as a tag's or a remote's trouble; the current folder's is the accent. */
     tone?: string;
     /** Short text on the right, such as "Mounting…". */
@@ -32,7 +34,7 @@ const props = withDefaults(
 const dropKey = computed(() => `${props.kind}:${props.itemId}`);
 /** Whether a drag in progress would drop into this row's folder. */
 const dropping = computed(() => props.dropFolder !== undefined && activeDrag.value?.target?.key === dropKey.value);
-const emit = defineEmits<{ activate: [inNewTab: boolean] }>();
+const emit = defineEmits<{ activate: [inNewTab: boolean]; finish: [] }>();
 
 function onAuxClick(event: MouseEvent): void {
   if (event.button === 1) {
@@ -54,7 +56,23 @@ function onAuxClick(event: MouseEvent): void {
     :data-drop-label="dropFolder === undefined ? undefined : label"
     :data-drop-key="dropFolder === undefined ? undefined : dropKey"
   >
+    <div
+      v-if="editing"
+      class="flex min-w-0 flex-1 items-center gap-2 pl-2"
+    >
+      <LucideIcon
+        :icon="ICONS[icon]"
+        :class="current ? 'text-accent' : tone"
+      />
+      <SidebarNameEditor
+        kind="favorite"
+        :item-id="itemId"
+        :name="label"
+        @finish="emit('finish')"
+      />
+    </div>
     <button
+      v-else
       type="button"
       class="flex h-full min-w-0 flex-1 items-center gap-2 rounded-sm px-2 text-left text-base text-fg outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent"
       :title="hint"

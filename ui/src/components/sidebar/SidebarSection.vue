@@ -36,6 +36,7 @@ const expanded = computed(() => props.temporary || !session.collapsedSections.in
       <h2 class="min-w-0 flex-1">
         <SidebarNameEditor
           v-if="editing && groupId"
+          kind="group"
           :item-id="groupId"
           :name="title"
           @finish="emit('finish')"

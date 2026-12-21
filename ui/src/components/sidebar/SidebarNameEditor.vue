@@ -5,10 +5,11 @@ import { useLibrary } from '@/stores/library';
 import { useNotices } from '@/stores/notices';
 import IconButton from '../IconButton.vue';
 
-const props = defineProps<{ itemId: string; name: string }>();
+const props = defineProps<{ kind: 'group' | 'favorite'; itemId: string; name: string }>();
 const emit = defineEmits<{ finish: [] }>();
 const library = useLibrary();
 const notices = useNotices();
+const editor = useTemplateRef<HTMLElement>('editor');
 const field = useTemplateRef<HTMLInputElement>('field');
 const draft = ref(props.name);
 const error = ref('');
@@ -18,6 +19,7 @@ let finished = false;
 onMounted(() => {
   field.value?.focus();
   field.value?.select();
+  window.addEventListener('pointerdown', onPointerDown, true);
 });
 
 // Removing the input can itself cause a focusout. Never submit twice or
@@ -32,17 +34,28 @@ function finish(restoreFocus: boolean): void {
 }
 
 onBeforeUnmount(() => {
+  window.removeEventListener('pointerdown', onPointerDown, true);
   if (!finished) {
     finish(false);
   }
 });
+
+// Places can dismiss its entire sidebar on pointerdown, before focusout.
+// Save first, without preventing the click or taking focus back.
+function onPointerDown(event: PointerEvent): void {
+  if (event.target instanceof Node && !editor.value?.contains(event.target)) {
+    save(true);
+  }
+}
 
 function save(leaving: boolean): void {
   if (finished || !field.value) {
     return;
   }
   const name = draft.value.trim();
-  const problem = library.groupNameProblem(name, props.itemId);
+  const problem = props.kind === 'group'
+    ? library.groupNameProblem(name, props.itemId)
+    : name ? undefined : 'Enter a shortcut name.';
   if (problem) {
     if (!leaving) {
       error.value = problem;
@@ -51,7 +64,11 @@ function save(leaving: boolean): void {
     }
     notices.show(problem, 'error');
   } else if (name !== props.name) {
-    void library.renameGroup(props.itemId, name);
+    if (props.kind === 'group') {
+      void library.renameGroup(props.itemId, name);
+    } else {
+      void library.renameFavorite(props.itemId, name);
+    }
   }
   finish(!leaving);
 }
@@ -81,6 +98,7 @@ function onKeydown(event: KeyboardEvent): void {
 
 <template>
   <div
+    ref="editor"
     class="relative flex h-7 min-w-0 flex-1 items-center text-base font-normal text-fg"
     @pointerdown.stop
     @contextmenu.stop
@@ -93,7 +111,7 @@ function onKeydown(event: KeyboardEvent): void {
       type="text"
       spellcheck="false"
       autocomplete="off"
-      aria-label="Rename group"
+      :aria-label="kind === 'group' ? 'Rename group' : 'Rename shortcut'"
       :aria-invalid="error ? 'true' : undefined"
       :aria-describedby="error ? errorId : undefined"
       class="h-6 min-w-0 flex-1 rounded-sm border bg-bg px-1 outline-none select-text"

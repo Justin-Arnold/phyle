@@ -5,6 +5,7 @@ import { createVaporApp } from 'vue';
 import { emit } from '@tauri-apps/api/event';
 import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { useLayout } from '@/stores/layout';
+import { useLibrary } from '@/stores/library';
 import { useSettings } from '@/stores/settings';
 import { useSettingsWindow } from '@/stores/settingsWindow';
 import { useWindowButtons } from '@/stores/windowButtons';
@@ -29,8 +30,11 @@ function mount(desktopLayout: string | null, maximized = false): void {
   mockWindows('main');
   // The lists Places shows are empty. Other commands succeed quietly.
   mockIPC(
-    (cmd) => {
+    (cmd, args) => {
       calls.push(cmd);
+      if (cmd === 'group_rename') {
+        return { ...args, sortOrder: 1, createdAt: 0, updatedAt: 0 };
+      }
       if (cmd === 'button_layout') {
         return desktopLayout;
       }
@@ -233,6 +237,39 @@ describe('TitleBar’s icon buttons', () => {
     await expect.element(settings).not.toHaveAttribute('aria-pressed');
     await settings.click();
     expect(useSettingsWindow().shown).toBe(true);
+  });
+
+  it('cancels an inline rename in Places without closing the popover', async () => {
+    useLibrary().groups = [{ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 }];
+    useLayout().toggleSidebar();
+    await page.getByRole('button', { name: 'Places' }).click();
+    const heading = page.getByRole('button', { name: 'Work', exact: true });
+    await expect.element(heading).toBeInTheDocument();
+    (heading.element() as HTMLElement).focus();
+    await userEvent.keyboard('{F2}');
+    const field = page.getByRole('textbox', { name: 'Rename group' });
+    await expect.element(field).toHaveFocus();
+    await userEvent.keyboard('Personal{Escape}');
+    await expect.element(heading).toHaveFocus();
+    expect(calls).not.toContain('group_rename');
+    await userEvent.keyboard('{Escape}');
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('saves when a click outside Places dismisses the popover', async () => {
+    useLibrary().groups = [{ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 }];
+    useLayout().toggleSidebar();
+    await page.getByRole('button', { name: 'Places' }).click();
+    const heading = page.getByRole('button', { name: 'Work', exact: true });
+    await expect.element(heading).toBeInTheDocument();
+    (heading.element() as HTMLElement).focus();
+    await userEvent.keyboard('{F2}');
+    await expect.element(page.getByRole('textbox', { name: 'Rename group' })).toHaveFocus();
+    await userEvent.keyboard('Projects');
+    await page.getByRole('button', { name: 'Show the sidebar' }).click();
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+    await expect.poll(() => useLibrary().groups[0]?.name).toBe('Projects');
+    expect(calls.filter((cmd) => cmd === 'group_rename')).toHaveLength(1);
   });
 
   it('include Places, an icon with a tip like the others', async () => {

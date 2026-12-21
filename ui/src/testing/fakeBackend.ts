@@ -707,6 +707,21 @@ export class FakeBackend {
         const id = saved?.id ?? this.favorite(added.path, added.groupId ?? 'favorites');
         return this.favorites.find((each) => each.id === id);
       }
+      case 'favorite_rename': {
+        if (this.failFavoriteChange) {
+          return fail('db', 'Couldn’t save favourites');
+        }
+        const saved = this.favorites.find((item) => item.id === args.id);
+        if (!saved) {
+          return fail('missing', 'The shortcut no longer exists.');
+        }
+        const name = (args.name as string).trim();
+        if (!name) {
+          return fail('invalid_input', 'Enter a shortcut name.');
+        }
+        saved.name = name;
+        return { ...saved };
+      }
       case 'favorite_remove':
         this.favorites = this.favorites.filter((each) => each.id !== args.id);
         return null;

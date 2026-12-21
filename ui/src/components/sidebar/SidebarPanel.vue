@@ -102,7 +102,7 @@ function onKeydown(event: KeyboardEvent): void {
   }
   if (event.key === 'F2' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
     const { sidebarItem, itemId } = row.dataset;
-    if (sidebarItem === 'group' && itemId && itemId !== DEFAULT_GROUP_ID) {
+    if (itemId && (sidebarItem === 'favorite' || (sidebarItem === 'group' && itemId !== DEFAULT_GROUP_ID))) {
       event.preventDefault();
       editing.value = { kind: sidebarItem, id: itemId };
     }
@@ -235,6 +235,7 @@ async function run(action: string, chosen: MenuTarget): Promise<void> {
     case 'clear-recent':
       return library.clearRecents();
     case 'rename-group':
+    case 'rename-favorite':
       editing.value = chosen;
       return;
     case 'remove-favorite':

@@ -213,6 +213,7 @@ function markerAt(groupId: string, beforeId: string | null): boolean {
         <SidebarRow
           kind="favorite"
           :item-id="favorite.id"
+          :editing="editing?.kind === 'favorite' && editing.id === favorite.id"
           :data-favorite-id="favorite.id"
           :label="favorite.name || favorite.path"
           :icon="favorite.isFile ? entryIcon({ name: nameOf(favorite.path), kind: 'file' }) : placeIcon(favorite.path, workspace.home)"
@@ -224,6 +225,7 @@ function markerAt(groupId: string, beforeId: string | null): boolean {
           :drop-folder="favorite.isFile ? undefined : fullLocation(favorite.path, workspace.home)"
           :class="reorder?.dragging && reorder.id === favorite.id ? 'opacity-50' : ''"
           @pointerdown="(event: PointerEvent) => onPointerDown(event, favorite)"
+          @finish="emit('finish')"
           @activate="(inNewTab: boolean) => open(favorite, inNewTab)"
         />
       </template>
