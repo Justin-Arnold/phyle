@@ -21,6 +21,7 @@ pub struct AppChoices {
     pub file_type: FileType,
     pub apps: Vec<AppChoice>,
     pub other_apps: Vec<AppChoice>,
+    pub has_saved_default: bool,
     pub remembered_app_id: Option<String>,
     pub system_default_app_id: Option<String>,
 }
@@ -111,12 +112,14 @@ impl AppChoices {
         }
         // Installed entries already have a stable alphabetical order.
         apps.sort_by_key(AppChoice::rank);
+        let has_saved_default = remembered.is_some();
         let remembered_app_id = remembered.filter(|_| apps.iter().any(|a| a.is_remembered_default));
         let system_default_app_id = system.filter(|_| apps.iter().any(|a| a.is_system_default));
         Self {
             file_type,
             apps,
             other_apps,
+            has_saved_default,
             remembered_app_id,
             system_default_app_id,
         }

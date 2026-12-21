@@ -109,6 +109,7 @@ export const commands = {
 	launchDefault: (path: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_default", { path }, options)),
 	launchChoices: (path: string, options?: InvokeOptions) => typedError<AppChoices_Serialize, CommandError_Serialize>(__TAURI_INVOKE("launch_choices", { path }, options)),
 	launchWith: (path: string, appId: string, remember: boolean, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_with", { path, appId, remember }, options)),
+	launchResetDefault: (key: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_reset_default", { key }, options)),
 	launchEditor: (path: string, editorCommand: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_editor", { path, editorCommand }, options)),
 	launchTool: (command: string, paths: string[], cwd: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_tool", { command, paths, cwd }, options)),
 	launchReveal: (path: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_reveal", { path }, options)),
@@ -227,6 +228,7 @@ export type AppChoices_Deserialize = {
 	fileType: FileType_Deserialize,
 	apps: AppChoice[],
 	otherApps: AppChoice[],
+	hasSavedDefault: boolean,
 	rememberedAppId?: string | null,
 	systemDefaultAppId?: string | null,
 };
@@ -236,6 +238,7 @@ export type AppChoices_Serialize = {
 	fileType: FileType_Serialize,
 	apps: AppChoice[],
 	otherApps: AppChoice[],
+	hasSavedDefault: boolean,
 	rememberedAppId: string | null,
 	systemDefaultAppId: string | null,
 };

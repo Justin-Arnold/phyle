@@ -543,6 +543,28 @@ describe('open with', () => {
     await expect.poll(() => backend.callsOf('launch_with')).toMatchObject([{ appId: 'kate.desktop' }]);
   });
 
+  it('starts checked on a direct request with no default and resets explicitly without launching', async () => {
+    backend.withoutApp.add(`${HOME}/notes.txt`);
+    await focusLeft(`${HOME}/notes.txt`);
+    useWorkspace().activeCommands()?.openWith();
+    const check = () => dialog()?.querySelector<HTMLInputElement>('input[type=checkbox]');
+    await expect.poll(() => check()?.checked).toBe(true);
+    await userEvent.keyboard('{Enter}');
+    await expect.poll(() => backend.savedApp).toBe('org.gnome.TextEditor.desktop');
+    useWorkspace().activeCommands()?.openWith();
+    await expect.poll(() => check()?.checked).toBe(false);
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    await expect.poll(() => backend.callsOf('launch_with')).toHaveLength(2);
+    expect(backend.savedApp).toBe('org.gnome.TextEditor.desktop');
+    useWorkspace().activeCommands()?.openWith();
+    const reset = () => buttonNamed('Reset to system default', dialog() ?? document);
+    await expect.poll(reset).not.toBeNull();
+    await userEvent.click(reset()!);
+    await expect.poll(() => backend.callsOf('launch_reset_default')).toEqual([{ key: 'mime:text/plain' }]);
+    expect(backend.savedApp).toBeNull();
+    expect(backend.callsOf('launch_with')).toHaveLength(2);
+  });
+
   it('lists the apps with the default picked, and opens with the one chosen', async () => {
     await focusLeft(`${HOME}/notes.txt`);
     useWorkspace().activeCommands()?.openWith();
@@ -559,7 +581,7 @@ describe('open with', () => {
     await focusLeft(`${HOME}/notes.txt`);
     await userEvent.keyboard('{Enter}');
     await expect.poll(() => backend.callsOf('launch_default')).toEqual([{ path: `${HOME}/notes.txt` }]);
-    await expect.poll(() => dialog()?.textContent ?? '').toContain('No app is set to open .txt files. Pick one.');
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('No app is set to open Plain text document. Pick one.');
     expect(dialog()?.querySelector<HTMLInputElement>('input[type=checkbox]')?.checked).toBe(true);
     await expect.poll(() => document.activeElement?.textContent ?? '').toContain('Text Editor');
     await userEvent.keyboard('{Enter}');

@@ -139,6 +139,7 @@ export class FakeBackend {
   readonly hangingFolders = new Set<string>();
   /** Files no app opens, which `launch_default` refuses as the backend does. */
   noRecommendations = false;
+  savedApp: string | null = null;
   readonly withoutApp = new Set<string>();
   /** Folders whose listing fails after sending its entries, with the error it fails with. */
   readonly failingFolders = new Map<string, { code: ErrorKind; message: string }>();
@@ -651,17 +652,28 @@ export class FakeBackend {
           fail('no_default_app', 'No app is set to open this kind of file.', args.path as string);
         }
         return null;
-      case 'launch_choices':
+      case 'launch_reset_default':
+        this.savedApp = null;
+        return null;
+      case 'launch_with':
+        if (args.remember) {
+          this.savedApp = args.appId as string;
+        }
+        return null;
+      case 'launch_choices': {
+        const hasSystem = !this.noRecommendations && !this.withoutApp.has(args.path as string);
         return {
-          fileType: { key: 'ext:txt', label: 'Plain text document', mimeType: 'text/plain', extension: 'txt' },
+          fileType: { key: 'mime:text/plain', label: 'Plain text document', mimeType: 'text/plain', extension: 'txt' },
           otherApps: [{ id: 'kate.desktop', name: 'Kate', isSystemDefault: false, isRememberedDefault: false }],
           apps: this.noRecommendations ? [] : [
-            { id: 'org.gnome.TextEditor.desktop', name: 'Text Editor', description: 'Edit text files', desktopFile: '', isSystemDefault: true, isRememberedDefault: false },
-            { id: 'code.desktop', name: 'Visual Studio Code', description: '', desktopFile: '', isSystemDefault: false, isRememberedDefault: false },
+            { id: 'org.gnome.TextEditor.desktop', name: 'Text Editor', isSystemDefault: hasSystem, isRememberedDefault: this.savedApp === 'org.gnome.TextEditor.desktop' },
+            { id: 'code.desktop', name: 'Visual Studio Code', isSystemDefault: false, isRememberedDefault: this.savedApp === 'code.desktop' },
           ],
-          rememberedAppId: null,
-          systemDefaultAppId: this.noRecommendations ? null : 'org.gnome.TextEditor.desktop',
+          hasSavedDefault: this.savedApp !== null,
+          rememberedAppId: this.savedApp,
+          systemDefaultAppId: hasSystem ? 'org.gnome.TextEditor.desktop' : null,
         };
+      }
       case 'groups_list':
         return this.groups;
       // Copies, as the real backend's answers are: a store that keeps the

@@ -20,8 +20,8 @@ watch(
   () => {
     expanded.value = false;
     chosen.value = firstChoice();
-    // With no app for the type yet, the one picked is likely the one wanted next time too.
-    remember.value = props.request.noDefault ?? false;
+    const { fileType, rememberedAppId, systemDefaultAppId } = props.request.choices;
+    remember.value = Boolean(fileType.key) && !rememberedAppId && !systemDefaultAppId;
   },
   { immediate: true },
 );
@@ -37,10 +37,7 @@ function toggleOthers(): void {
     chosen.value = firstChoice();
   }
 }
-const fileType = computed(() => {
-  const type = props.request.choices.fileType;
-  return type.extension ? `.${type.extension} files` : type.label || type.mimeType;
-});
+const fileType = computed(() => props.request.choices.fileType.label);
 
 function open(): void {
   if (chosen.value && apps.value.some((app) => app.id === chosen.value)) {
@@ -99,11 +96,11 @@ const primary =
           <span
             v-if="app.isRememberedDefault"
             class="shrink-0 text-xs text-fg-muted"
-          >Always used</span>
+          >Phyle default</span>
           <span
             v-else-if="app.isSystemDefault"
             class="shrink-0 text-xs text-fg-muted"
-          >Default</span>
+          >System default</span>
         </ListboxItem>
         <p
           v-if="apps.length === 0"
@@ -122,7 +119,10 @@ const primary =
     >
       {{ expanded ? 'Hide other apps' : 'Show other apps' }}
     </button>
-    <label class="mt-3 flex items-center gap-2 text-sm text-fg">
+    <label
+      v-if="request.choices.fileType.key"
+      class="mt-3 flex items-center gap-2 text-sm text-fg"
+    >
       <input
         v-model="remember"
         type="checkbox"
@@ -130,7 +130,15 @@ const primary =
       >
       Always use this app for {{ fileType }}
     </label>
-    <div class="mt-4 flex justify-end gap-2">
+    <button
+      v-if="request.choices.hasSavedDefault"
+      type="button"
+      class="mt-2 rounded-sm px-1 py-0.5 text-sm text-accent hover:underline focus-visible:outline-accent"
+      @click="emit('answer', { kind: 'reset' })"
+    >
+      Reset to system default
+    </button>
+    <div class="mt-4 flex flex-wrap justify-end gap-2">
       <button
         v-if="request.canReveal"
         type="button"

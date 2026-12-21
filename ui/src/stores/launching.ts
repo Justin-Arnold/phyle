@@ -99,6 +99,15 @@ export const useLaunching = defineStore('launching', () => {
     if (reply === null) {
       return;
     }
+    if (reply.kind === 'reset') {
+      try {
+        await call(commands.launchResetDefault(choices.fileType.key));
+        notices.show('Reset to system default');
+      } catch (failure) {
+        notices.failed('Couldn’t reset the default app', failure);
+      }
+      return;
+    }
     if (reply.kind === 'reveal') {
       await reveal(entry);
       return;

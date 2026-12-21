@@ -27,6 +27,12 @@ pub async fn launch_choices(path: String, store: State<'_, Db>) -> Result<AppCho
 
 #[tauri::command]
 #[specta::specta]
+pub async fn launch_reset_default(key: String, store: State<'_, Db>) -> Result<()> {
+    store.clear_default_app(&key)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn launch_with(
     app: AppHandle,
     path: String,

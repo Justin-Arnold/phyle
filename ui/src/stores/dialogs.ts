@@ -93,7 +93,8 @@ export interface OpenWithRequest {
 
 export type OpenWithReply =
   | { readonly kind: 'app'; readonly appId: string; readonly remember: boolean }
-  | { readonly kind: 'reveal' };
+  | { readonly kind: 'reveal' }
+  | { readonly kind: 'reset' };
 
 /** Asks whether to trust an SFTP server's key, the first time Phyle connects to it. */
 export interface HostKeyRequest extends HostKey {

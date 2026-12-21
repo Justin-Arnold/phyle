@@ -80,8 +80,7 @@ pub async fn in_editor(
     Ok(())
 }
 
-/// Opens `path` with the app `app_id`, and remembers it as the default for
-/// the file's type when `remember`, or forgets the default when not.
+/// An explicit choice only changes preferences when the user asks to save it.
 pub async fn with_app(
     app: AppHandle,
     store: &Db,
@@ -110,13 +109,10 @@ pub async fn with_app(
 
     apps::open_in_app(&copy.path, &app_id)?;
 
-    if remember {
-        store.set_default_app(&file_type.key, &app_id, &chosen.name)?;
-    } else {
-        store.clear_default_app(&file_type.key)?;
-    }
-
     copy.keep_synced(&app, edit_sync);
+    if remember && !file_type.key.is_empty() {
+        store.set_default_app(&file_type.key, &app_id, &chosen.name)?;
+    }
     Ok(())
 }
 
