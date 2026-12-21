@@ -96,7 +96,7 @@ This command keeps the trial’s settings under `~/.local/share/phyle-preview/`.
 To use Preview every day, choose one method below. Stable and Preview share the `phyle` command and app menu entry, so install only one at a time. Updates are manual. Quit and reopen Phyle after each update.
 
 :::caution[Before switching builds]
-Quit Phyle and back up [its data folder](../transfers-and-tools/#where-phyle-keeps-things) before installing Preview. The first time you run the installed Preview, Phyle upgrades your regular database to support file favourites. This happens even if you never favourite a file. Stable 0.1.1 cannot open the upgraded database. Preview saves a [database backup](../transfers-and-tools/#database-backups-and-recovery), but its recovery tool upgrades restored data to the Preview format. Keep your original folder backup for [switching back to Stable](#switch-back-to-stable). [Try Preview](#try-preview) uses separate data.
+Quit Phyle and back up [its data folder](../transfers-and-tools/#where-phyle-keeps-things) before installing Preview. The first time you run the installed Preview, Phyle upgrades your regular database to support file favourites and separate shortcuts for the same path in different groups. This happens even if you never add a shortcut. Stable 0.1.1 cannot open the upgraded database. Preview saves a [database backup](../transfers-and-tools/#database-backups-and-recovery), but its recovery tool upgrades restored data to the Preview format. Keep your original folder backup for [switching back to Stable](#switch-back-to-stable). [Try Preview](#try-preview) uses separate data.
 :::
 
 ### With a Nix profile
@@ -132,7 +132,7 @@ With `xdg-utils`, you can also check your current folder handler and then change
 
 Quit Phyle. For a profile, [remove Preview](#remove-it) and [install Stable](#on-any-linux-with-nix). For a flake, restore the [stable input URL](#add-the-flake-input), update the input and rebuild.
 
-To return to 0.1.1 after the file favourites upgrade, keep Phyle closed, set aside the upgraded data folder and restore the entire folder you backed up before switching. Then open Stable. The restored data reflects your settings, favourites and session at the time of the backup.
+To return to 0.1.1 after the database upgrade, keep Phyle closed, set aside the upgraded data folder and restore the entire folder you backed up before switching. Then open Stable. The restored data reflects your settings, favourites and session at the time of the backup.
 
 ## If flakes aren't turned on
 

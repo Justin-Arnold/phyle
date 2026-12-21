@@ -131,9 +131,9 @@ const milestones: Milestone[] = [
 			},
 			{
 				id: 'sidebar-sections',
-				text: 'Sidebar sections that fold, and a right-click menu on them: New group, Connect to server, Add current folder.',
+				text: 'Collapse sections per workspace, rename groups and manage shortcuts from sidebar menus.',
 			},
-			{ id: 'rename-favourites', text: 'Rename favourites and groups.' },
+			{ id: 'rename-favourites', text: 'Rename individual favourites.' },
 			{ id: 'window-buttons', text: 'Preview and choose macOS, GNOME or Windows style for the window buttons.' },
 			{ id: 'column-widths', text: 'Column widths for each pane on its own.' },
 			{ id: 'mouse-navigation', text: 'The mouse’s back and forward buttons.' },

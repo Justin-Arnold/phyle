@@ -201,6 +201,8 @@ Rolling back a Nix generation leaves your data folder in place. Before 1.0, auto
 
 After an upgrade from V3 or later, Phyle prepares one separate copy on clean exit for the database version you upgraded from. It includes later changes that the earlier version can store. This copy is separate from your backup limit. Fresh installs have no rollback copy until a qualifying upgrade.
 
+When returning from V4 to V3, the copy can keep only one shortcut per path. Phyle keeps the shortcut in Favorites, or the first custom group in sidebar order if there is no favourite. The warning shows how many extra shortcuts would be lost. The files themselves stay in place.
+
 If an older build finds a matching copy, it backs up the newer database and asks before discarding any data. Cancelling keeps the newer database. If the copy is missing, stale or for another version, reopen the newer build and quit cleanly, or restore a compatible backup.
 
 ## Where Phyle keeps things

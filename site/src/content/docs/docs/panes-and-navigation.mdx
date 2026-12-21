@@ -85,41 +85,52 @@ To search by name or by contents beyond the folder you're in, see [Search](../tr
 | Locations | The whole file system. |
 | Network | SMB and SSH servers found on the local network. See [network discovery](../remotes/#network-discovery). |
 | Devices | Removable and mounted drives. Mount, unlock encrypted (LUKS) drives and eject. |
-| Favourites | Your files and folders, in named groups. |
+| Favorites and custom groups | Shortcuts to your files and folders. |
 | Recent | The last folders you opened. |
 | Remote Storage | Your saved connections, each with its status. See [Remotes](../remotes/). |
 | Workspaces | Optional. Both panes' tabs, saved under a name. |
 
 <kbd>Ctrl</kbd>+<kbd>B</kbd> shows or hides the sidebar.
 
+<PreviewTag version="0.2.0" /> Click a section heading to collapse or expand it. Each group opens independently. When the sidebar is hidden, **Places** shows the same layout. With a heading focused, press <kbd>Space</kbd> or <kbd>Enter</kbd> to toggle it, or <kbd>Shift</kbd>+<kbd>F10</kbd> to open its menu.
+
+Right-click a heading for actions such as **Clear recent folders** under Recent or **Connect to server…** under Network and Remote Storage. Right-click empty sidebar space to expand or collapse all sections, create a group, connect to a server or add the current folder to Favorites.
+
 ### Favourites and groups
 
-Favourites live in named groups that you make and reorder. New installs start with Home, Desktop, Documents and Downloads.
+New installs start with Home, Desktop, Documents and Downloads. The toolbar star adds or removes the open folder.
 
-The toolbar star adds or removes the open folder.
+<PreviewTag version="0.2.0" /> The star now controls **Favorites** alone. A folder you previously saved only in **Work** stays in Work and shows an empty star. You can also save it in **Personal** and star it without changing either group.
 
-<PreviewTag version="0.2.0" /> Right-click a file or folder and choose the star beside the tag colours. Right-click empty space to add or remove the open folder. Removing a favourite leaves the original item in place.
+Right-click a file or folder and choose the star beside the tag colours. Right-click empty space in a pane to add or remove the open folder.
 
-- If any selected items are missing from favourites, **Add to Favorites** adds just those items. Existing favourites stay in their groups.
-- If every selected item is a favourite, **Remove from Favorites** removes all those shortcuts. If any part of a bulk change fails, your favourites stay as they were.
+- **Add to Favorites** adds only the selected items missing from Favorites.
+- When every selected item is in Favorites, **Remove from Favorites** removes those shortcuts. Other groups keep their copies. If any part of a bulk change fails, your shortcuts stay as they were.
+- **Add to group** adds the selection to one custom group. A check mark means that group already has every selected item. Choose **New group…** to create a group for this selection.
+
+Right-click a group heading to **Add current folder** from the active pane. You can also rename or remove a custom group. Group names must be unique, even if the capitalisation differs. Right-click a shortcut and choose **Remove from group** to remove just that shortcut. Removing a shortcut or a group leaves the files on disk.
 
 You can favourite local files and files on saved remote connections. You can also favourite an archive such as a ZIP file. Extract a file inside the archive before adding it.
 
 Click a file favourite to show it selected in its folder. Right-click it to open it in the default application. In **Settings → Files**, you can change what a click does and hide the **File** label.
 
-Drag files and folders from Phyle or another app onto a group heading or between favourites to add shortcuts. Dropping a saved item into a different group moves its shortcut there.
+**Drag a sidebar shortcut** to reorder it or move it to another group. Hold <kbd>Ctrl</kbd> as you drop to keep a copy in the original group. If the destination already has that shortcut, both stay in place.
 
-Watch which target lights up before you release the mouse. Dropping on the centre of a folder copies or moves items into it. The centre of a file favourite ignores drops.
+**Drag from a pane or another app** to add shortcuts. Drop on a heading to append, or pause over a collapsed heading to open it temporarily. Drop between rows at the insertion line. The group closes again when you finish or leave it.
+
+Watch which target lights up. Dropping files on the centre of a folder copies or moves the files into it. The centre of a file shortcut ignores drops.
+
+The previous database format keeps only one shortcut per path. See [returning to an earlier build](../transfers-and-tools/#returning-to-an-earlier-build) before switching back.
 
 ### Workspaces
 
 A workspace saves both panes' tabs under a name, so you can switch back to them later. Workspaces are optional: turn them on in Settings › Features.
 
+<PreviewTag version="0.2.0" /> A new workspace takes the current sidebar layout. Changes to collapsed sections save automatically for the selected workspace, even after you browse elsewhere or restart with tab restoration off. Updating its saved tabs is still manual. Switching workspaces restores the other layout. When Workspaces is off or no workspace is selected, Phyle remembers a separate default layout.
+
 ## Coming later
 
-Both of these are planned, not in Phyle today:
-
-- Sidebar sections that fold, planned for 0.2.
+- Rename individual favourites, planned for 0.2.
 - A view that stays with each folder, planned for 0.3.
 
 The [roadmap](/roadmap/) has the rest.

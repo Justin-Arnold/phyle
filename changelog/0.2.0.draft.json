@@ -16,8 +16,14 @@
     {
       "title": "File and folder favourites",
       "roadmap": "right-click-favourites",
-      "description": "Right-click a selection to add or remove favourites, or drag items onto a sidebar group. Click a file favourite to select it in its folder. Settings → Files lets you change the click action and hide the File label.",
+      "description": "Right-click a selection to add or remove it from Favorites. The star now changes only Favorites. Click a file favourite to select it in its folder. Settings → Files lets you change the click action and hide the File label.",
       "docs": "/docs/panes-and-navigation/#favourites-and-groups"
+    },
+    {
+      "title": "Collapsible sidebar sections and group menus",
+      "roadmap": "sidebar-sections",
+      "description": "Fold sections independently in each workspace. Right-click headings to manage groups, or choose Add to group on files and folders. Shortcuts saved only in custom groups stay there with an empty star. Drag shortcuts to move them or hold Ctrl to copy.",
+      "docs": "/docs/panes-and-navigation/#the-sidebar"
     },
     {
       "title": "Database backups and recovery",
