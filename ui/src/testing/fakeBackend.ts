@@ -652,6 +652,8 @@ export class FakeBackend {
           fail('no_default_app', 'No app is set to open this kind of file.', args.path as string);
         }
         return null;
+      case 'launch_icon':
+        return null;
       case 'launch_reset_default':
         this.savedApp = null;
         return null;

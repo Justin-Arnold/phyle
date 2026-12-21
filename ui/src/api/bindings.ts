@@ -108,6 +108,7 @@ export const commands = {
 	networkConnectAddress: (id: string, kind: ServiceKind, port: number, options?: InvokeOptions) => typedError<string | null, CommandError_Serialize>(__TAURI_INVOKE("network_connect_address", { id, kind, port }, options)),
 	launchDefault: (path: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_default", { path }, options)),
 	launchChoices: (path: string, options?: InvokeOptions) => typedError<AppChoices_Serialize, CommandError_Serialize>(__TAURI_INVOKE("launch_choices", { path }, options)),
+	launchIcon: (appId: string, options?: InvokeOptions) => typedError<string | null, CommandError_Serialize>(__TAURI_INVOKE("launch_icon", { appId }, options)),
 	launchWith: (path: string, appId: string, remember: boolean, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_with", { path, appId, remember }, options)),
 	launchResetDefault: (key: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_reset_default", { key }, options)),
 	launchEditor: (path: string, editorCommand: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_editor", { path, editorCommand }, options)),

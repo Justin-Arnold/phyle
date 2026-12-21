@@ -18,6 +18,7 @@ fn with_mime_types(mime_types: &[&str]) -> DesktopEntry {
     DesktopEntry {
         id: "app.desktop".to_string(),
         name: "App".to_string(),
+        icon: None,
         exec_line: "app %f".to_string(),
         file: PathBuf::from("/usr/share/applications/app.desktop"),
         opens: strings(mime_types),
@@ -190,4 +191,15 @@ fn matches_equivalent_types_but_not_wildcards() {
     assert!(!with_mime_types(&["text/*"]).handles("text/plain"));
     assert!(!with_mime_types(&["Text/Plain"]).handles("text/plain"));
     assert!(!with_mime_types(&[]).handles("text/plain"));
+}
+
+#[test]
+fn resolves_icons_from_desktop_entries_only() {
+    for icon in ["video-player", "/opt/Player/icon.png"] {
+        let entry = parse(&format!("[Desktop Entry]\nExec=app %U\nIcon={icon}\n")).unwrap();
+        assert_eq!(entry.icon.as_deref(), Some(icon));
+    }
+    assert!(DesktopEntry::by_id("../fake.desktop").is_none());
+    assert!(DesktopEntry::by_id("/tmp/fake.desktop").is_none());
+    assert!(DesktopEntry::by_id("icon.png").is_none());
 }

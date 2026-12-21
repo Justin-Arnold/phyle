@@ -12,6 +12,7 @@ pub struct DesktopEntry {
     pub id: String,
     pub name: String,
     pub exec_line: String,
+    pub icon: Option<String>,
     pub file: PathBuf,
     /// The MIME types it opens.
     pub opens: Vec<String>,
@@ -34,6 +35,19 @@ impl DesktopEntry {
 
         entries.sort_by_key(|entry| (entry.name.to_lowercase(), entry.id.clone()));
         entries
+    }
+
+    /// Resolve only a desktop ID. Respect the same directory precedence
+    /// (including hidden overrides) as the app list.
+    pub fn by_id(id: &str) -> Option<Self> {
+        if !id.ends_with(".desktop") || Path::new(id).file_name()?.to_str()? != id {
+            return None;
+        }
+        let file = application_dirs()
+            .into_iter()
+            .map(|dir| dir.join(id))
+            .find(|file| file.exists())?;
+        Self::read(&file)
     }
 
     /// The entry in the desktop file at `file`.
@@ -85,6 +99,7 @@ impl DesktopEntry {
             id,
             name,
             exec_line: exec,
+            icon: keys.get("Icon").filter(|value| !value.is_empty()).cloned(),
             file: file.to_path_buf(),
             opens,
             unlisted: flag("NoDisplay"),

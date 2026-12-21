@@ -4,7 +4,7 @@ use tauri::{AppHandle, State};
 
 use crate::db::Db;
 use crate::error::Result;
-use crate::launch::{open, terminal, tools, AppChoices, EditSync};
+use crate::launch::{icons, open, terminal, tools, AppChoices, EditSync};
 use crate::remote::Remotes;
 
 #[tauri::command]
@@ -23,6 +23,12 @@ pub async fn launch_default(
 #[specta::specta]
 pub async fn launch_choices(path: String, store: State<'_, Db>) -> Result<AppChoices> {
     open::choices(&store, path).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn launch_icon(app: AppHandle, app_id: String) -> Result<Option<String>> {
+    Ok(icons::for_app(app, app_id).await)
 }
 
 #[tauri::command]

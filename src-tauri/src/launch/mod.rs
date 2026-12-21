@@ -6,6 +6,7 @@ mod apps;
 mod desktop_entry;
 mod edit_sync;
 mod file_types;
+pub mod icons;
 pub mod open;
 pub mod terminal;
 mod tokenize;

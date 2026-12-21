@@ -1,6 +1,7 @@
 <script setup vapor lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { DialogDescription, DialogTitle, ListboxContent, ListboxItem, ListboxRoot } from 'reka-ui/vapor';
+import AppIcon from './AppIcon.vue';
 import type { OpenWithReply, OpenWithRequest } from '@/stores/dialogs';
 
 const props = defineProps<{ request: OpenWithRequest }>();
@@ -90,6 +91,7 @@ const primary =
           class="flex min-h-8 items-center gap-2 rounded-sm px-2 py-1 text-sm text-fg outline-none data-highlighted:bg-elevated aria-selected:bg-selection"
           @dblclick="open"
         >
+          <AppIcon :id="app.id" />
           <span class="min-w-0 flex-1">
             <span class="block truncate">{{ app.name }}</span>
           </span>

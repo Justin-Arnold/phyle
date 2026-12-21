@@ -193,9 +193,7 @@ pub fn open_in_app(path: &Path, app_id: &str) -> Result<()> {
         return Err(launch_error("Choose an app to open this file."));
     }
 
-    let entry = DesktopEntry::installed()
-        .into_iter()
-        .find(|entry| entry.id == app_id)
+    let entry = DesktopEntry::by_id(app_id)
         .ok_or_else(|| launch_error("The selected app is no longer available."))?;
     let command = entry.command_for(path);
     let Some((program, args)) = command.split_first() else {

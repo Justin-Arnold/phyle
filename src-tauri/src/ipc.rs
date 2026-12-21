@@ -74,6 +74,7 @@ pub fn builder() -> Builder<Wry> {
             api::network::network_connect_address,
             api::launch::launch_default,
             api::launch::launch_choices,
+            api::launch::launch_icon,
             api::launch::launch_with,
             api::launch::launch_reset_default,
             api::launch::launch_editor,
