@@ -45,6 +45,7 @@ const WORDS: Record<RemoteStatus, string> = {
 
 <template>
   <SidebarSection
+    section-id="remotes"
     title="Remote Storage"
     action-icon="plus"
     action-label="Connect to server"

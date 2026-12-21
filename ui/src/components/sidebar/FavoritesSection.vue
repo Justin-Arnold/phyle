@@ -3,15 +3,15 @@ import { computed, onBeforeUnmount, shallowRef } from 'vue';
 import type { Bookmark_Serialize } from '@/api/bindings';
 import { activeDrag, holdTextSelection } from '@/interaction/drag';
 import { passedDragThreshold } from '@/model/drop';
-import { entryIcon, ICONS, placeIcon } from '@/model/icons';
+import { entryIcon, placeIcon } from '@/model/icons';
 import { fullLocation, nameOf } from '@/model/paths';
 import { tagText } from '@/model/tags';
-import { useLibrary } from '@/stores/library';
+import { DEFAULT_GROUP_ID, useLibrary } from '@/stores/library';
 import { usePane } from '@/stores/pane';
 import { useWorkspace } from '@/stores/workspace';
 import { useSettings } from '@/stores/settings';
 import { openFavorite } from './openFavorite';
-import IconButton from '../IconButton.vue';
+import SidebarSection from './SidebarSection.vue';
 import SidebarRow from './SidebarRow.vue';
 
 const library = useLibrary();
@@ -124,38 +124,19 @@ function markerAt(groupId: string, beforeId: string | null): boolean {
     @pointerup="onPointerUp"
     @pointercancel="reorder = null"
   >
-    <section
-      v-for="({ group, favorites }, position) in library.grouped"
+    <SidebarSection
+      v-for="{ group, favorites } in library.grouped"
       :key="group.id"
-      class="group/section flex flex-col gap-px rounded-sm"
-      :class="dropGroup === group.id ? 'bg-bg-subtle outline-2 -outline-offset-2 outline-accent' : ''"
-      :aria-label="group.name"
+      :title="group.name"
+      :section-id="'group:' + group.id"
+      :group-id="group.id"
+      :action-icon="group.id === DEFAULT_GROUP_ID ? 'plus' : undefined"
+      action-label="New group"
+      :class="dropGroup === group.id ? 'rounded-sm bg-bg-subtle outline-2 -outline-offset-2 outline-accent' : ''"
       :data-favorite-group="group.id"
       :data-group-name="group.name"
+      @action="library.addGroup()"
     >
-      <header
-        class="flex h-7 items-center pl-2 text-xs font-medium text-fg-faint"
-        data-sidebar-item="group"
-        :data-item-id="group.id"
-      >
-        <h2
-          class="min-w-0 flex-1 truncate"
-          tabindex="0"
-        >
-          {{ group.name }}
-        </h2>
-        <span
-          v-if="position === 0"
-          class="opacity-0 group-focus-within/section:opacity-100 group-hover/section:opacity-100"
-        >
-          <IconButton
-            :icon="ICONS.plus"
-            label="New group"
-            small
-            @press="library.addGroup()"
-          />
-        </span>
-      </header>
       <template
         v-for="favorite in favorites"
         :key="favorite.id"
@@ -193,6 +174,6 @@ function markerAt(groupId: string, beforeId: string | null): boolean {
       >
         Drop files and folders here
       </p>
-    </section>
+    </SidebarSection>
   </div>
 </template>

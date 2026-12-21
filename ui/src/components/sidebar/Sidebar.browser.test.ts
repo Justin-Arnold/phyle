@@ -122,6 +122,54 @@ afterEach(() => {
   backend.uninstall();
 });
 
+describe('collapsible sections', () => {
+  const heading = (id: string) => sidebar()?.querySelector<HTMLButtonElement>(`[data-section="${id}"] h2 button`);
+
+  it('folds groups independently, keeps the heading reachable and saves the default layout', async () => {
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    await useLibrary().load();
+    const favorites = heading('group:favorites')!;
+    favorites.focus();
+    await userEvent.keyboard('{Enter}');
+    await expect.poll(() => favorites.getAttribute('aria-expanded')).toBe('false');
+    expect(row('Favorites', 'docs')).toBeNull();
+    expect(heading('group:work')?.getAttribute('aria-expanded')).toBe('true');
+    expect(heading('locations')?.getAttribute('aria-expanded')).toBe('true');
+    await useSession().flush();
+    expect(backend.callsOf('prefs_save').filter((c) => c.key === 'ui:session').at(-1)?.value)
+      .toMatchObject({ layout: { collapsedSections: ['group:favorites'] } });
+    await userEvent.keyboard(' ');
+    await expect.poll(() => row('Favorites', 'docs')).not.toBeNull();
+  });
+
+  it('keeps temporary pane changes separate from the last workspace and the default sidebar', async () => {
+    const session = useSession();
+    useSettings().update({ features: { ...useSettings().settings.features, workspaces: true } });
+    heading('locations')?.click();
+    const create = session.saveWorkspace();
+    await expect.poll(dialogField).not.toBeNull();
+    await userEvent.keyboard('{Enter}');
+    await create;
+    const id = session.lastWorkspace!;
+    const saved = session.workspaces[0]?.panes;
+    await usePane('left').open(HOME + '/music');
+    await expect.poll(() => session.activeWorkspace).toBeNull();
+    heading('remotes')?.click();
+    await nextTick();
+    await session.flush();
+    expect(session.workspaces[0]?.panes).toEqual(saved);
+    const state = backend.callsOf('prefs_save').filter((c) => c.key === 'ui:session').at(-1)?.value;
+    expect(state).toMatchObject({ lastWorkspace: id, activeWorkspace: null,
+      layout: { collapsedSections: ['locations'] },
+      workspaces: [{ id, collapsedSections: ['locations', 'remotes'] }] });
+    useSettings().update({ features: { ...useSettings().settings.features, workspaces: false } });
+    expect(session.collapsedSections).toEqual(['locations']);
+    useSettings().update({ features: { ...useSettings().settings.features, workspaces: true } });
+    session.applyWorkspace(id);
+    expect(session.collapsedSections).toEqual(['locations', 'remotes']);
+  });
+});
+
 describe('icons and actions', () => {
   it('marks each place with an icon by where it is, tinted by its tag, and the current one in the accent', async () => {
     await expect.poll(() => rowIcon('Favorites', 'docs')).not.toBeNull();

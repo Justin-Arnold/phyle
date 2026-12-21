@@ -22,6 +22,7 @@ const empty = computed(() => {
 <template>
   <SidebarSection
     v-if="network.status !== 'off'"
+    section-id="network"
     title="Network"
   >
     <p

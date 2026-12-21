@@ -256,7 +256,10 @@ async function run(action: string, chosen: MenuTarget): Promise<void> {
           @contextmenu.capture="onContextMenu"
           @keydown="onKeydown"
         >
-          <SidebarSection title="Locations">
+          <SidebarSection
+            title="Locations"
+            section-id="locations"
+          >
             <SidebarRow
               kind="location"
               item-id="/"
