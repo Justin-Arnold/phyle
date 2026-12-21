@@ -195,7 +195,7 @@ pub fn open_in_app(path: &Path, app_id: &str) -> Result<()> {
 
     let entry = DesktopEntry::by_id(app_id)
         .ok_or_else(|| launch_error("The selected app is no longer available."))?;
-    let command = entry.command_for(path);
+    let command = entry.command_for(&[path]);
     let Some((program, args)) = command.split_first() else {
         return Err(Error::new(
             ErrorKind::Launch,
