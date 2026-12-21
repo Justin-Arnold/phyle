@@ -21,7 +21,7 @@ import { SYNTHETIC_ROOT } from '@/sources';
 import { useNotices } from '@/stores/notices';
 import { useLaunching } from '@/stores/launching';
 import type { FavoriteChange } from '@/api/bindings';
-import { useLibrary } from '@/stores/library';
+import { useLibrary, type ListedItem } from '@/stores/library';
 import { useArchives } from '@/stores/archives';
 import { useBatchRename } from '@/stores/batchRename';
 import { usePermissions } from '@/stores/permissions';
@@ -554,11 +554,25 @@ const menuKind = ref<'entry' | 'background' | 'column'>('entry');
 const menuFolder = ref<string | null>(null);
 const newItems = computed(() => menuFolder.value ? creationKinds(menuFolder.value) : []);
 /** The command picked in the menu, run once the menu has closed. */
-const favoriteChange = computed(() => library.menuChange(
-  menuKind.value === 'entry' ? selectedEntries.value : [{ path: pane.location, kind: 'directory' }],
-  workspace.home,
-));
-let afterMenu: string | FavoriteChange | null = null;
+const shortcutEntries = computed<readonly ListedItem[]>(() => menuKind.value === 'entry'
+  ? selectedEntries.value
+  : [{ path: menuFolder.value ?? pane.location, kind: 'directory' }]);
+const favoriteChange = computed(() => library.menuChange(shortcutEntries.value, workspace.home));
+let afterMenu: string | FavoriteChange | (() => Promise<void>) | null = null;
+
+function pickCommand(id: string): void {
+  if (id.startsWith('add-to:')) {
+    const items = shortcutEntries.value;
+    afterMenu = async () => {
+      const group = id.slice('add-to:'.length) || await library.addGroup();
+      if (group) {
+        await library.dropFavorites(items, group);
+      }
+    };
+    return;
+  }
+  afterMenu = id === 'favorite' ? favoriteChange.value : id;
+}
 
 function onContextMenu(event: MouseEvent): void {
   const target = event.target instanceof Element ? event.target : null;
@@ -593,6 +607,10 @@ function onMenuCloseAutoFocus(event: Event): void {
   afterMenu = null;
   requestAnimationFrame(() => {
     scroller.value?.focus({ preventScroll: true });
+    if (typeof id === 'function') {
+      void id();
+      return;
+    }
     if (id && typeof id !== 'string') {
       void library.changeFavorites(id);
       return;
@@ -825,7 +843,8 @@ onBeforeUnmount(() => {
       :entry="menuKind === 'entry' ? pane.focused : null"
       :entries="menuKind === 'entry' ? selectedEntries : []"
       :favorite-action="favoriteChange?.action"
-      @run="(id: string) => (afterMenu = id === 'favorite' ? favoriteChange : id)"
+      :shortcut-paths="shortcutEntries.map((each) => each.path)"
+      @run="pickCommand"
       @close-auto-focus="onMenuCloseAutoFocus"
     />
   </ContextMenuRoot>

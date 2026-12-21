@@ -500,6 +500,58 @@ describe('file and folder favourites', () => {
   const file = () => document.querySelector<HTMLElement>(`[data-pane=left] [data-path="${todo}"]`);
   const star = (label: string) => menu()?.querySelector<HTMLElement>(`[aria-label="${label}"]`);
 
+  it('adds only missing shortcuts to a closed group and disables a complete destination', async () => {
+    const docs = HOME + '/docs';
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    backend.favorite('~/docs', 'work');
+    await useLibrary().load();
+    useSession().setCollapsed(['group:work'], true);
+    usePane('left').select((sel) => ({ ...sel, picked: new Set([docs, todo]) }));
+    await nextTick();
+    const destinations = async () => {
+      openMenu(file());
+      await expect.poll(() => menuItem('Add to group')).not.toBeNull();
+      menuItem('Add to group')?.click();
+      await expect.poll(() => menuItem('Work')).not.toBeNull();
+      expect(menuItem('Favorites')).toBeNull();
+    };
+    await destinations();
+    menuItem('Work')?.click();
+    await expect.poll(() => backend.favoriteNames('work')).toEqual(['docs', 'todo.txt']);
+    expect(backend.favoriteNames()).toEqual(['docs', 'music', 'notes']);
+    expect(useSession().collapsedSections).toContain('group:work');
+    expect(useNotices().current?.text).toContain('Work');
+    await destinations();
+    expect(menuItem('Work')?.getAttribute('aria-disabled')).toBe('true');
+    expect(menuItem('Work')?.textContent).toContain('✓');
+    menuItem('New group')?.click();
+    await expect.poll(dialogField).not.toBeNull();
+    await userEvent.keyboard('{Control>}a{/Control}wOrK{Enter}');
+    await expect.poll(() => dialogField()?.getAttribute('aria-invalid')).toBe('true');
+    expect(backend.callsOf('favorites_change')).toHaveLength(1);
+    await userEvent.keyboard('{Control>}a{/Control}Personal{Enter}');
+    await expect.poll(() => backend.favoriteNames(backend.groups.at(-1)!.id)).toEqual(['docs', 'todo.txt']);
+    expect(backend.groups.at(-1)?.name).toBe('Personal');
+  });
+
+  it('copies a sidebar shortcut and removes just its custom group entry', async () => {
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    await useLibrary().load();
+    openMenu(rowButton('Favorites', 'docs'));
+    await expect.poll(() => menuItem('Add to group')).not.toBeNull();
+    expect(menuItem('Remove from Favorites')).not.toBeNull();
+    menuItem('Add to group')?.click();
+    await expect.poll(() => menuItem('Work')).not.toBeNull();
+    menuItem('Work')?.click();
+    await expect.poll(() => rowButton('Work', 'docs')).not.toBeNull();
+    openMenu(rowButton('Work', 'docs'));
+    await expect.poll(() => menuItem('Remove from group')).not.toBeNull();
+    menuItem('Remove from group')?.click();
+    await expect.poll(() => backend.favoriteNames('work')).toEqual([]);
+    expect(backend.favoriteNames()).toContain('docs');
+    expect(backend.has(HOME + '/docs')).toBe(true);
+  });
+
   it('adds only missing items, then removes the selection from Favorites alone', async () => {
     const pane = usePane('left');
     const docs = `${HOME}/docs`;

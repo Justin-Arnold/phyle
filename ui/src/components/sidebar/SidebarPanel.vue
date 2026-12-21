@@ -248,18 +248,17 @@ async function run(action: string, chosen: MenuTarget): Promise<void> {
       return network.connect(chosen.id, action === 'connect-smb' ? 'smb' : 'sftp');
     case 'copy-address':
       return network.copyAddress(chosen.id);
-    case 'move-to-new': {
-      const groupId = await library.addGroup();
-      if (groupId) {
-        await library.moveFavorite(chosen.id, groupId, 0);
-      }
-      return;
-    }
   }
-  if (action.startsWith('move-to:')) {
-    const groupId = action.slice('move-to:'.length);
-    const count = library.favorites.filter((favorite) => favorite.groupId === groupId).length;
-    await library.moveFavorite(chosen.id, groupId, count);
+  if (action.startsWith('move-to:') || action.startsWith('add-to:')) {
+    const groupId = action.slice(action.indexOf(':') + 1) || await library.addGroup();
+    if (groupId) {
+      const count = library.favorites.filter((favorite) => favorite.groupId === groupId).length;
+      if (action.startsWith('add-to:')) {
+        await library.copyFavorite(chosen.id, groupId, count);
+      } else {
+        await library.moveFavorite(chosen.id, groupId, count);
+      }
+    }
   }
 }
 </script>

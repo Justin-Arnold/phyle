@@ -5,10 +5,8 @@ import {
   ContextMenuItem,
   ContextMenuPortal,
   ContextMenuSeparator,
-  ContextMenuSub,
-  ContextMenuSubContent,
-  ContextMenuSubTrigger,
 } from 'reka-ui/vapor';
+import ShortcutGroupMenu from '../ShortcutGroupMenu.vue';
 import { DEFAULT_GROUP_ID, useLibrary } from '@/stores/library';
 import { useSession } from '@/stores/session';
 import { useWorkspace } from '@/stores/workspace';
@@ -145,15 +143,9 @@ const groups = computed<Item[][]>(() => {
   return [...rows.slice(0, 1), create, ...rows.slice(1)];
 });
 
-/** For a favourite: the groups it can move to. */
-const otherGroups = computed(() => {
-  const target = props.target;
-  if (target?.kind !== 'favorite') {
-    return [];
-  }
-  const own = library.favorites.find((favorite) => favorite.id === target.id)?.groupId;
-  return library.grouped.map((each) => each.group).filter((group) => group.id !== own);
-});
+const shortcut = computed(() => props.target?.kind === 'favorite'
+  ? library.favorites.find((favorite) => favorite.id === props.target?.id)
+  : undefined);
 
 const item = 'flex h-7 items-center rounded-sm px-2 outline-none data-highlighted:bg-selection data-disabled:opacity-50';
 const content =
@@ -183,33 +175,17 @@ const content =
         >
           {{ each.label }}
         </ContextMenuItem>
-        <ContextMenuSub v-if="group[0]?.action === 'copy-path' && target?.kind === 'favorite'">
-          <ContextMenuSubTrigger :class="[item, 'justify-between gap-6']">
-            Move to group <span aria-hidden="true">›</span>
-          </ContextMenuSubTrigger>
-          <ContextMenuPortal>
-            <ContextMenuSubContent :class="content">
-              <ContextMenuItem
-                v-for="other in otherGroups"
-                :key="other.id"
-                :class="item"
-                @select="emit('run', `move-to:${other.id}`)"
-              >
-                {{ other.name }}
-              </ContextMenuItem>
-              <ContextMenuSeparator
-                v-if="otherGroups.length > 0"
-                class="my-1 h-px bg-line"
-              />
-              <ContextMenuItem
-                :class="item"
-                @select="emit('run', 'move-to-new')"
-              >
-                New group…
-              </ContextMenuItem>
-            </ContextMenuSubContent>
-          </ContextMenuPortal>
-        </ContextMenuSub>
+        <template v-if="group[0]?.action === 'copy-path' && shortcut">
+          <ShortcutGroupMenu
+            :paths="[shortcut.path]"
+            @pick="(id: string | null) => emit('run', 'add-to:' + (id ?? ''))"
+          />
+          <ShortcutGroupMenu
+            :paths="[shortcut.path]"
+            :move-from="shortcut.groupId"
+            @pick="(id: string | null) => emit('run', 'move-to:' + (id ?? ''))"
+          />
+        </template>
       </template>
     </ContextMenuContent>
   </ContextMenuPortal>

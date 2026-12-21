@@ -17,6 +17,7 @@ import { archiveRoot, canExtract } from '@/model/archives';
 import { toolsFor } from '@/model/customTools';
 import { parseLocation } from '@/model/paths';
 import { ICONS } from '@/model/icons';
+import ShortcutGroupMenu from './ShortcutGroupMenu.vue';
 import LucideIcon from './LucideIcon.vue';
 import { TAG_COLORS, tagFill } from '@/model/tags';
 import type { CreateKind } from '@/stores/creation';
@@ -30,11 +31,14 @@ const props = defineProps<{
   entry: Entry | null;
   /** The selected items, which the custom tools must fit. */
   entries: readonly Entry[];
+  shortcutPaths: readonly string[];
   favoriteAction?: 'add' | 'remove';
 }>();
 const emit = defineEmits<{ run: [command: string]; closeAutoFocus: [event: Event] }>();
 
 const favoriteLabel = computed(() => props.favoriteAction === 'remove' ? 'Remove from Favorites' : 'Add to Favorites');
+const showGroups = computed(() => props.favoriteAction && props.kind !== 'column'
+  && 'add to group'.includes(query.value.trim().toLowerCase()));
 const settings = useSettings();
 const query = ref('');
 const filterField = useTemplateRef<HTMLInputElement>('filter');
@@ -194,8 +198,18 @@ const item =
           >{{ each.keys }}</kbd>
         </ContextMenuItem>
       </template>
+      <template v-if="showGroups">
+        <ContextMenuSeparator
+          v-if="groups.length"
+          class="my-1 h-px bg-line"
+        />
+        <ShortcutGroupMenu
+          :paths="shortcutPaths"
+          @pick="(id: string | null) => emit('run', 'add-to:' + (id ?? ''))"
+        />
+      </template>
       <p
-        v-if="groups.length === 0"
+        v-if="!showGroups && groups.length === 0"
         class="px-2 py-1 text-fg-faint"
       >
         Nothing matches
