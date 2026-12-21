@@ -142,6 +142,87 @@ describe('collapsible sections', () => {
     await expect.poll(() => row('Favorites', 'docs')).not.toBeNull();
   });
 
+  it('opens a heading menu from the keyboard and restores focus without toggling on Escape', async () => {
+    const locations = heading('locations')!;
+    locations.focus();
+    await userEvent.keyboard('{Shift>}{F10}{/Shift}');
+    await expect.poll(() => menuItem('Collapse')).not.toBeNull();
+    expect(menu()?.querySelectorAll('[role=menuitem]')).toHaveLength(1);
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(() => document.activeElement).toBe(locations);
+    expect(locations.getAttribute('aria-expanded')).toBe('true');
+    openMenu(locations);
+    await expect.poll(() => menuItem('Collapse')).not.toBeNull();
+    menuItem('Collapse')?.click();
+    await expect.poll(() => locations.getAttribute('aria-expanded')).toBe('false');
+    openMenu(locations);
+    await expect.poll(() => menuItem('Expand')).not.toBeNull();
+  });
+
+  it('offers section actions and general commands on the sidebar background', async () => {
+    openMenu(heading('remotes'));
+    await expect.poll(() => menuItem('Connect to server')).not.toBeNull();
+    expect(menuItem('New group')).toBeNull();
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(menu).toBeNull();
+    openMenu(heading('recent'));
+    await expect.poll(() => menuItem('Clear recent folders')).not.toBeNull();
+    menuItem('Clear recent folders')?.click();
+    await expect.poll(() => heading('recent')).toBeNull();
+    openMenu(sidebar());
+    await expect.poll(() => menuItem('Collapse all')).not.toBeNull();
+    expect(menuItem('New group')).not.toBeNull();
+    expect(menuItem('Connect to server')).not.toBeNull();
+    menuItem('Collapse all')?.click();
+    await expect.poll(() => sidebar()?.querySelectorAll('h2 button[aria-expanded=true]').length).toBe(0);
+    openMenu(sidebar());
+    await expect.poll(() => menuItem('Expand all')).not.toBeNull();
+    menuItem('Expand all')?.click();
+    await expect.poll(() => useSession().collapsedSections).toEqual([]);
+    openMenu(sidebar());
+    await expect.poll(() => menuItem('Add current folder')).not.toBeNull();
+    menuItem('Add current folder')?.click();
+    await expect.poll(() => useLibrary().favoriteAt(HOME, HOME)).not.toBeNull();
+  });
+
+  it('adds the captured folder to a closed group and validates names without losing identity', async () => {
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    await useLibrary().load();
+    const work = heading('group:work')!;
+    work.click();
+    await nextTick();
+    openMenu(work);
+    await expect.poll(() => menuItem('Add current folder')).not.toBeNull();
+    await usePane('left').open(HOME + '/docs');
+    menuItem('Add current folder')?.click();
+    await expect.poll(() => useLibrary().shortcutAt('work', HOME, HOME)).not.toBeNull();
+    expect(work.getAttribute('aria-expanded')).toBe('false');
+    expect(useLibrary().favoriteAt(HOME, HOME)).toBeNull();
+    openMenu(work);
+    await expect.poll(() => menuItem('Rename group')).not.toBeNull();
+    menuItem('Rename group')?.click();
+    await expect.poll(dialogField).not.toBeNull();
+    await userEvent.keyboard('{Control>}a{/Control} favorites {Enter}');
+    await expect.poll(() => dialogField()?.getAttribute('aria-invalid')).toBe('true');
+    expect(backend.callsOf('group_rename')).toHaveLength(0);
+    await userEvent.keyboard('{Control>}a{/Control} WORK {Enter}');
+    await expect.poll(() => heading('group:work')?.textContent).toContain('WORK');
+    expect(work.getAttribute('aria-expanded')).toBe('false');
+    openMenu(heading('group:favorites'));
+    await expect.poll(() => menuItem('New group')).not.toBeNull();
+    expect(menuItem('Rename group')).toBeNull();
+    expect(menuItem('Remove group')).toBeNull();
+    menuItem('New group')?.click();
+    await expect.poll(dialogField).not.toBeNull();
+    await userEvent.keyboard('{Control>}a{/Control}work{Enter}');
+    await expect.poll(() => dialogField()?.getAttribute('aria-invalid')).toBe('true');
+    await userEvent.keyboard('{Control>}a{/Control} {Enter}');
+    await expect.poll(() => dialog()?.textContent).toContain('Enter a group name');
+    await userEvent.keyboard('{Escape}');
+    expect(backend.callsOf('group_add')).toHaveLength(0);
+    expect(backend.groups.map((group) => group.name)).toEqual(['Favorites', 'WORK']);
+  });
+
   it('keeps temporary pane changes separate from the last workspace and the default sidebar', async () => {
     const session = useSession();
     useSettings().update({ features: { ...useSettings().settings.features, workspaces: true } });
@@ -353,7 +434,7 @@ describe('favourites', () => {
     openMenu(header);
     await expect.poll(() => menuItem('Remove group…')).not.toBeNull();
     menuItem('Remove group…')?.click();
-    await expect.poll(() => dialog()?.textContent ?? '').toContain('Its favourite goes with it');
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('Its shortcut goes with it');
     [...(dialog()?.querySelectorAll('button') ?? [])].find((each) => each.textContent?.includes('Remove Group'))?.click();
     await expect.poll(() => backend.groups.map((each) => each.name)).toEqual(['Favorites']);
   });
@@ -852,7 +933,7 @@ describe('remotes', () => {
     openMenu(rowButton('Remote Storage', 'NAS'));
     await expect.poll(() => menuItem('Remove remote…')).not.toBeNull();
     await userEvent.click(menuItem('Remove remote…') as HTMLElement);
-    await expect.poll(() => dialog()?.textContent ?? '').toContain('Its 1 favourite, 1 recent place and 1 tag go too.');
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('Its 1 shortcut, 1 recent place and 1 tag go too.');
     await userEvent.click(buttonIn(dialog(), 'Remove Remote') as HTMLElement);
 
     await expect.poll(() => usePane('left').location).toBe(HOME);
@@ -861,10 +942,10 @@ describe('remotes', () => {
 
   it('counts what goes with a remote in words', () => {
     expect(goingWith({ favorites: 0, recents: 0, tags: 0 })).toBe('');
-    expect(goingWith({ favorites: 1, recents: 0, tags: 0 })).toBe('Its 1 favourite goes too.');
-    expect(goingWith({ favorites: 3, recents: 0, tags: 0 })).toBe('Its 3 favourites go too.');
-    expect(goingWith({ favorites: 3, recents: 12, tags: 0 })).toBe('Its 3 favourites and 12 recent places go too.');
-    expect(goingWith({ favorites: 3, recents: 12, tags: 2 })).toBe('Its 3 favourites, 12 recent places and 2 tags go too.');
+    expect(goingWith({ favorites: 1, recents: 0, tags: 0 })).toBe('Its 1 shortcut goes too.');
+    expect(goingWith({ favorites: 3, recents: 0, tags: 0 })).toBe('Its 3 shortcuts go too.');
+    expect(goingWith({ favorites: 3, recents: 12, tags: 0 })).toBe('Its 3 shortcuts and 12 recent places go too.');
+    expect(goingWith({ favorites: 3, recents: 12, tags: 2 })).toBe('Its 3 shortcuts, 12 recent places and 2 tags go too.');
   });
 
   it('opens a remote at its login folder', async () => {

@@ -133,6 +133,12 @@ function onOpenAutoFocus(event: Event): void {
 function submit(): void {
   const current = request.value;
   if (current?.kind === 'prompt') {
+    const problem = current.validate?.(text.value);
+    if (problem) {
+      promptProblem.value = problem;
+      field.value?.focus();
+      return;
+    }
     dialogs.answer(text.value.trim() === '' ? null : text.value);
   } else if (current?.kind === 'password') {
     const typed = text.value;

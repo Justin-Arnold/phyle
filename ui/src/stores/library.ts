@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, shallowRef } from 'vue';
 import { commands, events, type Bookmark_Serialize, type BookmarkGroup, type FavoriteChange, type FavoriteItem, type Recent } from '@/api/bindings';
-import { call } from '@/api/call';
+import { call, PhyleError } from '@/api/call';
 import { inDesktopApp } from '@/api/window';
 import type { Entry } from '@/model/entry';
 import { fullLocation, nameOf, parentOf, parseLocation } from '@/model/paths';
@@ -178,23 +178,58 @@ export const useLibrary = defineStore('library', () => {
     }
   }
 
-  /** Asks for a name and makes a group; its id, or null if cancelled or refused. */
-  async function addGroup(): Promise<string | null> {
-    const name = await dialogs.prompt({ title: 'New group', confirmLabel: 'Create', value: 'New Group' });
-    if (name === null) {
-      return null;
-    }
-    try {
-      const group = await call(commands.groupAdd(name.trim()));
-      groups.value = [...groups.value, group];
-      return group.id;
-    } catch (failure) {
-      notices.failed('Couldn’t make the group', failure);
-      return null;
+  async function nameGroup(existing?: BookmarkGroup): Promise<string | null> {
+    let value = existing?.name ?? 'New Group';
+    let problem: string | undefined;
+    for (;;) {
+      const name = await dialogs.prompt({
+        title: existing ? 'Rename group' : 'New group',
+        confirmLabel: existing ? 'Rename' : 'Create',
+        value,
+        problem,
+        validate(input) {
+          const key = input.trim().toLowerCase();
+          if (!key) {
+            return 'Enter a group name.';
+          }
+          if (groups.value.some((other) => other.id !== existing?.id && other.name.trim().toLowerCase() === key)) {
+            return 'A group with this name already exists.';
+          }
+          return undefined;
+        },
+      });
+      if (name === null) {
+        return null;
+      }
+      value = name.trim();
+      try {
+        const group = await call(existing ? commands.groupRename(existing.id, value) : commands.groupAdd(value));
+        groups.value = existing
+          ? groups.value.map((other) => other.id === group.id ? group : other)
+          : [...groups.value, group];
+        return group.id;
+      } catch (failure) {
+        if (failure instanceof PhyleError && failure.code === 'invalid_input') {
+          problem = failure.message;
+          continue;
+        }
+        notices.failed('Couldn’t save the group', failure);
+        return null;
+      }
     }
   }
 
-  /** Removes a group and its favourites, after asking when it has any. */
+  function addGroup(): Promise<string | null> {
+    return nameGroup();
+  }
+
+  async function renameGroup(id: string): Promise<void> {
+    const group = groups.value.find((each) => each.id === id);
+    if (group && id !== DEFAULT_GROUP_ID) {
+      await nameGroup(group);
+    }
+  }
+
   async function removeGroup(id: string): Promise<void> {
     const group = groups.value.find((each) => each.id === id);
     if (!group || id === DEFAULT_GROUP_ID) {
@@ -204,7 +239,7 @@ export const useLibrary = defineStore('library', () => {
     if (count > 0) {
       const ok = await dialogs.confirm({
         title: `Remove the group ${quoted(group.name)}?`,
-        description: `${count === 1 ? 'Its favourite goes' : `Its ${count} favourites go`} with it. The files and folders themselves stay where they are.`,
+        description: `${count === 1 ? 'Its shortcut goes' : `Its ${count} shortcuts go`} with it. Files, folders and shortcuts in other groups stay where they are.`,
         confirmLabel: 'Remove Group',
         danger: true,
       });
@@ -284,6 +319,7 @@ export const useLibrary = defineStore('library', () => {
     moveFavorite,
     copyFavorite: (id: string, group: string, index: number) => changeFavorites({ action: 'copy', id, group, index }),
     addGroup,
+    renameGroup,
     removeGroup,
     removeRecent,
     clearRecents,

@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue';
 import { ContextMenuRoot, ContextMenuTrigger, TooltipProvider } from 'reka-ui/vapor';
 import { useDrives } from '@/stores/drives';
-import { useLibrary } from '@/stores/library';
+import { useSession } from '@/stores/session';
+import { DEFAULT_GROUP_ID, useLibrary } from '@/stores/library';
 import { addedAs, useNetwork } from '@/stores/network';
 import { fullLocation } from '@/model/paths';
 import { creationKinds, type CreateTarget } from '@/stores/creation';
@@ -36,6 +37,7 @@ withDefaults(
 const settings = useSettings();
 const drives = useDrives();
 const library = useLibrary();
+const session = useSession();
 const network = useNetwork();
 const notices = useNotices();
 const workspace = useWorkspace();
@@ -77,15 +79,12 @@ onBeforeUnmount(() => {
 
 function onContextMenu(event: MouseEvent): void {
   const row = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-sidebar-item]') : null;
-  if (!row) {
-    // Empty space in the sidebar has no menu.
-    event.preventDefault();
-    event.stopPropagation();
-    target.value = null;
-    return;
-  }
-  targetRow = row;
-  target.value = { kind: row.dataset.sidebarItem as SidebarItemKind, id: row.dataset.itemId ?? '' };
+  targetRow = row ?? event.currentTarget as HTMLElement;
+  target.value = {
+    kind: (row?.dataset.sidebarItem as SidebarItemKind | undefined) ?? 'background',
+    id: row?.dataset.itemId ?? '',
+    folder: here.value,
+  };
 }
 
 // Shift+F10 or the menu key opens the focused row's menu.
@@ -93,7 +92,7 @@ function onKeydown(event: KeyboardEvent): void {
   if (!((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu')) {
     return;
   }
-  const row = document.activeElement?.closest<HTMLElement>('[data-sidebar-item]');
+  const row = document.activeElement?.closest<HTMLElement>('[data-sidebar-item], nav');
   if (!row) {
     return;
   }
@@ -113,7 +112,8 @@ function onCloseAutoFocus(event: Event): void {
   const originalPane = usePane(workspace.activePane);
   afterMenu = null;
   requestAnimationFrame(() => {
-    row?.querySelector<HTMLElement>('button, [tabindex]')?.focus();
+    const trigger = chosen?.kind === 'background' ? row : row?.querySelector<HTMLElement>('button, [tabindex]');
+    trigger?.focus({ preventScroll: true });
     if (createIn && (action === 'new-file' || action === 'new-folder')) {
       void operations.create(originalPane, action === 'new-file' ? 'file' : 'folder', createIn);
     } else if (action && chosen) {
@@ -202,6 +202,25 @@ async function run(action: string, chosen: MenuTarget): Promise<void> {
         await drives.eject(device);
       }
       return;
+    case 'expand':
+    case 'collapse':
+      session.setCollapsed([chosen.kind === 'group' ? 'group:' + chosen.id : chosen.id], action === 'collapse');
+      return;
+    case 'expand-all':
+    case 'collapse-all':
+      session.setCollapsed([
+        'locations', 'network', 'devices', 'recent', 'remotes',
+        ...library.groups.map((group) => 'group:' + group.id),
+      ], action === 'collapse-all');
+      return;
+    case 'add-current':
+      return library.dropFavorites([{ path: chosen.folder, kind: 'directory' }], chosen.kind === 'group' ? chosen.id : DEFAULT_GROUP_ID);
+    case 'connect':
+      return useRemoteDialog().open();
+    case 'clear-recent':
+      return library.clearRecents();
+    case 'rename-group':
+      return library.renameGroup(chosen.id);
     case 'remove-favorite':
       return library.removeFavorite(chosen.id);
     case 'new-group':
@@ -252,6 +271,7 @@ async function run(action: string, chosen: MenuTarget): Promise<void> {
         <ContextMenuTrigger
           as="nav"
           aria-label="Sidebar"
+          tabindex="0"
           class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-2 py-3"
           @contextmenu.capture="onContextMenu"
           @keydown="onKeydown"

@@ -28,8 +28,8 @@ const expanded = computed(() => props.temporary || !session.collapsedSections.in
   >
     <header
       class="flex h-7 items-center text-xs font-medium text-fg-faint"
-      :data-sidebar-item="groupId ? 'group' : undefined"
-      :data-item-id="groupId"
+      :data-sidebar-item="groupId ? 'group' : 'section'"
+      :data-item-id="groupId ?? sectionId"
     >
       <h2 class="min-w-0 flex-1">
         <button

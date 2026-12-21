@@ -10,6 +10,9 @@ import {
   ContextMenuSubTrigger,
 } from 'reka-ui/vapor';
 import { DEFAULT_GROUP_ID, useLibrary } from '@/stores/library';
+import { useSession } from '@/stores/session';
+import { useWorkspace } from '@/stores/workspace';
+import { canChange } from '@/stores/operations';
 import { useDrives } from '@/stores/drives';
 import { addedAs, useNetwork } from '@/stores/network';
 import type { CreateKind } from '@/stores/creation';
@@ -19,12 +22,15 @@ const props = defineProps<{ target: MenuTarget | null; newItems: readonly Create
 const emit = defineEmits<{ run: [action: string]; closeAutoFocus: [event: Event] }>();
 
 const library = useLibrary();
+const session = useSession();
+const workspace = useWorkspace();
 const drives = useDrives();
 const network = useNetwork();
 
 interface Item {
   readonly action: string;
   readonly label: string;
+  readonly disabled?: boolean;
 }
 
 /** The menu's items for its target, in groups split by separators. */
@@ -49,20 +55,50 @@ const rowGroups = computed<Item[][]>(() => {
       }
       return [open, more].filter((group) => group.length > 0);
     }
-    case 'favorite':
-      if (library.favorites.find((item) => item.id === target.id)?.isFile) {
+    case 'background':
+    case 'group':
+    case 'section': {
+      const section = target.kind === 'group' ? 'group:' + target.id : target.id;
+      const toggle = session.collapsedSections.includes(section)
+        ? { action: 'expand', label: 'Expand' }
+        : { action: 'collapse', label: 'Collapse' };
+      const connect = { action: 'connect', label: 'Connect to server…' };
+      if (target.kind === 'section') {
+        if (target.id === 'network' || target.id === 'remotes') {
+          return [[toggle], [connect]];
+        }
+        return target.id === 'recent' ? [[toggle], [{ action: 'clear-recent', label: 'Clear recent folders' }]] : [[toggle]];
+      }
+      const id = target.kind === 'group' ? target.id : DEFAULT_GROUP_ID;
+      const add = [
+        {
+          action: 'add-current',
+          label: 'Add current folder',
+          disabled: !canChange(target.folder) || !!library.shortcutAt(id, target.folder, workspace.home),
+        },
+        { action: 'new-group', label: 'New group…' },
+      ];
+      if (target.kind === 'background') {
+        return [add, [connect], [{ action: 'expand-all', label: 'Expand all' }, { action: 'collapse-all', label: 'Collapse all' }]];
+      }
+      const sections = [[toggle], add];
+      if (id !== DEFAULT_GROUP_ID) {
+        sections.push([{ action: 'rename-group', label: 'Rename group…' }, { action: 'remove-group', label: 'Remove group…' }]);
+      }
+      return sections;
+    }
+    case 'favorite': {
+      const shortcut = library.favorites.find((item) => item.id === target.id);
+      const remove = { action: 'remove-favorite', label: shortcut?.groupId === DEFAULT_GROUP_ID ? 'Remove from Favorites' : 'Remove from group' };
+      if (shortcut?.isFile) {
         return [
           [{ action: 'show', label: 'Show in containing folder' }, { action: 'open', label: 'Open in default application' }],
           [copy],
-          [{ action: 'remove-favorite', label: 'Remove from favourites' }],
+          [remove],
         ];
       }
-      return [open, [copy], [{ action: 'remove-favorite', label: 'Remove from favourites' }]];
-    case 'group':
-      return [
-        [{ action: 'new-group', label: 'New group…' }],
-        ...(target.id === DEFAULT_GROUP_ID ? [] : [[{ action: 'remove-group', label: 'Remove group…' }]]),
-      ];
+      return [open, [copy], [remove]];
+    }
     case 'recent':
       return [open, [copy], [{ action: 'remove-recent', label: 'Remove from recent' }]];
     case 'remote': {
@@ -97,7 +133,7 @@ const rowGroups = computed<Item[][]>(() => {
   return [];
 });
 
-const groups = computed(() => {
+const groups = computed<Item[][]>(() => {
   const rows = rowGroups.value;
   if (!props.newItems.length || !rows.length) {
     return rows;
@@ -119,7 +155,7 @@ const otherGroups = computed(() => {
   return library.grouped.map((each) => each.group).filter((group) => group.id !== own);
 });
 
-const item = 'flex h-7 items-center rounded-sm px-2 outline-none data-highlighted:bg-selection';
+const item = 'flex h-7 items-center rounded-sm px-2 outline-none data-highlighted:bg-selection data-disabled:opacity-50';
 const content =
   'z-(--layer-popover) min-w-48 rounded-md border border-line bg-overlay p-1 text-sm text-fg shadow-overlay outline-none';
 </script>
@@ -141,6 +177,7 @@ const content =
         <ContextMenuItem
           v-for="each in group"
           :key="each.action"
+          :disabled="each.disabled"
           :class="item"
           @select="emit('run', each.action)"
         >
