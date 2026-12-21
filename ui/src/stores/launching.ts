@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { commands, events, type SyncReport_Serialize } from '@/api/bindings';
+import { commands, events, type AppChoices_Serialize, type SyncReport_Serialize } from '@/api/bindings';
 import { call, PhyleError } from '@/api/call';
 import { inDesktopApp } from '@/api/window';
 import { commonParent } from '@/model/customTools';
@@ -11,6 +11,11 @@ import { useJobs } from './jobs';
 import { useNotices } from './notices';
 import { canChange, useOperations } from './operations';
 import { useSettings } from './settings';
+
+export interface OpenWithPick {
+  choices: AppChoices_Serialize;
+  appId?: string;
+}
 
 const quoted = (path: string) => `“${nameOf(path) || path}”`;
 
@@ -79,23 +84,25 @@ export const useLaunching = defineStore('launching', () => {
   }
 
   /** Asks which app to open a file with, and opens it. */
-  async function openWith(entry: Pick<Entry, 'name' | 'kind' | 'path'>, options: { noDefault?: boolean } = {}): Promise<void> {
+  async function openWith(entry: Pick<Entry, 'name' | 'kind' | 'path'>, options: { noDefault?: boolean; pick?: OpenWithPick } = {}): Promise<void> {
     if (!canChange(entry.path) || entry.kind === 'directory') {
       return;
     }
     let choices;
     try {
-      choices = await call(commands.launchChoices(entry.path));
+      choices = options.pick?.choices ?? await call(commands.launchChoices(entry.path));
     } catch (failure) {
       notices.failed(`Couldn’t list the apps for ${quoted(entry.path)}`, failure);
       return;
     }
-    const reply = await dialogs.openWith({
-      name: entry.name,
-      choices,
-      canReveal: parseLocation(entry.path)?.kind === 'local',
-      noDefault: options.noDefault ?? false,
-    });
+    const reply = options.pick?.appId
+      ? { kind: 'app' as const, appId: options.pick.appId, remember: false }
+      : await dialogs.openWith({
+          name: entry.name,
+          choices,
+          canReveal: parseLocation(entry.path)?.kind === 'local',
+          noDefault: options.noDefault ?? false,
+        });
     if (reply === null) {
       return;
     }

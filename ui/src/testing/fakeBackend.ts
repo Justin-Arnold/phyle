@@ -139,6 +139,7 @@ export class FakeBackend {
   readonly hangingFolders = new Set<string>();
   /** Files no app opens, which `launch_default` refuses as the backend does. */
   noRecommendations = false;
+  extraRecommendations = 0;
   savedApp: string | null = null;
   readonly withoutApp = new Set<string>();
   /** Folders whose listing fails after sending its entries, with the error it fails with. */
@@ -670,6 +671,9 @@ export class FakeBackend {
           apps: this.noRecommendations ? [] : [
             { id: 'org.gnome.TextEditor.desktop', name: 'Text Editor', isSystemDefault: hasSystem, isRememberedDefault: this.savedApp === 'org.gnome.TextEditor.desktop' },
             { id: 'code.desktop', name: 'Visual Studio Code', isSystemDefault: false, isRememberedDefault: this.savedApp === 'code.desktop' },
+            ...Array.from({ length: this.extraRecommendations }, (_, index) => ({
+              id: `viewer-${index}.desktop`, name: `Viewer ${index + 1}`, isSystemDefault: false, isRememberedDefault: false,
+            })),
           ],
           hasSavedDefault: this.savedApp !== null,
           rememberedAppId: this.savedApp,

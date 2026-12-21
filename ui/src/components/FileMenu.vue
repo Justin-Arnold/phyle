@@ -17,6 +17,8 @@ import { archiveRoot, canExtract } from '@/model/archives';
 import { toolsFor } from '@/model/customTools';
 import { parseLocation } from '@/model/paths';
 import { ICONS } from '@/model/icons';
+import type { OpenWithPick } from '@/stores/launching';
+import OpenWithMenu from './OpenWithMenu.vue';
 import ShortcutGroupMenu from './ShortcutGroupMenu.vue';
 import LucideIcon from './LucideIcon.vue';
 import { TAG_COLORS, tagFill } from '@/model/tags';
@@ -34,7 +36,7 @@ const props = defineProps<{
   shortcutPaths: readonly string[];
   favoriteAction?: 'add' | 'remove';
 }>();
-const emit = defineEmits<{ run: [command: string]; closeAutoFocus: [event: Event] }>();
+const emit = defineEmits<{ openWith: [pick: OpenWithPick]; run: [command: string]; closeAutoFocus: [event: Event] }>();
 
 const favoriteLabel = computed(() => props.favoriteAction === 'remove' ? 'Remove from Favorites' : 'Add to Favorites');
 const showGroups = computed(() => props.favoriteAction && props.kind !== 'column'
@@ -52,7 +54,7 @@ watch(
 
 /** Shorter names for menus than the palette's, where they differ. */
 const menuTitles = computed<Record<string, string>>(() => ({
-  'entry.open-with': 'Open with…',
+  'entry.open-with': 'Open with',
   'tab.focused-folder': 'Open in new tab',
   'entry.reveal': 'Show in file manager',
   'clipboard.path': 'Copy path',
@@ -185,18 +187,27 @@ const item =
           v-if="index > 0"
           class="my-1 h-px bg-line"
         />
-        <ContextMenuItem
+        <template
           v-for="each in group"
           :key="each.id"
-          :class="item"
-          @select="emit('run', each.id)"
         >
-          <span class="flex-1">{{ each.title }}</span>
-          <kbd
-            v-if="each.keys"
-            class="font-sans text-xs text-fg-faint"
-          >{{ each.keys }}</kbd>
-        </ContextMenuItem>
+          <OpenWithMenu
+            v-if="each.id === 'entry.open-with' && entry"
+            :path="entry.path"
+            @pick="emit('openWith', $event)"
+          />
+          <ContextMenuItem
+            v-else
+            :class="item"
+            @select="emit('run', each.id)"
+          >
+            <span class="flex-1">{{ each.title }}</span>
+            <kbd
+              v-if="each.keys"
+              class="font-sans text-xs text-fg-faint"
+            >{{ each.keys }}</kbd>
+          </ContextMenuItem>
+        </template>
       </template>
       <template v-if="showGroups">
         <ContextMenuSeparator

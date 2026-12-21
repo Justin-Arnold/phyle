@@ -194,6 +194,43 @@ describe('archives', () => {
     expect(backend.started('extract')[0]).toMatchObject({ destinationDirectory: `${HOME}/photos` });
   });
 
+  it('keeps the sixth app in the chooser and reuses the filtered menu lookup', async () => {
+    backend.extraRecommendations = 4;
+    await openMenuOn(`${HOME}/report.txt`);
+    const filter = menu()?.querySelector<HTMLInputElement>('input') as HTMLInputElement;
+    await userEvent.fill(filter, 'Open with');
+    menuItem('Open with')?.click();
+    await expect.poll(() => menuItem('Viewer 3')).not.toBeNull();
+    expect(menuItem('Viewer 4')).toBeNull();
+    menuItem('Choose application…')?.click();
+    await expect.poll(() => dialog()?.textContent).toContain('Viewer 4');
+    expect(backend.callsOf('launch_choices')).toHaveLength(1);
+  });
+
+  it('leaves the full chooser available when the submenu is empty', async () => {
+    backend.noRecommendations = true;
+    await openMenuOn(`${HOME}/report.txt`);
+    menuItem('Open with')?.click();
+    await expect.poll(() => menuItem('Choose application…')).not.toBeNull();
+    expect(menuItem('Kate')).toBeNull();
+    menuItem('Choose application…')?.click();
+    await expect.poll(() => dialog()?.textContent).toContain('Show other apps');
+    expect(backend.callsOf('launch_with')).toHaveLength(0);
+  });
+
+  it('only loads the submenu when opened and launches a recommendation once', async () => {
+    await openMenuOn(`${HOME}/report.txt`);
+    expect(backend.callsOf('launch_choices')).toHaveLength(0);
+    menuItem('Open with')?.focus();
+    await userEvent.keyboard('{ArrowRight}');
+    await expect.poll(() => menuItem('Visual Studio Code')).not.toBeNull();
+    menuItem('Visual Studio Code')?.click();
+    await expect.poll(() => backend.callsOf('launch_with')).toEqual([
+      { path: `${HOME}/report.txt`, appId: 'code.desktop', remember: false },
+    ]);
+    expect(dialog()).toBeNull();
+  });
+
   it('opens a local archive as a folder on Enter and double-click, and Open with… still lists apps', async () => {
     usePane('left').focusPath(`${HOME}/bundle.zip`);
     list()?.focus();
@@ -208,7 +245,10 @@ describe('archives', () => {
 
     await usePane('left').open(HOME);
     await openMenuOn(`${HOME}/bundle.zip`);
-    menuItem('Open with…')?.click();
+    menuItem('Open with')?.click();
+    await expect.poll(() => menuItem('Choose application…')).not.toBeNull();
+    menuItem('Choose application…')?.click();
+    await expect.poll(() => dialog()?.textContent).toContain('bundle.zip');
     await expect.poll(() => backend.callsOf('launch_choices')).toEqual([{ path: `${HOME}/bundle.zip` }]);
   });
 

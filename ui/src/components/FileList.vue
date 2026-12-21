@@ -19,7 +19,7 @@ import { gridLayout, gridScrollToReveal, gridWindow, listWindow, scrollToReveal 
 import { parentOf } from '@/model/paths';
 import { SYNTHETIC_ROOT } from '@/sources';
 import { useNotices } from '@/stores/notices';
-import { useLaunching } from '@/stores/launching';
+import { type OpenWithPick, useLaunching } from '@/stores/launching';
 import type { FavoriteChange } from '@/api/bindings';
 import { useLibrary, type ListedItem } from '@/stores/library';
 import { useArchives } from '@/stores/archives';
@@ -560,6 +560,13 @@ const shortcutEntries = computed<readonly ListedItem[]>(() => menuKind.value ===
 const favoriteChange = computed(() => library.menuChange(shortcutEntries.value, workspace.home));
 let afterMenu: string | FavoriteChange | (() => Promise<void>) | null = null;
 
+function pickApp(pick: OpenWithPick): void {
+  const entry = pane.focused;
+  if (entry) {
+    afterMenu = () => launching.openWith(entry, { pick });
+  }
+}
+
 function pickCommand(id: string): void {
   if (id.startsWith('add-to:')) {
     const items = shortcutEntries.value;
@@ -845,6 +852,7 @@ onBeforeUnmount(() => {
       :favorite-action="favoriteChange?.action"
       :shortcut-paths="shortcutEntries.map((each) => each.path)"
       @run="pickCommand"
+      @open-with="pickApp"
       @close-auto-focus="onMenuCloseAutoFocus"
     />
   </ContextMenuRoot>
