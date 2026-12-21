@@ -178,35 +178,35 @@ export const useLibrary = defineStore('library', () => {
     }
   }
 
-  async function nameGroup(existing?: BookmarkGroup): Promise<string | null> {
-    let value = existing?.name ?? 'New Group';
+  function groupNameProblem(name: string, except?: string): string | undefined {
+    const key = name.trim().toLowerCase();
+    if (!key) {
+      return 'Enter a group name.';
+    }
+    if (groups.value.some((other) => other.id !== except && other.name.trim().toLowerCase() === key)) {
+      return 'A group with this name already exists.';
+    }
+    return undefined;
+  }
+
+  async function addGroup(): Promise<string | null> {
+    let value = 'New Group';
     let problem: string | undefined;
     for (;;) {
       const name = await dialogs.prompt({
-        title: existing ? 'Rename group' : 'New group',
-        confirmLabel: existing ? 'Rename' : 'Create',
+        title: 'New group',
+        confirmLabel: 'Create',
         value,
         problem,
-        validate(input) {
-          const key = input.trim().toLowerCase();
-          if (!key) {
-            return 'Enter a group name.';
-          }
-          if (groups.value.some((other) => other.id !== existing?.id && other.name.trim().toLowerCase() === key)) {
-            return 'A group with this name already exists.';
-          }
-          return undefined;
-        },
+        validate: groupNameProblem,
       });
       if (name === null) {
         return null;
       }
       value = name.trim();
       try {
-        const group = await call(existing ? commands.groupRename(existing.id, value) : commands.groupAdd(value));
-        groups.value = existing
-          ? groups.value.map((other) => other.id === group.id ? group : other)
-          : [...groups.value, group];
+        const group = await call(commands.groupAdd(value));
+        groups.value = [...groups.value, group];
         return group.id;
       } catch (failure) {
         if (failure instanceof PhyleError && failure.code === 'invalid_input') {
@@ -219,14 +219,12 @@ export const useLibrary = defineStore('library', () => {
     }
   }
 
-  function addGroup(): Promise<string | null> {
-    return nameGroup();
-  }
-
-  async function renameGroup(id: string): Promise<void> {
-    const group = groups.value.find((each) => each.id === id);
-    if (group && id !== DEFAULT_GROUP_ID) {
-      await nameGroup(group);
+  async function renameGroup(id: string, name: string): Promise<void> {
+    try {
+      const group = await call(commands.groupRename(id, name));
+      groups.value = groups.value.map((other) => other.id === id ? group : other);
+    } catch (failure) {
+      notices.failed('Couldn’t rename the group', failure);
     }
   }
 
@@ -319,6 +317,7 @@ export const useLibrary = defineStore('library', () => {
     moveFavorite,
     copyFavorite: (id: string, group: string, index: number) => changeFavorites({ action: 'copy', id, group, index }),
     addGroup,
+    groupNameProblem,
     renameGroup,
     removeGroup,
     removeRecent,

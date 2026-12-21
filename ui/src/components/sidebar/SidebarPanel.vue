@@ -46,6 +46,8 @@ const right = usePane('right');
 const here = computed(() => usePane(workspace.activePane).location);
 
 const target = shallowRef<MenuTarget | null>(null);
+const editing = shallowRef<Pick<MenuTarget, 'kind' | 'id'> | null>(null);
+watch(() => session.sidebarWorkspace?.id, () => { editing.value = null; });
 /** The row the menu was opened on, which gets focus back when it closes. */
 let targetRow: HTMLElement | null = null;
 /** The action picked in the menu, run once it has closed so a dialog it opens keeps focus. */
@@ -77,6 +79,9 @@ onBeforeUnmount(() => {
 });
 
 function onContextMenu(event: MouseEvent): void {
+  if (event.target instanceof HTMLInputElement) {
+    return;
+  }
   const row = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-sidebar-item]') : null;
   targetRow = row ?? event.currentTarget as HTMLElement;
   target.value = {
@@ -86,13 +91,24 @@ function onContextMenu(event: MouseEvent): void {
   };
 }
 
-// Shift+F10 or the menu key opens the focused row's menu.
+// The pane's F2 bindings remain in the pane. Only rename the focused row.
 function onKeydown(event: KeyboardEvent): void {
-  if (!((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu')) {
+  if (event.defaultPrevented || event.isComposing || event.target instanceof HTMLInputElement) {
     return;
   }
   const row = document.activeElement?.closest<HTMLElement>('[data-sidebar-item], nav');
   if (!row) {
+    return;
+  }
+  if (event.key === 'F2' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    const { sidebarItem, itemId } = row.dataset;
+    if (sidebarItem === 'group' && itemId && itemId !== DEFAULT_GROUP_ID) {
+      event.preventDefault();
+      editing.value = { kind: sidebarItem, id: itemId };
+    }
+    return;
+  }
+  if (!((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu')) {
     return;
   }
   event.preventDefault();
@@ -219,7 +235,8 @@ async function run(action: string, chosen: MenuTarget): Promise<void> {
     case 'clear-recent':
       return library.clearRecents();
     case 'rename-group':
-      return library.renameGroup(chosen.id);
+      editing.value = chosen;
+      return;
     case 'remove-favorite':
       return library.removeFavorite(chosen.id);
     case 'new-group':
@@ -287,7 +304,10 @@ async function run(action: string, chosen: MenuTarget): Promise<void> {
           />
           <NetworkSection />
           <DevicesSection />
-          <FavoritesSection />
+          <FavoritesSection
+            :editing="editing"
+            @finish="editing = null"
+          />
           <RecentSection />
           <RemotesSection />
         </ContextMenuTrigger>

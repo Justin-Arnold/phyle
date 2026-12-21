@@ -33,6 +33,7 @@ const fileSystem = () => sidebar()?.querySelector<HTMLElement>('[data-sidebar-it
 const sidebarFooter = () => sidebar()?.parentElement?.querySelector<HTMLElement>(':scope > footer') ?? null;
 const dialog = () => document.querySelector<HTMLElement>('[role=dialog]');
 const dialogField = () => dialog()?.querySelector<HTMLInputElement>('input') ?? null;
+const editor = () => sidebar()?.querySelector<HTMLInputElement>('input[aria-label^="Rename"]') ?? null;
 const menu = () => document.querySelector<HTMLElement>('[role=menu]');
 const strip = () => document.querySelector<HTMLElement>('footer[aria-label=Jobs]');
 
@@ -224,13 +225,20 @@ describe('collapsible sections', () => {
     openMenu(work);
     await expect.poll(() => menuItem('Rename group')).not.toBeNull();
     menuItem('Rename group')?.click();
-    await expect.poll(dialogField).not.toBeNull();
-    await userEvent.keyboard('{Control>}a{/Control} favorites {Enter}');
-    await expect.poll(() => dialogField()?.getAttribute('aria-invalid')).toBe('true');
+    await expect.poll(editor).not.toBeNull();
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(editor());
+    expect([editor()?.selectionStart, editor()?.selectionEnd]).toEqual([0, 4]);
+    await userEvent.keyboard(' favorites {Enter}');
+    await expect.poll(() => editor()?.getAttribute('aria-invalid')).toBe('true');
     expect(backend.callsOf('group_rename')).toHaveLength(0);
-    await userEvent.keyboard('{Control>}a{/Control} WORK {Enter}');
-    await expect.poll(() => heading('group:work')?.textContent).toContain('WORK');
-    expect(work.getAttribute('aria-expanded')).toBe('false');
+    await userEvent.keyboard('{Control>}a{/Control} WORK ');
+    expect(editor()?.value).toBe(' WORK ');
+    await userEvent.keyboard('{Enter}');
+    await expect.poll(() => heading('group:work')?.textContent).toBe('WORK');
+    expect(heading('group:work')?.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(heading('group:work'));
+    expect(backend.callsOf('group_rename')).toHaveLength(1);
     openMenu(heading('group:favorites'));
     await expect.poll(() => menuItem('New group')).not.toBeNull();
     expect(menuItem('Rename group')).toBeNull();
@@ -244,6 +252,61 @@ describe('collapsible sections', () => {
     await userEvent.keyboard('{Escape}');
     expect(backend.callsOf('group_add')).toHaveLength(0);
     expect(backend.groups.map((group) => group.name)).toEqual(['Favorites', 'WORK']);
+  });
+
+  it('edits only custom headers with F2 and leaves a click on another row in control', async () => {
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    await useLibrary().load();
+    heading('group:favorites')!.focus();
+    await userEvent.keyboard('{F2}');
+    expect(editor()).toBeNull();
+    heading('group:work')!.focus();
+    await userEvent.keyboard('{Alt>}{F2}{/Alt}');
+    expect(editor()).toBeNull();
+    await userEvent.keyboard('{F2}');
+    await expect.poll(editor).not.toBeNull();
+    await userEvent.keyboard('Other{Escape}');
+    expect(editor()).toBeNull();
+    expect(document.activeElement).toBe(heading('group:work'));
+    await userEvent.keyboard('{F2}');
+    await expect.poll(editor).not.toBeNull();
+    await userEvent.keyboard('  ');
+    const destination = heading('group:favorites')!;
+    destination.focus();
+    await expect.poll(editor).toBeNull();
+    expect(useNotices().current?.text).toContain('Enter a group name');
+    expect(heading('group:work')?.textContent).toContain('Work');
+    expect(backend.callsOf('group_rename')).toHaveLength(0);
+    heading('group:work')!.focus();
+    await userEvent.keyboard('{F2}');
+    await expect.poll(editor).not.toBeNull();
+    await userEvent.keyboard(' Projects ');
+    editor()!.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    await nextTick();
+    expect(editor()?.value).toBe(' Projects ');
+    await userEvent.click(destination);
+    await expect.poll(() => heading('group:work')?.textContent).toContain('Projects');
+    expect(destination.getAttribute('aria-expanded')).toBe('false');
+    expect(backend.callsOf('group_rename')).toEqual([{ id: 'work', name: 'Projects' }]);
+  });
+
+  it('keeps the rename controls inside the edit until the user saves or cancels', async () => {
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    await useLibrary().load();
+    heading('group:work')!.focus();
+    for (const label of ['Cancel rename', 'Save name']) {
+      await userEvent.keyboard('{F2}');
+      await expect.poll(editor).not.toBeNull();
+      await userEvent.keyboard('Projects');
+      await userEvent.click(sidebar()!.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!);
+      await expect.poll(editor).toBeNull();
+      expect(document.activeElement).toBe(heading('group:work'));
+      if (label === 'Cancel rename') {
+        expect(backend.callsOf('group_rename')).toHaveLength(0);
+      }
+    }
+    await expect.poll(() => heading('group:work')?.textContent).toBe('Projects');
+    expect(backend.callsOf('group_rename')).toHaveLength(1);
   });
 
   it('keeps temporary pane changes separate from the last workspace and the default sidebar', async () => {

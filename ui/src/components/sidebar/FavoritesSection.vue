@@ -14,6 +14,10 @@ import { useSettings } from '@/stores/settings';
 import { openFavorite } from './openFavorite';
 import SidebarSection from './SidebarSection.vue';
 import SidebarRow from './SidebarRow.vue';
+import type { MenuTarget } from './kinds';
+
+defineProps<{ editing: Pick<MenuTarget, 'kind' | 'id'> | null }>();
+const emit = defineEmits<{ finish: [] }>();
 
 const library = useLibrary();
 const session = useSession();
@@ -187,6 +191,7 @@ function markerAt(groupId: string, beforeId: string | null): boolean {
       :title="group.name"
       :section-id="'group:' + group.id"
       :group-id="group.id"
+      :editing="editing?.kind === 'group' && editing.id === group.id"
       :temporary="temporary === group.id"
       :action-icon="group.id === DEFAULT_GROUP_ID ? 'plus' : undefined"
       action-label="New group"
@@ -194,6 +199,7 @@ function markerAt(groupId: string, beforeId: string | null): boolean {
       :data-favorite-group="group.id"
       :data-group-name="group.name"
       @action="library.addGroup()"
+      @finish="emit('finish')"
     >
       <template
         v-for="favorite in favorites"

@@ -4,18 +4,20 @@ import { useSession } from '@/stores/session';
 import LucideIcon from '../LucideIcon.vue';
 import { ICONS, type IconName } from '@/model/icons';
 import IconButton from '../IconButton.vue';
+import SidebarNameEditor from './SidebarNameEditor.vue';
 
 const props = defineProps<{
   title: string;
   sectionId: string;
   groupId?: string;
+  editing?: boolean;
   temporary?: boolean;
   /** A small icon button beside the title, such as + or ×, shown while the section is pointed at or focused. */
   actionIcon?: IconName;
   /** What the action does, for its tooltip and its name. */
   actionLabel?: string;
 }>();
-const emit = defineEmits<{ action: [] }>();
+const emit = defineEmits<{ action: []; finish: [] }>();
 const session = useSession();
 const expanded = computed(() => props.temporary || !session.collapsedSections.includes(props.sectionId));
 </script>
@@ -32,7 +34,14 @@ const expanded = computed(() => props.temporary || !session.collapsedSections.in
       :data-item-id="groupId ?? sectionId"
     >
       <h2 class="min-w-0 flex-1">
+        <SidebarNameEditor
+          v-if="editing && groupId"
+          :item-id="groupId"
+          :name="title"
+          @finish="emit('finish')"
+        />
         <button
+          v-else
           type="button"
           class="flex h-7 w-full items-center gap-1 rounded-sm px-1 text-left hover:bg-elevated hover:text-fg focus-visible:outline-1 focus-visible:outline-accent"
           :aria-expanded="expanded"
