@@ -20,6 +20,12 @@
       "docs": "/docs/panes-and-navigation/#favourites-and-groups"
     },
     {
+      "title": "Smarter Open With",
+      "roadmap": "open-with",
+      "description": "Open one or more files of the same format with a suggested app, or search all installed apps. Choose an app once, save it for that format or reset Phyle’s choice to the system default.",
+      "docs": "/docs/transfers-and-tools/#open-with-and-edit"
+    },
+    {
       "title": "Collapsible sidebar sections and group menus",
       "roadmap": "sidebar-sections",
       "description": "Fold sections independently in each workspace. Right-click headings to manage groups, or choose Add to group on files and folders. Shortcuts saved only in custom groups stay there with an empty star. Drag shortcuts to move them or hold Ctrl to copy.",
