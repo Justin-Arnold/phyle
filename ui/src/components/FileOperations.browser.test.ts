@@ -528,6 +528,30 @@ describe('the file menu', () => {
 });
 
 describe('open with', () => {
+  it('finds other apps without expanding, restores the old list and never opens hidden choices', async () => {
+    await focusLeft(`${HOME}/notes.txt`);
+    useWorkspace().activeCommands()?.openWith();
+    const search = () => dialog()?.querySelector<HTMLInputElement>('input[type=search]');
+    await expect.poll(search).not.toBeNull();
+    await userEvent.keyboard('kaTe');
+    await expect.poll(() => search()?.value).toBe('kaTe');
+    expect(dialog()?.textContent).toContain('Kate');
+    expect(dialog()?.textContent).not.toContain('Text Editor');
+    await userEvent.fill(search()!, 'missing');
+    await userEvent.keyboard('{Enter}');
+    expect(buttonNamed('Open', dialog()!)?.disabled).toBe(true);
+    expect(backend.callsOf('launch_with')).toHaveLength(0);
+    await userEvent.clear(search()!);
+    expect(dialog()?.textContent).not.toContain('Kate');
+    await userEvent.click(buttonNamed('Show other apps', dialog()!)!);
+    await userEvent.fill(search()!, 'code');
+    await userEvent.clear(search()!);
+    expect(dialog()?.textContent).toContain('Kate');
+    await userEvent.fill(search()!, 'kate');
+    await userEvent.keyboard('{Enter}');
+    await expect.poll(() => backend.callsOf('launch_with')).toMatchObject([{ appId: 'kate.desktop', remember: false }]);
+  });
+
   it('waits for Show other apps when the file has no recommendations', async () => {
     backend.noRecommendations = true;
     await focusLeft(`${HOME}/notes.txt`);

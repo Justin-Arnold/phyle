@@ -1,5 +1,5 @@
 <script setup vapor lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 import { DialogDescription, DialogTitle, ListboxContent, ListboxItem, ListboxRoot } from 'reka-ui/vapor';
 import AppIcon from './AppIcon.vue';
 import type { OpenWithReply, OpenWithRequest } from '@/stores/dialogs';
@@ -10,6 +10,10 @@ const emit = defineEmits<{ answer: [reply: OpenWithReply | null] }>();
 const chosen = ref<string | undefined>(undefined);
 const remember = ref(false);
 const expanded = ref(false);
+const query = ref('');
+const search = useTemplateRef<HTMLInputElement>('search');
+const term = computed(() => query.value.trim().toLocaleLowerCase());
+let priorChoice: string | undefined;
 
 /** The app picked at first: the one remembered for this type, else the system's default, else the first. */
 function firstChoice(): string | undefined {
@@ -19,6 +23,7 @@ function firstChoice(): string | undefined {
 watch(
   () => props.request,
   () => {
+    query.value = '';
     expanded.value = false;
     chosen.value = firstChoice();
     const { fileType, rememberedAppId, systemDefaultAppId } = props.request.choices;
@@ -27,10 +32,35 @@ watch(
   { immediate: true },
 );
 
-const apps = computed(() => {
-  const choices = props.request.choices;
-  return expanded.value ? [...choices.apps, ...choices.otherApps] : choices.apps;
-});
+const recommendations = computed(() => props.request.choices.apps.filter(matches));
+const others = computed(() => term.value || expanded.value ? props.request.choices.otherApps.filter(matches) : []);
+const apps = computed(() => [...recommendations.value, ...others.value]);
+
+function matches(app: { name: string }): boolean {
+  return !term.value || app.name.toLocaleLowerCase().includes(term.value);
+}
+
+// Search spans both groups without changing the expansion or the previous pick.
+watch(term, (value, previous) => {
+  if (!previous) {
+    priorChoice = chosen.value;
+  }
+  chosen.value = value ? apps.value[0]?.id : priorChoice;
+}, { flush: 'sync' });
+
+function fromSearch(event: KeyboardEvent): void {
+  if (event.isComposing) {
+    return;
+  }
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    open();
+  } else if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    const list = search.value?.parentElement?.querySelector('[data-open-with-list]');
+    list?.querySelector<HTMLElement>('[role=option]')?.focus();
+  }
+}
 
 function toggleOthers(): void {
   expanded.value = !expanded.value;
@@ -46,7 +76,16 @@ function open(): void {
   }
 }
 
-// Enter picks the highlighted app and opens with it at once.
+function typeToSearch(event: KeyboardEvent): void {
+  if (event.key.length === 1 && event.key !== ' ' && !event.isComposing && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    event.preventDefault();
+    event.stopPropagation();
+    query.value += event.key;
+    search.value?.focus();
+  }
+}
+
+// Let the listbox select the highlighted app before opening it.
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Enter' && !event.isComposing) {
     void nextTick(open);
@@ -60,7 +99,7 @@ const primary =
 
 <template>
   <div>
-    <DialogTitle class="text-md font-semibold text-fg">
+    <DialogTitle class="text-md font-semibold wrap-anywhere text-fg">
       Open “{{ request.name }}” with
     </DialogTitle>
     <DialogDescription class="mt-1 text-sm text-fg-muted">
@@ -71,49 +110,70 @@ const primary =
         {{ request.choices.fileType.label || request.choices.fileType.mimeType }}
       </template>
     </DialogDescription>
+    <input
+      ref="search"
+      v-model="query"
+      data-open-with-search
+      type="search"
+      aria-label="Search apps"
+      placeholder="Search apps"
+      class="mt-3 h-8 w-full rounded-md border border-line bg-bg px-2 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent"
+      @keydown="fromSearch"
+    >
     <!-- Replace, not toggle: Enter or a click on the app already picked keeps it picked. -->
     <ListboxRoot
       v-model="chosen"
-      class="mt-3"
+      class="mt-2"
       selection-behavior="replace"
       highlight-on-hover
     >
       <ListboxContent
-        class="max-h-72 overflow-y-auto rounded-sm border border-line bg-bg p-1"
+        class="max-h-64 overflow-y-auto rounded-sm border border-line bg-bg p-1"
         aria-label="Apps"
         data-open-with-list
+        @keydown.capture="typeToSearch"
         @keydown="onKeydown"
       >
-        <ListboxItem
-          v-for="app in apps"
+        <template
+          v-for="(app, index) in apps"
           :key="app.id"
-          :value="app.id"
-          class="flex min-h-8 items-center gap-2 rounded-sm px-2 py-1 text-sm text-fg outline-none data-highlighted:bg-elevated aria-selected:bg-selection"
-          @dblclick="open"
         >
-          <AppIcon :id="app.id" />
-          <span class="min-w-0 flex-1">
-            <span class="block truncate">{{ app.name }}</span>
-          </span>
-          <span
-            v-if="app.isRememberedDefault"
-            class="shrink-0 text-xs text-fg-muted"
-          >Phyle default</span>
-          <span
-            v-else-if="app.isSystemDefault"
-            class="shrink-0 text-xs text-fg-muted"
-          >System default</span>
-        </ListboxItem>
+          <div
+            v-if="index === recommendations.length"
+            class="px-2 pt-2 pb-1 text-xs font-medium text-fg-muted"
+          >
+            Other apps
+          </div>
+          <ListboxItem
+            :value="app.id"
+            :title="app.name"
+            class="flex min-h-8 items-center gap-2 rounded-sm px-2 py-1 text-sm text-fg outline-none data-highlighted:bg-elevated aria-selected:bg-selection"
+            @dblclick="open"
+          >
+            <AppIcon :id="app.id" />
+            <span class="min-w-0 flex-1">
+              <span class="block truncate">{{ app.name }}</span>
+            </span>
+            <span
+              v-if="app.isRememberedDefault"
+              class="shrink-0 text-xs text-fg-muted"
+            >Phyle default</span>
+            <span
+              v-else-if="app.isSystemDefault"
+              class="shrink-0 text-xs text-fg-muted"
+            >System default</span>
+          </ListboxItem>
+        </template>
         <p
           v-if="apps.length === 0"
           class="px-2 py-3 text-sm text-fg-faint"
         >
-          No recommended apps found.
+          {{ term ? 'No apps match your search.' : 'No recommended apps found.' }}
         </p>
       </ListboxContent>
     </ListboxRoot>
     <button
-      v-if="request.choices.otherApps.length"
+      v-if="!term && request.choices.otherApps.length"
       type="button"
       :aria-expanded="expanded"
       class="mt-2 rounded-sm px-1 py-0.5 text-sm text-accent hover:underline focus-visible:outline-accent"

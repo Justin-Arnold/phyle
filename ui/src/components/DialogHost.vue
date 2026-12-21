@@ -107,7 +107,8 @@ function onOpenAutoFocus(event: Event): void {
     // The list of apps takes focus, on the app picked at first.
     event.preventDefault();
     const list = document.querySelector<HTMLElement>('[data-open-with-list]');
-    (list?.querySelector<HTMLElement>('[aria-selected=true]') ?? list)?.focus();
+    const selected = list?.querySelector<HTMLElement>('[aria-selected=true]');
+    (selected ?? document.querySelector<HTMLInputElement>('[data-open-with-search]'))?.focus();
     return;
   }
   if (current?.kind === 'sign-in') {
@@ -180,7 +181,7 @@ const primary =
       <DialogContent
         v-if="request"
         class="fixed top-1/2 left-1/2 z-(--layer-prompt) -translate-x-1/2 -translate-y-1/2 rounded-lg border border-line bg-overlay p-4 shadow-overlay outline-none"
-        :class="request.kind === 'conflict' ? 'w-136' : request.kind === 'open-with' || request.kind === 'host-key' ? 'w-112' : 'w-96'"
+        :class="request.kind === 'conflict' ? 'w-136' : request.kind === 'open-with' ? 'max-h-screen w-112 max-w-full overflow-y-auto' : request.kind === 'host-key' ? 'w-112' : 'w-96'"
         @open-auto-focus="onOpenAutoFocus"
       >
         <ConflictView
