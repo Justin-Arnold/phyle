@@ -37,16 +37,26 @@ fn group_shortcuts_round_trip_with_one_preferred_entry_per_path() {
     migrate::apply(&db, &[]).unwrap();
     db.execute_batch(
         "INSERT INTO bookmark_groups VALUES
-        ('a','A',2,1,1),('b','B',1,1,1),('c','C',1,1,1);
+        ('a','A',2,1,1),('b','Zulu',1,1,1),('c','beta',1,1,1);
         INSERT INTO bookmarks VALUES ('a1','a','Label','/path','custom','blue',5,6,7,1);",
     )
     .unwrap();
     migrate::upgrade(&db).unwrap();
     assert_eq!(migrate::target(&db).unwrap(), Some(3));
-    let count: i64 = db.query_row("SELECT count(*) FROM bookmarks WHERE group_id='a' AND name='Label' AND icon='custom' AND color='blue' AND position=5 AND is_file=1", [], |row| row.get(0)).unwrap();
+    let count: i64 = db
+        .query_row(
+            "SELECT count(*) FROM bookmarks WHERE group_id='a' AND name='Label'
+         AND icon='custom' AND color='blue' AND position=5 AND is_file=1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
     assert_eq!(count, 1);
     assert_eq!(migrate::PAIRS[0].losses.unwrap()(&db).unwrap(), None);
-    assert!(db.execute("INSERT INTO bookmarks SELECT 'other',group_id,name,path,icon,color,1,1,1,1 FROM bookmarks", []).is_err());
+    assert!(db.execute(
+        "INSERT INTO bookmarks SELECT 'other',group_id,name,path,icon,color,1,1,1,1 FROM bookmarks",
+        [],
+    ).is_err());
     db.execute_batch(
         "INSERT INTO bookmarks VALUES
         ('f1','favorites','F','/path','file',NULL,0,1,1,1),
@@ -64,7 +74,7 @@ fn group_shortcuts_round_trip_with_one_preferred_entry_per_path() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(kept, "b2,f1");
+    assert_eq!(kept, "c2,f1");
 }
 
 const NOTES: Pair = Pair {

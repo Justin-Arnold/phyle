@@ -17,7 +17,8 @@ WHERE id IN (
   SELECT id FROM (
     SELECT b.id, row_number() OVER (
       PARTITION BY b.path
-      ORDER BY (b.group_id = 'favorites') DESC, g.position, b.group_id, b.id
+      ORDER BY (b.group_id = 'favorites') DESC, g.position,
+               g.name COLLATE NOCASE, b.group_id, b.id
     ) AS choice
     FROM old_bookmarks b LEFT JOIN bookmark_groups g ON g.id = b.group_id
   ) WHERE choice = 1
