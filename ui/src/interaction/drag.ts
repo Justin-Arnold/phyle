@@ -56,12 +56,12 @@ export interface DragState {
   readonly mode: DropMode;
 }
 
-/** The favourites group under a point, if any; the middle of a favourite's row drops into its folder instead. */
-export function groupTargetAt(x: number, y: number): GroupTarget | null {
+/** All shortcut drops share the same insertion points. Only real files can transfer into a folder. */
+export function groupTargetAt(x: number, y: number, draggedId?: string): GroupTarget | null {
   const under = document.elementFromPoint(x, y);
   // A file favourite has no transfer target, but its centre still belongs to the row.
   const row = under?.closest<HTMLElement>('[data-favorite-id]');
-  if (row && inRowMiddle(row, y)) {
+  if (row && (draggedId ? row.dataset.favoriteId === draggedId : inRowMiddle(row, y))) {
     return null;
   }
   const element = under?.closest<HTMLElement>('[data-favorite-group]');
@@ -73,12 +73,15 @@ export function groupTargetAt(x: number, y: number): GroupTarget | null {
   if (under?.closest('header')) {
     return { id, name, index: null, beforeId: null };
   }
-  const rows = [...element.querySelectorAll<HTMLElement>('[data-favorite-id]')];
-  const before = rows.findIndex((item) => {
+  const rows = [...element.querySelectorAll<HTMLElement>('[data-favorite-id]')]
+    .filter((item) => item.dataset.favoriteId !== draggedId);
+  const aboveMiddle = (item: HTMLElement) => {
     const box = item.getBoundingClientRect();
     return y < box.top + box.height / 2;
-  });
-  return { id, name, index: before < 0 ? null : before, beforeId: rows[before]?.dataset.favoriteId ?? null };
+  };
+  // In the gap between rows the pointer is on the section itself.
+  const before = row ? rows.indexOf(row) + (aboveMiddle(row) ? 0 : 1) : rows.findIndex(aboveMiddle);
+  return { id, name, index: rows[before] ? before : null, beforeId: rows[before]?.dataset.favoriteId ?? null };
 }
 
 export const activeDrag = shallowRef<DragState | null>(null);

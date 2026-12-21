@@ -480,6 +480,11 @@ describe('favourites', () => {
     const x = box.left + 40;
     expect(groupTargetAt(x, box.top + 2)?.id).toBe('favorites');
     expect(groupTargetAt(x, box.bottom - 2)?.id).toBe('favorites');
+    const docs = row('Favorites', 'docs')!;
+    const notes = row('Favorites', 'notes')!;
+    const gap = (docs.getBoundingClientRect().bottom + box.top) / 2;
+    expect(groupTargetAt(x, gap, notes.dataset.favoriteId)).toMatchObject({ index: 1, beforeId: music?.dataset.favoriteId });
+    expect(groupTargetAt(x, gap)).toMatchObject({ index: 1, beforeId: music?.dataset.favoriteId });
     expect(groupTargetAt(x, box.top + box.height / 2)).toBeNull();
     expect(dropTargetAt(x, box.top + box.height / 2, [`${HOME}/docs`], () => HOME)?.folder).toBe(`${HOME}/music`);
   });

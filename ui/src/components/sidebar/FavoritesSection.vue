@@ -1,7 +1,7 @@
 <script setup vapor lang="ts">
 import { computed, onBeforeUnmount, shallowRef, useTemplateRef, watch } from 'vue';
 import type { Bookmark_Serialize } from '@/api/bindings';
-import { activeDrag, holdTextSelection } from '@/interaction/drag';
+import { activeDrag, groupTargetAt, holdTextSelection } from '@/interaction/drag';
 import { passedDragThreshold } from '@/model/drop';
 import { entryIcon, placeIcon } from '@/model/icons';
 import { fullLocation, nameOf } from '@/model/paths';
@@ -94,26 +94,12 @@ const dragLabel = computed(() => {
 
 /** The place under a point, counted in its group without the dragged favourite. */
 function placeAt(x: number, y: number, draggedId: string): Place | null {
-  const element = document.elementFromPoint(x, y);
-  const groupElement = element?.closest<HTMLElement>('[data-favorite-group]');
-  const groupId = groupElement?.dataset.favoriteGroup;
-  if (!groupId) {
+  const group = groupTargetAt(x, y, draggedId);
+  if (!group) {
     return null;
   }
-  const others = (library.grouped.find((each) => each.group.id === groupId)?.favorites ?? []).filter(
-    (favorite) => favorite.id !== draggedId,
-  );
-  const row = element?.closest<HTMLElement>('[data-favorite-id]');
-  const overId = row?.dataset.favoriteId;
-  if (row && overId && overId !== draggedId) {
-    const box = row.getBoundingClientRect();
-    const index = others.findIndex((favorite) => favorite.id === overId) + (y > box.top + box.height / 2 ? 1 : 0);
-    return { groupId, index, beforeId: others[index]?.id ?? null };
-  }
-  if (overId === draggedId) {
-    return null;
-  }
-  return { groupId, index: others.length, beforeId: null };
+  const index = group.index ?? library.favorites.filter((row) => row.groupId === group.id && row.id !== draggedId).length;
+  return { groupId: group.id, index, beforeId: group.beforeId };
 }
 
 function onPointerDown(event: PointerEvent, favorite: Bookmark_Serialize): void {
