@@ -258,6 +258,39 @@ const milestones: Milestone[] = [
 	{
 		slug: 'v0-8',
 		version: '0.8',
+		name: 'Performance',
+		summary: 'Find files sooner and keep browsing while Phyle copies files, scans a disk or loads thumbnails.',
+		items: [
+			{
+				id: 'benchmarks',
+				lead: 'A repeatable benchmark suite',
+				text: 'will measure speed, memory use and responsiveness. Compare results with earlier releases and other tools.',
+			},
+			{
+				id: 'scheduling',
+				text: 'Give browsing priority over background jobs and limit how much work runs at once on each hard drive, SSD or network share.',
+			},
+			{
+				id: 'search-index',
+				text: 'Search folders in parallel and update the filename index as files change. Choose how much disk space the index can use.',
+			},
+			{
+				id: 'parallel-file-operations',
+				text: 'Process files in parallel where it helps with copying, checksums, folder comparisons, sync and archives.',
+			},
+			{
+				id: 'parallel-disk-scans',
+				text: 'Speed up disk scans and checks for duplicates and similar photos, music and videos.',
+			},
+			{
+				id: 'large-folders',
+				text: 'Limit how much memory thumbnails use and keep scrolling and selection responsive in large folders.',
+			},
+		],
+	},
+	{
+		slug: 'v0-9',
+		version: '0.9',
 		name: 'For everyone',
 		summary: 'Screen-reader support, clear errors and an easy way to report bugs.',
 		items: [
@@ -274,6 +307,34 @@ const milestones: Milestone[] = [
 			{ id: 'admin-prompt', text: 'Admin actions through the desktop’s own password prompt, beside sudo.' },
 			{ id: 'settings-backup', lead: 'Settings:', text: 'reset to defaults, forget all data, and export and import.' },
 			{ id: 'welcome', text: 'A short welcome on first run, with “Make Phyle the default file manager”.' },
+		],
+	},
+	{
+		slug: 'v0-10',
+		version: '0.10',
+		name: 'Stability',
+		summary: 'Test how Phyle holds up over long sessions and how it recovers when a job goes wrong.',
+		items: [
+			{
+				id: 'endurance',
+				text: 'Run large batches for hours and check for memory leaks, open files and connections left behind.',
+			},
+			{
+				id: 'job-conflicts',
+				text: 'Check what happens when several jobs try to copy, move or change the same files at once.',
+			},
+			{
+				id: 'interruption-recovery',
+				text: 'Test recovery after a restart, a full disk, an unplugged drive or a lost network connection.',
+			},
+			{
+				id: 'data-integrity',
+				text: 'Verify file contents after transfers and retries, and check that Phyle flags incomplete work.',
+			},
+			{
+				id: 'performance-regressions',
+				text: 'Run the 0.8 benchmarks again and fix slowdowns before 1.0.',
+			},
 		],
 	},
 	{
