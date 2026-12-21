@@ -173,6 +173,15 @@ export function nameOf(path: string): string {
   }
 }
 
+/** The initial and reset label of a shortcut, without opening its target. */
+export function shortcutName(path: string, home: string): string {
+  const location = fullLocation(path, home);
+  if (path === '~' || (location !== ROOT && home && location === home)) {
+    return HOME_LABEL;
+  }
+  return nameOf(location) || path;
+}
+
 /**
  * True when `path` is `folder` or lies somewhere inside it, comparing whole
  * names, so `/a/bc` is not inside `/a/b`. An archive entry lies inside every

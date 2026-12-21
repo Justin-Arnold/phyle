@@ -665,6 +665,55 @@ describe('workspaces', () => {
 });
 
 describe('shortcut labels', () => {
+  it('resets only the selected copy of an offline remote root without contacting it', async () => {
+    const path = 'remote://nas/';
+    backend.remotes = [{ id: 'nas', name: 'Lab storage', status: 'offline' }];
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    const id = backend.favorite(path);
+    await useDrives().refresh();
+    const library = useLibrary();
+    await library.load();
+    await library.renameFavorite(id, 'Server');
+    await library.copyFavorite(id, 'work', 0);
+    const copy = library.shortcutAt('work', path, HOME)!;
+    const start = backend.calls.length;
+    rowButton('Work', 'Server')!.focus();
+    await userEvent.keyboard('{F2}');
+    await expect.poll(editor).not.toBeNull();
+    await userEvent.keyboard('Backup{Enter}');
+    await expect.poll(() => rowButton('Work', 'Backup')).not.toBeNull();
+    openMenu(rowButton('Work', 'Backup'));
+    await expect.poll(() => menuItem('Use default name')).not.toBeNull();
+    menuItem('Use default name')!.click();
+    await expect.poll(() => rowButton('Work', 'Lab storage')?.title).toBe(path);
+    expect(library.favoriteAt(path, HOME)?.name).toBe('Server');
+    expect(backend.callsOf('favorite_rename').at(-1)).toEqual({ id: copy.id, name: 'Lab storage' });
+    expect(backend.calls.slice(start).filter(({ cmd }) => /^(remote_|entry_|folder_list)/.test(cmd))).toEqual([]);
+    await library.load();
+    openMenu(rowButton('Work', 'Lab storage'));
+    await expect.poll(() => menuItem('Use default name')?.getAttribute('aria-disabled')).toBe('true');
+    await userEvent.keyboard('{Escape}');
+  });
+
+  it('restores a missing file’s extension and uses friendly names for fresh additions', async () => {
+    const library = useLibrary();
+    const path = '/mnt/unplugged/summary.pdf';
+    const id = backend.favorite(path, 'favorites', true);
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    await library.load();
+    await library.renameFavorite(id, 'Summary');
+    await library.dropFavorites([{ path, kind: 'file' }, { path: HOME, kind: 'directory' }], 'work');
+    expect(backend.favoriteNames('work')).toEqual(['summary.pdf', 'Home']);
+    await library.toggleFavorite(HOME, HOME);
+    expect(library.favoriteAt(HOME, HOME)?.name).toBe('Home');
+    openMenu(rowButton('Favorites', 'Summary'));
+    await expect.poll(() => menuItem('Use default name')).not.toBeNull();
+    menuItem('Use default name')!.click();
+    await expect.poll(() => rowButton('Favorites', 'summary.pdf')?.title).toBe(path);
+    expect(backend.callsOf('launch_default')).toHaveLength(0);
+    expect(backend.callsOf('entry_details')).toHaveLength(0);
+  });
+
   it('renames the chosen file from its keyboard menu without changing its type or opening it', async () => {
     const path = HOME + '/todo.txt';
     const id = backend.favorite(path, 'favorites', true);

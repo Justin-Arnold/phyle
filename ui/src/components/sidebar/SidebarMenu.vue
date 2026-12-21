@@ -7,6 +7,7 @@ import {
   ContextMenuSeparator,
 } from 'reka-ui/vapor';
 import ShortcutGroupMenu from '../ShortcutGroupMenu.vue';
+import { shortcutName } from '@/model/paths';
 import { DEFAULT_GROUP_ID, useLibrary } from '@/stores/library';
 import { useSession } from '@/stores/session';
 import { useWorkspace } from '@/stores/workspace';
@@ -87,7 +88,14 @@ const rowGroups = computed<Item[][]>(() => {
     }
     case 'favorite': {
       const shortcut = library.favorites.find((item) => item.id === target.id);
-      const rename = [{ action: 'rename-favorite', label: 'Rename shortcut…' }];
+      const rename = [
+        { action: 'rename-favorite', label: 'Rename shortcut…' },
+        {
+          action: 'reset-favorite',
+          label: 'Use default name',
+          disabled: !shortcut || shortcut.name === shortcutName(shortcut.path, workspace.home),
+        },
+      ];
       const remove = { action: 'remove-favorite', label: shortcut?.groupId === DEFAULT_GROUP_ID ? 'Remove from Favorites' : 'Remove from group' };
       if (shortcut?.isFile) {
         return [

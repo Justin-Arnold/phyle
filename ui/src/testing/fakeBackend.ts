@@ -687,6 +687,7 @@ export class FakeBackend {
             if (!saved) {
               const id = this.favorite(item.path, group, item.isFile);
               const added = this.favorites.at(-1)!;
+              added.name = item.name;
               if (copy) {
                 Object.assign(added, copy, { id, groupId: group });
               }

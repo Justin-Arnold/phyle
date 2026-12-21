@@ -9,6 +9,7 @@ import {
   nameOf,
   parentOf,
   parseLocation,
+  shortcutName,
   type Location,
 } from './paths';
 
@@ -21,6 +22,23 @@ describe('fullLocation', () => {
     expect(fullLocation('/srv//media', HOME)).toBe('/srv/media');
     expect(fullLocation('remote://nas/media', HOME)).toBe('remote://nas/media');
     expect(fullLocation('~/Music', '')).toBe('~/Music');
+  });
+});
+
+describe('shortcutName', () => {
+  it.each([
+    ['~', 'Home'],
+    [HOME + '/', 'Home'],
+    ['~/Downloads', 'Downloads'],
+    ['/', '/'],
+    ['/mnt/unplugged/Photos/', 'Photos'],
+    ['/missing/report.pdf', 'report.pdf'],
+    ['archive:///tmp/A%20B.zip!/', 'A B.zip'],
+    ['archive:///tmp/A%20B.zip!/docs', 'docs'],
+    ['remote://nas/media/tracks.flac', 'tracks.flac'],
+    ['remote://unknown/', 'unknown'],
+  ])('labels %s as %s', (path, label) => {
+    expect(shortcutName(path, HOME)).toBe(label);
   });
 });
 

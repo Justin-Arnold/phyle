@@ -4,10 +4,11 @@ import { commands, events, type Bookmark_Serialize, type BookmarkGroup, type Fav
 import { call, PhyleError } from '@/api/call';
 import { inDesktopApp } from '@/api/window';
 import type { Entry } from '@/model/entry';
-import { fullLocation, nameOf, parentOf, parseLocation } from '@/model/paths';
+import { fullLocation, parentOf, parseLocation, shortcutName } from '@/model/paths';
 import { useSession } from './session';
 import { useDialogs } from './dialogs';
 import { useNotices } from './notices';
+import { useWorkspace } from './workspace';
 import { canChange, useOperations } from './operations';
 
 export type ListedItem = Pick<Entry, 'path' | 'kind'>;
@@ -17,8 +18,8 @@ function canFavorite(item: ListedItem): boolean {
     || (item.kind === 'file' && parseLocation(item.path)?.kind !== 'archive'));
 }
 
-function favoriteItem(item: ListedItem): FavoriteItem {
-  return { path: item.path, name: nameOf(item.path) || item.path, isFile: item.kind === 'file' };
+function favoriteItem(item: ListedItem, home: string): FavoriteItem {
+  return { path: item.path, name: shortcutName(item.path, home), isFile: item.kind === 'file' };
 }
 
 /** The group every favourite goes to unless another is picked; it can't be removed. */
@@ -111,7 +112,7 @@ export const useLibrary = defineStore('library', () => {
     }
     return missing.size === 0
       ? { action: 'remove', ids }
-      : { action: 'add', items: entries.filter(({ path }) => missing.has(fullLocation(path, home))).map(favoriteItem) };
+      : { action: 'add', items: entries.filter(({ path }) => missing.has(fullLocation(path, home))).map((item) => favoriteItem(item, home)) };
   }
 
   async function changeFavorites(change: FavoriteChange): Promise<void> {
@@ -135,7 +136,8 @@ export const useLibrary = defineStore('library', () => {
       notices.show('Only files and folders can be added as shortcuts. Extract files from archives first.', 'error');
       return;
     }
-    await changeFavorites({ action: 'drop', group, index, items: entries.map(favoriteItem) });
+    const home = useWorkspace().home;
+    await changeFavorites({ action: 'drop', group, index, items: entries.map((item) => favoriteItem(item, home)) });
   }
 
   /** Tauri supplies paths only. Check every item before submitting the group drop. */

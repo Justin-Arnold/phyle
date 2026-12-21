@@ -5,7 +5,7 @@ import { useDrives } from '@/stores/drives';
 import { useSession } from '@/stores/session';
 import { DEFAULT_GROUP_ID, useLibrary } from '@/stores/library';
 import { addedAs, useNetwork } from '@/stores/network';
-import { fullLocation } from '@/model/paths';
+import { fullLocation, shortcutName } from '@/model/paths';
 import { creationKinds, type CreateTarget } from '@/stores/creation';
 import { useOperations } from '@/stores/operations';
 import { useNotices } from '@/stores/notices';
@@ -237,6 +237,11 @@ async function run(action: string, chosen: MenuTarget): Promise<void> {
     case 'rename-group':
     case 'rename-favorite':
       editing.value = chosen;
+      return;
+    case 'reset-favorite':
+      if (path) {
+        await library.renameFavorite(chosen.id, shortcutName(path, workspace.home));
+      }
       return;
     case 'remove-favorite':
       return library.removeFavorite(chosen.id);
