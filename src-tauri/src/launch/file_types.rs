@@ -1,12 +1,10 @@
-//! File types as the open-with dialog groups them: by extension when there
-//! is one, else by MIME type, which comes from xdg-mime or the extension.
+//! File formats shared by normal Open, Open With and virtual files.
 
 use std::ffi::OsStr;
 use std::path::Path;
 
+use gio::prelude::*;
 use serde::Serialize;
-
-use super::xdg;
 
 /// MIME type for anything not recognised.
 const UNKNOWN_MIME: &str = "application/octet-stream";
@@ -23,35 +21,72 @@ pub struct FileType {
 }
 
 impl FileType {
-    /// A local file's type: what xdg-mime says, else what its extension
-    /// says.
     pub fn of_file(path: &Path) -> Self {
-        let extension = extension_of(path);
-        let mime_type = xdg::mime_type_of(path)
-            .or_else(|| extension.as_deref().and_then(mime_for).map(str::to_string));
-        Self::new(extension, mime_type)
+        let mime = gio::File::for_path(path)
+            .query_info(
+                "standard::content-type",
+                gio::FileQueryInfoFlags::NONE,
+                gio::Cancellable::NONE,
+            )
+            .ok()
+            .and_then(|info| info.content_type());
+        match mime.filter(|mime| recognised(mime)) {
+            Some(mime) => Self::new(extension_of(path), &mime),
+            None => Self::of_name(&path.to_string_lossy()),
+        }
     }
 
-    /// The type of a file known only by its name, such as a remote one.
+    /// Ask the desktop about names without reading a remote or archive member.
     pub fn of_name(path: &str) -> Self {
         let extension = extension_of(Path::new(path));
-        let mime_type = extension.as_deref().and_then(mime_for).map(str::to_string);
-        Self::new(extension, mime_type)
+        let (guess, uncertain) = gio::content_type_guess(Some(path), &[]);
+        let mime = if uncertain || !recognised(&guess) {
+            extension
+                .as_deref()
+                .and_then(mime_for)
+                .unwrap_or(UNKNOWN_MIME)
+        } else {
+            &guess
+        };
+        Self::new(extension, mime)
     }
 
-    fn new(extension: Option<String>, mime_type: Option<String>) -> Self {
-        let mime_type = mime_type.unwrap_or_else(|| UNKNOWN_MIME.to_string());
-        let (key, label) = match &extension {
-            Some(extension) => (format!("ext:{extension}"), format!(".{extension} files")),
-            None => (format!("mime:{mime_type}"), mime_type.clone()),
+    fn new(extension: Option<String>, mime: &str) -> Self {
+        let mime_type = canonical(mime);
+        let key = match &extension {
+            Some(ext) => format!("ext:{ext}"),
+            None => format!("mime:{mime_type}"),
         };
-
+        let label = if mime_type == UNKNOWN_MIME {
+            extension
+                .as_ref()
+                .map(|ext| format!(".{ext} files"))
+                .unwrap_or_else(|| "Unknown file type".into())
+        } else {
+            gio::content_type_get_description(&mime_type).to_string()
+        };
         Self {
             key,
             label,
             mime_type,
             extension,
         }
+    }
+}
+
+fn recognised(mime: &str) -> bool {
+    !matches!(
+        mime,
+        "application/x-zerosize" | "inode/x-empty" | "application/x-empty"
+    ) && !gio::content_type_is_unknown(mime)
+}
+
+// Some shared MIME databases only know the older Matroska name.
+pub(super) fn canonical(mime: &str) -> String {
+    match mime {
+        "video/matroska" | "video/x-matroska" => "video/matroska".into(),
+        _ => gio::content_type_from_mime_type(mime)
+            .map_or_else(|| mime.to_string(), |value| value.to_string()),
     }
 }
 
@@ -66,7 +101,11 @@ fn extension_of(path: &Path) -> Option<String> {
 /// The MIME type of a lowercase extension, for the common ones.
 fn mime_for(extension: &str) -> Option<&'static str> {
     Some(match extension {
-        "txt" | "text" | "log" | "md" | "markdown" | "csv" | "tsv" => "text/plain",
+        "txt" | "text" => "text/plain",
+        "log" => "text/x-log",
+        "md" | "markdown" => "text/markdown",
+        "csv" => "text/csv",
+        "tsv" => "text/tab-separated-values",
         "html" | "htm" => "text/html",
         "css" => "text/css",
         "js" | "mjs" | "cjs" => "text/javascript",
@@ -99,10 +138,10 @@ fn mime_for(extension: &str) -> Option<&'static str> {
         "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "ppt" => "application/vnd.ms-powerpoint",
         "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        // Source code and config, which any text editor opens.
-        "rs" | "go" | "py" | "rb" | "php" | "java" | "kt" | "swift" | "c" | "h" | "cpp" | "hpp"
-        | "ts" | "tsx" | "jsx" | "vue" | "svelte" | "sql" | "sh" | "zsh" | "bash" | "toml"
-        | "yaml" | "yml" => "text/plain",
+        "rs" => "text/rust",
+        "ts" => "application/typescript",
+        "yaml" | "yml" => "application/yaml",
+        "sh" => "application/x-shellscript",
         _ => return None,
     })
 }

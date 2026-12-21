@@ -1,14 +1,7 @@
-//! Questions for `xdg-mime`: a file's MIME type, and the desktop's default
-//! app for a MIME type.
+//! Desktop default for a MIME type.
 
 use std::ffi::OsStr;
-use std::path::Path;
 use std::process::Command;
-
-/// The MIME type xdg-mime gives the file at `path`.
-pub fn mime_type_of(path: &Path) -> Option<String> {
-    query(["filetype".as_ref(), path.as_os_str()])
-}
 
 /// The desktop file id of the default app for `mime_type`.
 pub fn default_app_for(mime_type: &str) -> Option<String> {
