@@ -17,8 +17,8 @@ export const useLayout = defineStore('layout', () => {
     get: () => surface.files ? filesTab.value : diskTab.value,
     set: (value: Tab) => { (surface.files ? filesTab : diskTab).value = value; },
   });
-  // Reserve room for the tree and ranking. Disk overrides live only until
-  // Back to Files, so automatic collapse never changes the saved layout.
+  // Reserve room for the tree and ranking. Disk panel overrides expire
+  // when Files returns, so automatic collapse never changes the saved layout.
   const windowWidth = ref(0);
   const diskWidth = ref<number>();
   const diskVisible = ref<boolean>();

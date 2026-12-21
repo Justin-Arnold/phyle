@@ -1,8 +1,7 @@
 <script setup vapor lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { PanelLeft, PanelRight, SlidersHorizontal } from 'lucide';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { FolderTree, ListChecks, PanelLeft, PanelRight, SlidersHorizontal } from 'lucide';
 import { useSurface } from '@/stores/surface';
-import { ArrowLeft, FolderTree, ListChecks } from 'lucide';
 import { useCollection } from '@/stores/collection';
 import { useDisk, diskBuild } from '@/stores/disk';
 import {
@@ -38,6 +37,9 @@ const windowButtons = useWindowButtons();
 const disk = useDisk();
 const surface = useSurface();
 const places = ref(false);
+watch(() => surface.files, (files) => {
+  if (files) places.value = false;
+});
 const collection = useCollection();
 const layout = useLayout();
 const settings = useSettings();
@@ -186,13 +188,8 @@ onBeforeUnmount(() => stopWatching?.());
         <LucideIcon
           :icon="FolderTree"
           class="text-accent"
-        /><span class="min-w-0 flex-1 truncate">{{ collection.open ? 'Cleanup list' : disk.tool }}</span>
-        <button
-          class="mr-2 flex h-7 shrink-0 items-center gap-1 rounded-sm border border-line bg-bg px-2 text-sm font-medium text-accent hover:bg-elevated"
-          @click="surface.showFiles()"
-        >
-          <LucideIcon :icon="ArrowLeft" /> Back to Files
-        </button>
+        />
+        <span class="min-w-0 flex-1 truncate">{{ collection.open ? 'Cleanup list' : disk.tool }}</span>
       </div>
       <PaneToolbar v-else />
       <button

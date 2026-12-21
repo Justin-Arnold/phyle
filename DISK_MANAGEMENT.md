@@ -66,15 +66,15 @@ to permanent deletion. The shared Trash browser is a separate Files feature.
 
 Click anywhere on **Disk Management** or **Custom Tools** to expand or
 collapse that group without changing views. Choose a disk tool to open it
-in the centre of the window. **Back to Files** restores both panes with their tabs,
-selections and scroll positions. Choosing a location such as Downloads opens
-it in the last active pane. Your scan and cleanup list stay available.
+in the centre of the window. To return to Files, choose a sidebar location
+such as Downloads. It opens in the last active pane. Your scan and cleanup
+list stay available.
 
-The top-left button toggles the sidebar. With the sidebar hidden, open
-**Places** to reach Tools. Info follows the visible workspace. Work and Log
-remain available. On narrower windows Phyle temporarily hides the right
-panel. Toggle it to open it over the disk tool. Returning to Files restores
-the previous panel layout.
+The top-left button toggles the sidebar. When the sidebar is hidden, use
+**Places** to choose a location or tool. Info follows the visible workspace.
+Work and Log remain available. On narrower windows Phyle temporarily hides
+the right panel. Toggle it to open it over the disk tool. Returning to Files
+restores the previous panel layout.
 
 ## Custom tools
 

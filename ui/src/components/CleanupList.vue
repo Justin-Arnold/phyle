@@ -31,10 +31,11 @@ const disk = useDisk();
         <LucideIcon :icon="Plus" /> Collect from active pane
       </button>
       <button
+        v-else
         data-button
         @click="list.open=false"
       >
-        Back to {{ disk.visible ? disk.tool : 'Files' }}
+        Back to {{ disk.tool }}
       </button>
     </header>
     <div class="min-h-0 flex-1 overflow-y-auto">

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { createPinia, setActivePinia } from 'pinia';
 import { createVaporApp } from 'vue';
@@ -6,9 +6,12 @@ import { emit } from '@tauri-apps/api/event';
 import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { useLayout } from '@/stores/layout';
 import { useLibrary } from '@/stores/library';
+import { usePane } from '@/stores/pane';
 import { useSettings } from '@/stores/settings';
+import { useSurface } from '@/stores/surface';
 import { useSettingsWindow } from '@/stores/settingsWindow';
 import { useWindowButtons } from '@/stores/windowButtons';
+import { useWorkspace } from '@/stores/workspace';
 import '@/theme/app.css';
 import TitleBar from './TitleBar.vue';
 
@@ -172,6 +175,23 @@ describe('TitleBar’s own space', () => {
 });
 
 describe('TitleBar’s sections', () => {
+  it('returns from a disk tool through Places when the sidebar is hidden', async () => {
+    const surface = useSurface();
+    useWorkspace().focusPane('right');
+    const open = vi.spyOn(usePane('right'), 'open').mockResolvedValue(true);
+    surface.showDisk();
+    await expect.poll(() => header().textContent).toContain('Disk Explorer');
+    expect(header().textContent).not.toContain('Back to Files');
+
+    await page.getByRole('button', { name: 'Hide the sidebar' }).click();
+    await page.getByRole('button', { name: 'Places' }).click();
+    await page.getByRole('button', { name: 'File System' }).click();
+    expect(open).toHaveBeenCalledWith('/');
+    expect(surface.files).toBe(true);
+    expect(useLayout().sidebarVisible).toBe(false);
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('have a divider between each two, and none at the ends or for buttons that aren’t there', async () => {
     await expect.poll(labels).toEqual(['Close']);
     expect(isDivider(start().firstElementChild)).toBe(false);
