@@ -38,6 +38,9 @@ function inRowMiddle(row: HTMLElement, y: number): boolean {
 /** A favourites group in the sidebar, which dropped items are added to. */
 export interface GroupTarget {
   readonly id: string;
+  /** A heading appends, including when its rows are folded. */
+  readonly index: number | null;
+  readonly beforeId: string | null;
   readonly name: string;
 }
 
@@ -63,7 +66,19 @@ export function groupTargetAt(x: number, y: number): GroupTarget | null {
   }
   const element = under?.closest<HTMLElement>('[data-favorite-group]');
   const id = element?.dataset.favoriteGroup;
-  return id ? { id, name: element.dataset.groupName ?? id } : null;
+  if (!element || !id) {
+    return null;
+  }
+  const name = element.dataset.groupName ?? id;
+  if (under?.closest('header')) {
+    return { id, name, index: null, beforeId: null };
+  }
+  const rows = [...element.querySelectorAll<HTMLElement>('[data-favorite-id]')];
+  const before = rows.findIndex((item) => {
+    const box = item.getBoundingClientRect();
+    return y < box.top + box.height / 2;
+  });
+  return { id, name, index: before < 0 ? null : before, beforeId: rows[before]?.dataset.favoriteId ?? null };
 }
 
 export const activeDrag = shallowRef<DragState | null>(null);

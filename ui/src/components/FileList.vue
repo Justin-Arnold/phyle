@@ -518,7 +518,7 @@ function onPointerUp(event: PointerEvent): void {
     if (drag.group) {
       const items = selectedEntries.value;
       if (items.length === drag.paths.length && items.every((entry, index) => entry.path === drag.paths[index])) {
-        void library.dropFavorites(items, drag.group.id);
+        void library.dropFavorites(items, drag.group.id, drag.group.index);
       } else {
         notices.show('The selection changed. Drag the items again.', 'error');
       }

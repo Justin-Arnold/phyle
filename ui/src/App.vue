@@ -81,7 +81,7 @@ async function acceptDropsFromOtherApps(): Promise<void> {
     if (payload.type === 'drop') {
       activeDrag.value = null;
       if (group) {
-        void useLibrary().dropExternalFavorites(paths, group.id);
+        void useLibrary().dropExternalFavorites(paths, group.id, group.index);
         return;
       }
       // Files from other apps are copied, never moved out from under them.

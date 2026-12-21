@@ -335,6 +335,84 @@ describe('favourites', () => {
     await expect.poll(() => backend.favoriteNames()).toEqual(['music', 'docs', 'notes']);
   });
 
+  it('moves a shortcut on a quick drop and checks Ctrl at release after a temporary expansion', async () => {
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    backend.favorite(HOME + '/notes', 'work');
+    await useLibrary().load();
+    const header = sidebar()!.querySelector<HTMLButtonElement>('[data-favorite-group=work] h2 button')!;
+    header.click();
+    await nextTick();
+    await userEvent.dragAndDrop(rowButton('Favorites', 'music')!, header);
+    await expect.poll(() => backend.favoriteNames('work')).toEqual(['notes', 'music']);
+    expect(backend.favoriteNames()).toEqual(['docs', 'notes']);
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+
+    // Synthetic pointer events let Ctrl change between the last move and release.
+    const source = rowButton('Favorites', 'docs')!;
+    const list = header.closest<HTMLElement>('[data-favorite-group]')!.parentElement!;
+    list.setPointerCapture = () => {};
+    const fire = (event: string, to: HTMLElement, ctrlKey = false) => {
+      const box = to.getBoundingClientRect();
+      source.dispatchEvent(new PointerEvent(event, {
+        pointerId: 8, bubbles: true, clientX: box.left + 20, clientY: box.top + 3, ctrlKey,
+      }));
+    };
+    fire('pointerdown', source);
+    fire('pointermove', header);
+    await expect.poll(() => header.getAttribute('aria-expanded')).toBe('true');
+    expect(useSession().collapsedSections).toContain('group:work');
+    const music = row('Work', 'music')!;
+    fire('pointermove', music);
+    await nextTick();
+    expect(list.textContent).toContain('Move shortcut');
+    fire('pointerup', music, true);
+    await expect.poll(() => backend.favoriteNames('work')).toEqual(['notes', 'docs', 'music']);
+    expect(backend.favoriteNames()).toEqual(['docs', 'notes']);
+    await expect.poll(() => header.getAttribute('aria-expanded')).toBe('false');
+    fire('pointerdown', source);
+    fire('pointermove', header);
+    fire('pointerup', header);
+    await expect.poll(() => backend.callsOf('favorite_move')).toHaveLength(2);
+    expect(backend.favoriteNames()).toEqual(['docs', 'notes']);
+    expect(backend.favoriteNames('work')).toEqual(['notes', 'docs', 'music']);
+  });
+
+  it('keeps a temporary group open over its children and clears hover on leave and Escape', async () => {
+    const button = sidebar()!.querySelector<HTMLButtonElement>('[data-favorite-group=favorites] h2 button')!;
+    button.click();
+    await nextTick();
+    const hover = (element: HTMLElement, source: 'outside' | 'left', edge = false) => {
+      const box = element.getBoundingClientRect();
+      const x = box.left + 12;
+      const y = box.top + (edge ? 2 : box.height / 2);
+      const paths = [HOME + '/todo.txt'];
+      const group = groupTargetAt(x, y);
+      activeDrag.value = { paths, source, x, y, target: group ? null : dropTargetAt(x, y, paths, () => HOME), group, mode: 'copy' };
+      return group;
+    };
+    hover(button, 'outside');
+    await expect.poll(() => button.getAttribute('aria-expanded')).toBe('true');
+    expect(hover(row('Favorites', 'music')!, 'outside')).toBeNull();
+    await nextTick();
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    const place = hover(row('Favorites', 'music')!, 'outside', true)!;
+    expect(place.index).toBe(1);
+    activeDrag.value = null;
+    await useLibrary().dropExternalFavorites([HOME + '/todo.txt'], place.id, place.index);
+    expect(backend.favoriteNames()).toEqual(['docs', 'todo.txt', 'music', 'notes']);
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    hover(button, 'left');
+    await expect.poll(() => button.getAttribute('aria-expanded')).toBe('true');
+    hover(row('Locations', 'File System')!, 'left');
+    await expect.poll(() => button.getAttribute('aria-expanded')).toBe('false');
+    hover(button, 'outside');
+    await expect.poll(() => button.getAttribute('aria-expanded')).toBe('true');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await expect.poll(() => button.getAttribute('aria-expanded')).toBe('false');
+    expect(useSession().collapsedSections).toContain('group:favorites');
+    expect(activeDrag.value).toBeNull();
+  });
+
   it('keeps a saved folder in Favorites when adding it to another group from a pane', async () => {
     backend.groups.push({ id: 'group-work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
     await useLibrary().load();
