@@ -47,10 +47,26 @@ impl BookmarkGroup {
         Self::select_one(conn, "WHERE id = ?1", [id]).ctx("Unable to read favorite group")
     }
 
-    /// The group with this name, ignoring case.
-    fn named(conn: &Connection, name: &str) -> Sql<Option<Self>> {
-        Self::select_one(conn, "WHERE name = ?1 COLLATE NOCASE", [name])
-            .ctx("Unable to read favorite group")
+    fn validate_name(conn: &Connection, name: &str, except: Option<&str>) -> Sql<()> {
+        if name.is_empty() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Sidebar group names cannot be empty.",
+            )
+            .into());
+        }
+        let lower = name.to_lowercase();
+        if Self::all(conn)?
+            .iter()
+            .any(|g| Some(g.id.as_str()) != except && g.name.trim().to_lowercase() == lower)
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "A group with this name already exists.",
+            )
+            .into());
+        }
+        Ok(())
     }
 
     /// The id given, trimmed, if there is one and that group exists.
@@ -94,22 +110,32 @@ impl Db {
         self.run(BookmarkGroup::all)
     }
 
-    /// Adds a group named `name`, trimmed, after the others. A group that
-    /// already has the name, in any case, is returned instead.
+    pub fn rename_group(&self, id: String, name: String) -> Result<BookmarkGroup> {
+        self.run(|conn| {
+            if id == DEFAULT_GROUP {
+                return Err(
+                    Error::new(ErrorKind::InvalidInput, "Favorites cannot be renamed.").into(),
+                );
+            }
+            let name = name.trim();
+            BookmarkGroup::validate_name(conn, name, Some(&id))?;
+            let mut group = BookmarkGroup::with_id(conn, &id)?
+                .ok_or_else(|| Error::new(ErrorKind::Missing, "The group no longer exists."))?;
+            group.name = name.to_owned();
+            group.updated_at = now_secs();
+            conn.execute(
+                "UPDATE bookmark_groups SET name = ?1, updated_at = ?2 WHERE id = ?3",
+                params![group.name, group.updated_at, group.id],
+            )
+            .ctx("Unable to rename group")?;
+            Ok(group)
+        })
+    }
+
     pub fn add_group(&self, name: String) -> Result<BookmarkGroup> {
         self.run(|conn| {
             let name = name.trim();
-            if name.is_empty() {
-                return Err(Error::new(
-                    ErrorKind::InvalidInput,
-                    "Sidebar group names cannot be empty.",
-                )
-                .into());
-            }
-
-            if let Some(group) = BookmarkGroup::named(conn, name)? {
-                return Ok(group);
-            }
+            BookmarkGroup::validate_name(conn, name, None)?;
 
             let now = now_secs();
             let group = BookmarkGroup {

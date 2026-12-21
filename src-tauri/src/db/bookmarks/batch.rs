@@ -2,7 +2,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 use serde::Deserialize;
 
 use super::{
@@ -19,7 +19,7 @@ pub struct FavoriteItem {
     pub is_file: bool,
 }
 
-/// A menu add keeps existing groups. Only an explicit drop moves a saved shortcut.
+/// Adding from a file pane or another app never moves a saved shortcut.
 #[derive(Debug, Deserialize, specta::Type)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum FavoriteChange {
@@ -28,7 +28,13 @@ pub enum FavoriteChange {
     },
     Drop {
         group: String,
+        index: Option<usize>,
         items: Vec<FavoriteItem>,
+    },
+    Copy {
+        id: String,
+        group: String,
+        index: i64,
     },
     Remove {
         ids: Vec<String>,
@@ -53,10 +59,19 @@ impl Db {
                         }
                     }
                     FavoriteChange::Add { items } => {
-                        append(tx, &home, items, None, &mut affected, now)?;
+                        insert_items(tx, &home, items, DEFAULT_GROUP, None, now)?;
                     }
-                    FavoriteChange::Drop { group, items } => {
-                        append(tx, &home, items, Some(&group), &mut affected, now)?;
+                    FavoriteChange::Drop {
+                        group,
+                        items,
+                        index,
+                    } => {
+                        insert_items(tx, &home, items, &group, index, now)?;
+                    }
+                    FavoriteChange::Copy { id, group, index } => {
+                        if let Some(row) = Bookmark::with_id(tx, &id)? {
+                            super::relocate(tx, row, &group, index, true)?;
+                        }
                     }
                 }
                 for group in affected {
@@ -69,7 +84,7 @@ impl Db {
 }
 
 /// Match the sidebar's expanded home and trailing slash rules without trimming filenames.
-fn key(path: &str, home: &Path) -> String {
+pub(super) fn key(path: &str, home: &Path) -> String {
     let path = path.trim_end_matches('/');
     if path == "~" {
         return home.to_string_lossy().into_owned();
@@ -80,26 +95,31 @@ fn key(path: &str, home: &Path) -> String {
     path.to_owned()
 }
 
-fn append(
+fn insert_items(
     tx: &Connection,
     home: &Path,
     items: Vec<FavoriteItem>,
-    drop_group: Option<&str>,
-    affected: &mut HashSet<String>,
+    group: &str,
+    index: Option<usize>,
     now: i64,
 ) -> Sql<()> {
-    let group = drop_group.unwrap_or(DEFAULT_GROUP);
     if BookmarkGroup::known(tx, Some(group))?.is_none() {
-        return Err(
-            Error::new(ErrorKind::Missing, "The favourites group no longer exists.").into(),
-        );
+        return Err(Error::new(ErrorKind::Missing, "The group no longer exists.").into());
     }
-    let mut saved: HashMap<_, _> = Bookmark::all(tx)?
-        .into_iter()
-        .map(|row| (key(&row.path, home), row))
-        .collect();
+    // Reuse the original spelling (including ~/…) across groups so older
+    // databases can identify duplicate paths on rollback.
+    let mut paths = HashMap::new();
     let mut seen = HashSet::new();
-    let mut position = Bookmark::next_position(tx, group)?;
+    for row in Bookmark::all(tx)? {
+        let path = key(&row.path, home);
+        if row.group_id == group {
+            seen.insert(path.clone());
+        }
+        paths.insert(path, row.path);
+    }
+    let mut members = Bookmark::in_group(tx, group)?;
+    let at = index.unwrap_or(members.len()).min(members.len());
+    let mut added = Vec::new();
     for item in items {
         match Location::read(&item.path)? {
             Location::Local(path) if !path.is_absolute() || item.path.contains('\0') => {
@@ -125,33 +145,26 @@ fn append(
         if !seen.insert(path.clone()) {
             continue;
         }
-        if let Some(existing) = saved.remove(&path) {
-            if drop_group.is_none() || existing.group_id == group {
-                continue;
-            }
-            tx.execute(
-                "UPDATE bookmarks SET group_id = ?1, position = ?2, updated_at = ?3 WHERE id = ?4",
-                params![group, position, now, existing.id],
-            )
-            .ctx("Unable to move favourite")?;
-            affected.insert(existing.group_id);
-        } else {
-            Bookmark {
-                id: fresh_id::<Bookmark>(tx, "bookmark")?,
-                group_id: group.to_owned(),
-                name: item.name,
-                path: item.path,
-                is_file: item.is_file,
-                icon: if item.is_file { "file" } else { DEFAULT_ICON }.to_owned(),
-                color: None,
-                position,
-                created_at: now,
-                updated_at: now,
-            }
+        let bookmark = Bookmark {
+            id: fresh_id::<Bookmark>(tx, "bookmark")?,
+            group_id: group.to_owned(),
+            name: item.name,
+            path: paths.remove(&path).unwrap_or(item.path),
+            is_file: item.is_file,
+            icon: if item.is_file { "file" } else { DEFAULT_ICON }.to_owned(),
+            color: None,
+            position: (at + added.len()) as i64,
+            created_at: now,
+            updated_at: now,
+        };
+        bookmark
             .insert(tx, "INSERT")
-            .ctx("Unable to add favourite")?;
-        }
-        position += 1;
+            .ctx("Unable to add shortcut")?;
+        added.push(bookmark);
+    }
+    if !added.is_empty() && at < members.len() {
+        members.splice(at..at, added);
+        place(tx, group, &members, now)?;
     }
     Ok(())
 }

@@ -56,22 +56,29 @@ fn groups_at_the_same_position_are_listed_by_name_ignoring_case() {
 }
 
 #[test]
-fn adding_a_group_with_a_name_already_used_in_any_case_returns_that_group() {
+fn group_names_are_unique_and_renaming_preserves_identity() {
     let scratch = Scratch::new("favorite-group-duplicate");
     let store = fresh(&scratch);
     let work = store.add_group("Work".to_string()).expect("add work");
 
-    let again = store
-        .add_group("  WORK ".to_string())
-        .expect("add work again");
-    let default_group = store
-        .add_group("favorites".to_string())
-        .expect("add favorites again");
-
-    assert_eq!(again.id, work.id);
-    assert_eq!(again.name, "Work");
-    assert_eq!(default_group.id, "favorites");
-    assert_eq!(default_group.name, "Favorites");
+    for name in ["  WORK ", "favorites"] {
+        assert_eq!(
+            store.add_group(name.into()).unwrap_err().kind,
+            ErrorKind::InvalidInput
+        );
+    }
+    let rename = |name: &str| store.rename_group(work.id.clone(), name.into());
+    for name in ["  ", " Favorites "] {
+        assert_eq!(rename(name).unwrap_err().kind, ErrorKind::InvalidInput);
+    }
+    assert!(store
+        .rename_group("favorites".into(), "Other".into())
+        .is_err());
+    let changed = rename(" WORK ").unwrap();
+    assert_eq!(changed.id, work.id);
+    assert_eq!(changed.name, "WORK");
+    assert_eq!(changed.position, work.position);
+    assert_eq!(rename(" Projects ").unwrap().name, "Projects");
     assert_eq!(store.bookmark_groups().expect("list groups").len(), 2);
 }
 

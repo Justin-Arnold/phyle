@@ -238,7 +238,7 @@ fn adding_a_bookmark_trims_name_icon_and_color_and_treats_blank_ones_as_missing(
 }
 
 #[test]
-fn adding_a_bookmark_for_a_saved_path_returns_the_saved_one_unchanged() {
+fn duplicate_paths_are_independent_across_groups_and_unchanged_within_one() {
     let scratch = Scratch::new("favorite-duplicate");
     let store = fresh(&scratch);
     let work = store.add_group("Work".to_string()).expect("add group");
@@ -260,18 +260,23 @@ fn adding_a_bookmark_for_a_saved_path_returns_the_saved_one_unchanged() {
         })
         .expect("add duplicate bookmark");
 
-    assert_eq!(duplicate.id, first.id);
-    assert_eq!(duplicate.name, "Projects");
-    assert_eq!(duplicate.icon, "folder");
-    assert_eq!(duplicate.color, None);
-    assert_eq!(duplicate.group_id, "favorites");
-    assert_eq!(store.bookmarks().expect("list bookmarks").len(), 5);
+    assert_ne!(duplicate.id, first.id);
+    assert_eq!(duplicate.name, "Other");
+    assert_eq!(duplicate.icon, "star");
+    assert_eq!(duplicate.color.as_deref(), Some("#000000"));
+    assert_eq!(duplicate.group_id, work.id);
+    let again = store
+        .add_bookmark(new_bookmark_in("/tmp/projects", "Ignored", &work.id))
+        .unwrap();
+    assert_eq!(again.id, duplicate.id);
+    assert_eq!(again.name, "Other");
+    assert_eq!(store.bookmarks().expect("list bookmarks").len(), 6);
 
     let home = store
         .add_bookmark(new_bookmark("~/"))
         .expect("add home again");
     assert_eq!(home.id, "bookmark-home");
-    assert_eq!(store.bookmarks().expect("list bookmarks").len(), 5);
+    assert_eq!(store.bookmarks().expect("list bookmarks").len(), 6);
 }
 
 #[test]
@@ -460,7 +465,7 @@ fn change(value: serde_json::Value) -> FavoriteChange {
 }
 
 #[test]
-fn mixed_menu_add_matches_home_and_keeps_groups_while_a_drop_moves_shortcuts() {
+fn menu_adds_and_drops_match_home_within_each_group_only() {
     use serde_json::json;
     let scratch = Scratch::new("mixed-favourites");
     let store = fresh(&scratch);
@@ -474,7 +479,7 @@ fn mixed_menu_add_matches_home_and_keeps_groups_while_a_drop_moves_shortcuts() {
             json!({"action":"drop","group":work,"items":[docs,file]}),
         ))
         .unwrap();
-    assert_eq!(saved.len(), 5);
+    assert_eq!(saved.len(), 6);
     assert_eq!(
         positions_in(&store, &work),
         numbered(&["Documents", "notes "])
@@ -484,7 +489,7 @@ fn mixed_menu_add_matches_home_and_keeps_groups_while_a_drop_moves_shortcuts() {
             json!({"action":"add","items":[docs,file,remote,remote]}),
         ))
         .unwrap();
-    assert_eq!(listed.len(), 6);
+    assert_eq!(listed.len(), 8);
     assert_eq!(
         positions_in(&store, &work),
         numbered(&["Documents", "notes "])
@@ -501,8 +506,59 @@ fn mixed_menu_add_matches_home_and_keeps_groups_while_a_drop_moves_shortcuts() {
     let left = store
         .change_favorites(FavoriteChange::Remove { ids })
         .unwrap();
-    assert_eq!(left.len(), 4);
+    assert_eq!(left.len(), 5);
     assert_eq!(positions_in(&store, &work), numbered(&["Documents"]));
+}
+
+#[test]
+fn shortcut_copy_and_positioned_drop_preserve_the_original_and_skip_duplicates() {
+    use serde_json::json;
+    let scratch = Scratch::new("copy-shortcuts");
+    let store = fresh(&scratch);
+    let work = store.add_group("Work".into()).unwrap().id;
+    let personal = store.add_group("Personal".into()).unwrap().id;
+    let first = store
+        .add_bookmark(new_bookmark_in("/done", "Done", &work))
+        .unwrap();
+    let copy = |group: &str| {
+        store
+            .change_favorites(FavoriteChange::Copy {
+                id: "bookmark-home".into(),
+                group: group.into(),
+                index: 0,
+            })
+            .unwrap()
+    };
+    copy(&work);
+    copy(&personal);
+    let listed = copy(&work);
+    let homes: Vec<_> = listed.iter().filter(|b| b.path == "~").collect();
+    assert_eq!(homes.len(), 3);
+    assert_ne!(homes[0].id, homes[1].id);
+    assert!(homes
+        .iter()
+        .all(|b| b.icon == "home" && b.color == homes[0].color));
+    store
+        .move_bookmark("bookmark-home".into(), Some(work.clone()), 1)
+        .unwrap();
+    assert_eq!(positions_in(&store, &work), numbered(&["Home", "Done"]));
+    assert_eq!(positions_in(&store, "favorites").len(), 4);
+    store
+        .change_favorites(change(
+            json!({"action":"drop","group":work,"index":1,"items":[
+                {"name":"Already there","path":first.path,"isFile":false},
+                {"name":"A","path":"/a","isFile":true},
+                {"name":"B","path":"/b","isFile":false}
+            ]}),
+        ))
+        .unwrap();
+    assert_eq!(
+        positions_in(&store, &work),
+        numbered(&["Home", "A", "B", "Done"])
+    );
+    store.remove_group(work).unwrap();
+    assert_eq!(positions_in(&store, &personal), numbered(&["Home"]));
+    assert_eq!(positions_in(&store, "favorites").len(), 4);
 }
 
 #[test]

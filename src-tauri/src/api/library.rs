@@ -77,6 +77,14 @@ pub async fn group_add(name: String, store: State<'_, Db>) -> Result<BookmarkGro
 
 #[tauri::command]
 #[specta::specta]
+pub async fn group_rename(id: String, name: String, store: State<'_, Db>) -> Result<BookmarkGroup> {
+    store
+        .in_background(move |db| db.rename_group(id, name))
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn group_remove(id: String, store: State<'_, Db>) -> Result<()> {
     store.in_background(move |db| db.remove_group(id)).await
 }

@@ -102,10 +102,6 @@ impl Bookmark {
         Self::select_one(conn, "WHERE id = ?1", [id]).ctx("Unable to read favorite")
     }
 
-    fn with_path(conn: &Connection, path: &str) -> Sql<Option<Self>> {
-        Self::select_one(conn, "WHERE path = ?1", [path]).ctx("Unable to read favorite")
-    }
-
     /// The position just past the last one in the group.
     fn next_position(conn: &Connection, group_id: &str) -> Sql<i64> {
         conn.query_row(
@@ -148,15 +144,21 @@ impl Db {
     /// position the bookmark goes last.
     pub fn add_bookmark(&self, new: NewBookmark) -> Result<Bookmark> {
         self.run(|conn| {
-            let path = clean_path(&new.path)?;
+            let mut path = clean_path(&new.path)?;
+            let home = paths::home()?;
             let now = now_secs();
-
-            if let Some(saved) = Bookmark::with_path(conn, &path)? {
-                return Ok(saved);
-            }
 
             let group_id = BookmarkGroup::known(conn, new.group_id.as_deref())?
                 .unwrap_or_else(|| DEFAULT_GROUP.to_string());
+            let key = batch::key(&path, &home);
+            for saved in Bookmark::all(conn)? {
+                if batch::key(&saved.path, &home) == key {
+                    if saved.group_id == group_id {
+                        return Ok(saved);
+                    }
+                    path = saved.path;
+                }
+            }
             let last = Bookmark::next_position(conn, &group_id)?;
 
             let bookmark = Bookmark {
@@ -209,7 +211,9 @@ impl Db {
             if let Some(moving) = Bookmark::with_id(conn, &id)? {
                 let target = BookmarkGroup::known(conn, target_group.as_deref())?
                     .unwrap_or_else(|| moving.group_id.clone());
-                relocate(conn, &id, &moving.group_id, &target, index)?;
+                with_tx(conn, "Unable to move shortcut", |tx| {
+                    relocate(tx, moving, &target, index, false)
+                })?;
             }
 
             Bookmark::all(conn)
@@ -217,38 +221,46 @@ impl Db {
     }
 }
 
-/// Takes bookmark `id` out of `source` and drops it at `index` in `target`,
-/// then renumbers both groups.
-fn relocate(conn: &Connection, id: &str, source: &str, target: &str, index: i64) -> Sql<()> {
-    let mut left = Bookmark::in_group(conn, source)?;
-    let Some(from) = left.iter().position(|bookmark| bookmark.id == id) else {
-        return Ok(());
-    };
-    let moving = left.remove(from);
-
-    let same_group = source == target;
-    let mut arrived = if same_group {
-        left.clone()
+/// Place one shortcut in the target group. The caller owns the transaction.
+fn relocate(
+    conn: &Connection,
+    mut moving: Bookmark,
+    target: &str,
+    index: i64,
+    copy: bool,
+) -> Sql<()> {
+    if BookmarkGroup::known(conn, Some(target))?.is_none() {
+        return Err(Error::new(ErrorKind::Missing, "The group no longer exists.").into());
+    }
+    let mut arrived = Bookmark::in_group(conn, target)?;
+    let now = now_secs();
+    if moving.group_id == target && !copy {
+        arrived.retain(|row| row.id != moving.id);
     } else {
-        Bookmark::in_group(conn, target)?
-    };
+        let home = paths::home()?;
+        let path = batch::key(&moving.path, &home);
+        if arrived
+            .iter()
+            .any(|row| batch::key(&row.path, &home) == path)
+        {
+            return Ok(());
+        }
+        if copy {
+            moving.id = fresh_id::<Bookmark>(conn, "bookmark")?;
+            moving.group_id = target.to_owned();
+            moving.created_at = now;
+            moving
+                .insert(conn, "INSERT")
+                .ctx("Unable to copy shortcut")?;
+        } else {
+            let mut left = Bookmark::in_group(conn, &moving.group_id)?;
+            left.retain(|row| row.id != moving.id);
+            place(conn, &moving.group_id, &left, now)?;
+        }
+    }
     let at = index.clamp(0, arrived.len() as i64) as usize;
     arrived.insert(at, moving);
-
-    let now = now_secs();
-    with_tx(
-        conn,
-        (
-            "Unable to reorder favorites",
-            "Unable to save favorite order",
-        ),
-        |tx| {
-            if !same_group {
-                place(tx, source, &left, now)?;
-            }
-            place(tx, target, &arrived, now)
-        },
-    )
+    place(conn, target, &arrived, now)
 }
 
 /// Renumbers one group's bookmarks in their current order.

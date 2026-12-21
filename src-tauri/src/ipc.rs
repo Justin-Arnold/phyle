@@ -47,6 +47,7 @@ pub fn builder() -> Builder<Wry> {
             api::library::favorite_move,
             api::library::groups_list,
             api::library::group_add,
+            api::library::group_rename,
             api::library::group_remove,
             api::library::tags_list,
             api::library::tags_set,

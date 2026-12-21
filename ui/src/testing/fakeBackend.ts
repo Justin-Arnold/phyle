@@ -674,16 +674,26 @@ export class FakeBackend {
         if (change.action === 'remove') {
           this.favorites = this.favorites.filter((each) => !change.ids.includes(each.id));
         } else {
-          const group = change.action === 'drop' ? change.group : 'favorites';
-          for (const item of change.items) {
-            const saved = this.favorites.find((each) => fullLocation(each.path, this.home) === item.path);
+          const group = change.action === 'add' ? 'favorites' : change.group;
+          if (!this.groups.some((each) => each.id === group)) {
+            return fail('missing', 'The group no longer exists.');
+          }
+          const members = this.favorites.filter((each) => each.groupId === group).sort((a, b) => a.sortOrder - b.sortOrder);
+          let index = change.action === 'add' ? members.length : change.index ?? members.length;
+          const copy = change.action === 'copy' ? this.favorites.find((each) => each.id === change.id) : null;
+          const items = change.action === 'copy' ? (copy ? [copy] : []) : change.items;
+          for (const item of items) {
+            const saved = members.some((each) => fullLocation(each.path, this.home) === fullLocation(item.path, this.home));
             if (!saved) {
-              this.favorite(item.path, group, item.isFile);
-            } else if (change.action === 'drop' && saved.groupId !== group) {
-              saved.sortOrder = this.favorites.filter((each) => each.groupId === group).length;
-              saved.groupId = group;
+              const id = this.favorite(item.path, group, item.isFile);
+              const added = this.favorites.at(-1)!;
+              if (copy) {
+                Object.assign(added, copy, { id, groupId: group });
+              }
+              members.splice(index++, 0, added);
             }
           }
+          this.renumber(group, members);
         }
         for (const group of this.groups) {
           this.renumber(group.id, this.favorites.filter((each) => each.groupId === group.id).sort((a, b) => a.sortOrder - b.sortOrder));
@@ -693,7 +703,7 @@ export class FakeBackend {
       case 'favorite_add': {
         // As the backend does, a path already saved comes back as it is, in its own group.
         const added = args.favorite as { path: string; groupId?: string };
-        const saved = this.favorites.find((each) => each.path === added.path);
+        const saved = this.favorites.find((each) => each.path === added.path && each.groupId === (added.groupId ?? 'favorites'));
         const id = saved?.id ?? this.favorite(added.path, added.groupId ?? 'favorites');
         return this.favorites.find((each) => each.id === id);
       }
@@ -706,6 +716,9 @@ export class FakeBackend {
         if (moving) {
           const from = moving.groupId;
           const rest = this.favorites.filter((each) => each.groupId === groupId && each.id !== moving.id).sort((a, b) => a.sortOrder - b.sortOrder);
+          if (rest.some((each) => fullLocation(each.path, this.home) === fullLocation(moving.path, this.home))) {
+            return this.favorites;
+          }
           rest.splice(args.targetIndex as number, 0, moving);
           this.renumber(groupId, rest);
           if (from !== groupId) {
@@ -714,9 +727,22 @@ export class FakeBackend {
         }
         return this.favorites;
       }
+      case 'group_rename':
       case 'group_add': {
+        const name = (args.name as string).trim();
+        if (!name || this.groups.some((each) => each.id !== args.id && each.name.toLowerCase() === name.toLowerCase())) {
+          return fail('invalid_input', 'Choose a unique group name.');
+        }
+        if (args.id !== undefined) {
+          const group = this.groups.find((each) => each.id === args.id);
+          if (!group || group.id === 'favorites') {
+            return fail('invalid_input', 'Cannot rename this group.');
+          }
+          group.name = name;
+          return { ...group };
+        }
         this.ids += 1;
-        const group = { id: `group-${this.ids}`, name: args.name as string, sortOrder: this.groups.length, createdAt: 0, updatedAt: 0 };
+        const group = { id: `group-${this.ids}`, name, sortOrder: this.groups.length, createdAt: 0, updatedAt: 0 };
         this.groups.push(group);
         return group;
       }
