@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { commands, events } from '@/api/bindings';
 import { inDesktopApp } from '@/api/window';
+import { useSession } from './session';
 import { useDialogs } from './dialogs';
 
 /** What the question says, for `running` jobs not yet finished. */
@@ -26,6 +27,9 @@ export const useQuitting = defineStore('quitting', () => {
       confirmLabel: 'Quit',
       cancelLabel: 'Keep running',
     });
+    if (quit) {
+      await useSession().flush();
+    }
     await (quit ? commands.appQuit() : commands.appKeepRunning()).catch(() => {});
   }
 

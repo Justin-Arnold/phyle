@@ -1,4 +1,5 @@
 <script setup vapor lang="ts">
+import { useSession } from '@/stores/session';
 import { windowActions } from '@/api/window';
 import type { Settings } from '@/model/settings';
 import type { WindowButton } from '@/model/windowButtons';
@@ -24,7 +25,7 @@ function label(button: WindowButton): string {
 function press(button: WindowButton): void {
   switch (button) {
     case 'close':
-      void windowActions.close();
+      void useSession().flush().then(() => windowActions.close());
       break;
     case 'minimize':
       void windowActions.minimize();

@@ -69,6 +69,7 @@ describe('defaultSession', () => {
       panes: [pane([tab(HOME)]), pane([tab(HOME)])],
       activePane: 0,
       layout: {
+        collapsedSections: [],
         sidebarVisible: true,
         sidebarWidth: 310,
         previewVisible: true,
@@ -79,6 +80,7 @@ describe('defaultSession', () => {
       },
       workspaces: [],
       activeWorkspace: null,
+      lastWorkspace: null,
     });
   });
 
@@ -100,6 +102,7 @@ describe('readSession', () => {
       name: 'Work',
       panes: [pane([tab('/srv')]), pane([tab('/a'), tab('/b')], 1)],
       activePane: 1,
+      collapsedSections: ['group:work'],
       createdAt: 100,
       updatedAt: 200,
     };
@@ -118,6 +121,7 @@ describe('readSession', () => {
       ],
       activePane: 2,
       layout: {
+        collapsedSections: ['devices'],
         sidebarVisible: false,
         sidebarWidth: 300.5,
         previewVisible: false,
@@ -128,9 +132,20 @@ describe('readSession', () => {
       },
       workspaces: [workspace],
       activeWorkspace: 'work',
+      lastWorkspace: 'work',
     };
     expect(readSession(session, HOME)).toEqual(session);
     expect(readSession(JSON.parse(JSON.stringify(session)), HOME)).toEqual(session);
+  });
+
+  it('restores the last sidebar workspace even when the panes changed, and reads older sessions', () => {
+    const workspaces = [{ id: 'dev', name: 'Development', collapsedSections: ['recent', null, 'recent', ''] }];
+    const restored = readSession({ lastWorkspace: 'dev', workspaces }, HOME);
+    expect(restored.activeWorkspace).toBeNull();
+    expect(restored.lastWorkspace).toBe('dev');
+    expect(restored.workspaces[0]?.collapsedSections).toEqual(['recent']);
+    expect(readSession({ activeWorkspace: 'dev', workspaces }, HOME).lastWorkspace).toBe('dev');
+    expect(readSession({ lastWorkspace: 'missing', workspaces }, HOME).lastWorkspace).toBeNull();
   });
 
   it('ignores the saved version', () => {
@@ -304,6 +319,7 @@ describe('readSession layout', () => {
   it('keeps values within the limits', () => {
     const layout = {
       sidebarVisible: false,
+      collapsedSections: ['network'],
       sidebarWidth: 333.5,
       previewVisible: false,
       previewWidth: 450,
@@ -372,6 +388,7 @@ describe('readSession workspaces', () => {
         name: 'Bare',
         panes: [pane([tab(HOME)]), pane([tab(HOME)])],
         activePane: 0,
+        collapsedSections: [],
         createdAt: 0,
         updatedAt: 0,
       },
@@ -395,6 +412,7 @@ describe('readSession workspaces', () => {
       panes: [pane([tab('/a')]), pane([tab(HOME)])],
       activePane: 1,
       createdAt: 5,
+      collapsedSections: [],
       updatedAt: 5,
     });
   });
