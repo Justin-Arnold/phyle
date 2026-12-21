@@ -203,8 +203,8 @@ const milestones: Milestone[] = [
 	{
 		slug: 'v0-5',
 		version: '0.5',
-		name: 'Tools: convert and clean up',
-		summary: 'Convert images, audio and video, and find what’s filling your disk.',
+		name: 'File tools and terminal',
+		summary: 'Convert media, find what’s filling your disk and run commands without leaving Phyle.',
 		items: [
 			{
 				id: 'conversion',
@@ -215,6 +215,15 @@ const milestones: Milestone[] = [
 				id: 'disk-cleanup',
 				lead: 'Disk cleanup:',
 				text: 'what’s taking the space in a folder, as a map or bars; the largest files; duplicates; free space shown on drives.',
+			},
+			{
+				id: 'built-in-terminal',
+				lead: 'Open a built-in terminal',
+				text: 'in the current local folder and use your usual shell. You can still open your external terminal.',
+			},
+			{
+				id: 'custom-tool-terminal',
+				text: 'Choose which Custom Tools run in the built-in terminal. Follow their output live, answer prompts or stop a command.',
 			},
 		],
 	},
