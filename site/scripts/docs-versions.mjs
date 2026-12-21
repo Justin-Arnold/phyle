@@ -74,6 +74,10 @@ export function prepareDocs() {
 			if (version === stable && earlyDocs && name === 'keyboard-shortcuts.mdx') {
 				source = source.replace('## Window', "import ShortcutNotice from '../../../components/ShortcutNotice.astro';\n\n<ShortcutNotice />\n\n## Window");
 			}
+			// The fallback moved after these guides shipped. Keep the archive as published.
+			if (version === stable && earlyDocs && name === 'remotes.mdx') {
+				source = source.replace('planned for 0.8.', 'on the [roadmap](/roadmap/#v0-9).');
+			}
 			const page = source
 				.replaceAll('/docs/', `/${prefix}/`)
 				.replace(/^---\n/, `---\nslug: ${prefix}${slug}\n`)
