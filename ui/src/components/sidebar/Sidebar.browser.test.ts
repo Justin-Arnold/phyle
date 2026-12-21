@@ -254,7 +254,7 @@ describe('favourites', () => {
     await expect.poll(() => backend.favoriteNames()).toEqual(['music', 'docs', 'notes']);
   });
 
-  it('moves a saved folder dropped on another group there, and lists it once', async () => {
+  it('keeps a saved folder in Favorites when adding it to another group from a pane', async () => {
     backend.groups.push({ id: 'group-work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
     await useLibrary().load();
     await expect.poll(() => sidebar()?.querySelector('[data-favorite-group=group-work]')).not.toBeNull();
@@ -265,8 +265,8 @@ describe('favourites', () => {
     }
     await userEvent.dragAndDrop(folderRow, work, { targetPosition: { x: 20, y: 10 } });
     await expect.poll(() => backend.favoriteNames('group-work')).toEqual(['docs']);
-    expect(backend.favoriteNames()).toEqual(['music', 'notes']);
-    await expect.poll(() => sidebar()?.querySelectorAll('[data-favorite-id]').length).toBe(3);
+    expect(backend.favoriteNames()).toEqual(['docs', 'music', 'notes']);
+    await expect.poll(() => sidebar()?.querySelectorAll('[data-favorite-id]').length).toBe(4);
   });
 
   it('adds a folder dragged onto a group from a pane', async () => {
@@ -419,7 +419,7 @@ describe('file and folder favourites', () => {
   const file = () => document.querySelector<HTMLElement>(`[data-pane=left] [data-path="${todo}"]`);
   const star = (label: string) => menu()?.querySelector<HTMLElement>(`[aria-label="${label}"]`);
 
-  it('adds only missing items, then removes the whole selection across groups', async () => {
+  it('adds only missing items, then removes the selection from Favorites alone', async () => {
     const pane = usePane('left');
     const docs = `${HOME}/docs`;
     backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
@@ -430,7 +430,7 @@ describe('file and folder favourites', () => {
     openMenu(file());
     await expect.poll(() => star('Add to Favorites')).toBeTruthy();
     star('Add to Favorites')?.click();
-    await expect.poll(() => backend.favoriteNames()).toEqual(['music', 'notes', 'todo.txt']);
+    await expect.poll(() => backend.favoriteNames()).toEqual(['docs', 'music', 'notes', 'todo.txt']);
     expect(backend.favoriteNames('work')).toEqual(['docs']);
     expect(backend.callsOf('favorites_change').at(-1)?.change).toMatchObject({
       action: 'add', items: [{ path: todo, isFile: true }],
@@ -439,9 +439,26 @@ describe('file and folder favourites', () => {
     await expect.poll(() => star('Remove from Favorites')).toBeTruthy();
     star('Remove from Favorites')?.click();
     await expect.poll(() => backend.favoriteNames()).toEqual(['music', 'notes']);
-    expect(backend.favoriteNames('work')).toEqual([]);
+    expect(backend.favoriteNames('work')).toEqual(['docs']);
     expect(backend.has(todo)).toBe(true);
     expect(backend.has(docs)).toBe(true);
+  });
+
+  it('toggles the star independently of two custom shortcuts and matches home aliases', async () => {
+    const library = useLibrary();
+    for (const id of ['work', 'personal']) {
+      backend.groups.push({ id, name: id, sortOrder: 1, createdAt: 0, updatedAt: 0 });
+      backend.favorite('~/Projects', id);
+    }
+    await library.load();
+    const path = HOME + '/Projects';
+    expect(library.favoriteAt(path, HOME)).toBeNull();
+    await library.toggleFavorite(path, HOME);
+    expect(library.favoriteAt('~/Projects/', HOME)?.groupId).toBe('favorites');
+    await library.toggleFavorite(path, HOME);
+    expect(library.favoriteAt(path, HOME)).toBeNull();
+    expect(backend.favoriteNames('work')).toEqual(['Projects']);
+    expect(backend.favoriteNames('personal')).toEqual(['Projects']);
   });
 
   it('targets the pane under the background menu even with a selection elsewhere', async () => {
@@ -573,7 +590,7 @@ describe('file and folder favourites', () => {
     }
     await userEvent.dragAndDrop(item, group, { targetPosition: { x: 25, y: 12 } });
     await expect.poll(() => backend.favoriteNames('work')).toEqual(['docs', 'todo.txt']);
-    expect(backend.favoriteNames()).toEqual(['music', 'notes']);
+    expect(backend.favoriteNames()).toEqual(['docs', 'music', 'notes']);
     expect(backend.has(todo) && backend.has(docs)).toBe(true);
     expect(backend.callsOf('favorites_change')).toHaveLength(1);
   });

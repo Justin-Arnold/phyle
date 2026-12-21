@@ -5,11 +5,12 @@ import { call } from '@/api/call';
 import { inDesktopApp } from '@/api/window';
 import type { Entry } from '@/model/entry';
 import { fullLocation, nameOf, parentOf, parseLocation } from '@/model/paths';
+import { useSession } from './session';
 import { useDialogs } from './dialogs';
 import { useNotices } from './notices';
 import { canChange, useOperations } from './operations';
 
-type ListedItem = Pick<Entry, 'path' | 'kind'>;
+export type ListedItem = Pick<Entry, 'path' | 'kind'>;
 
 function canFavorite(item: ListedItem): boolean {
   return canChange(item.path) && (item.kind === 'directory'
@@ -91,7 +92,7 @@ export const useLibrary = defineStore('library', () => {
   }
 
   /** Freeze the action as well as the targets while the menu closes. */
-  function menuChange(entries: readonly ListedItem[], home: string): Exclude<FavoriteChange, { action: 'drop' }> | null {
+  function menuChange(entries: readonly ListedItem[], home: string): Extract<FavoriteChange, { action: 'add' | 'remove' }> | null {
     if (!entries.length || !entries.every(canFavorite)) {
       return null;
     }
@@ -99,6 +100,9 @@ export const useLibrary = defineStore('library', () => {
     const missing = new Set(selected);
     const ids: string[] = [];
     for (const saved of favorites.value) {
+      if (saved.groupId !== DEFAULT_GROUP_ID) {
+        continue;
+      }
       const path = fullLocation(saved.path, home);
       if (selected.has(path)) {
         missing.delete(path);
@@ -112,27 +116,35 @@ export const useLibrary = defineStore('library', () => {
 
   async function changeFavorites(change: FavoriteChange): Promise<void> {
     try {
+      const before = favorites.value.length;
       favorites.value = await call(commands.favoritesChange(change));
+      if ((change.action === 'drop' || change.action === 'copy') && favorites.value.length > before
+        && useSession().collapsedSections.includes('group:' + change.group)) {
+        const destination = groups.value.find((group) => group.id === change.group);
+        if (destination) {
+          notices.show('Added to ' + destination.name);
+        }
+      }
     } catch (failure) {
       notices.failed('Couldn’t update favourites', failure);
     }
   }
 
-  async function dropFavorites(entries: readonly ListedItem[], group: string): Promise<void> {
+  async function dropFavorites(entries: readonly ListedItem[], group: string, index: number | null = null): Promise<void> {
     if (!entries.length || !entries.every(canFavorite)) {
-      notices.show('Only files and folders can be added to favourites. Extract files from archives first.', 'error');
+      notices.show('Only files and folders can be added as shortcuts. Extract files from archives first.', 'error');
       return;
     }
-    await changeFavorites({ action: 'drop', group, items: entries.map(favoriteItem) });
+    await changeFavorites({ action: 'drop', group, index, items: entries.map(favoriteItem) });
   }
 
   /** Tauri supplies paths only. Check every item before submitting the group drop. */
-  async function dropExternalFavorites(paths: readonly string[], group: string): Promise<void> {
+  async function dropExternalFavorites(paths: readonly string[], group: string, index: number | null = null): Promise<void> {
     try {
       const entries = await Promise.all(paths.map((path) => call(commands.entryDetails(path, null))));
-      await dropFavorites(entries, group);
+      await dropFavorites(entries, group, index);
     } catch (failure) {
-      notices.failed('Couldn’t add the dropped items to favourites', failure);
+      notices.failed('Couldn’t add the dropped shortcuts', failure);
     }
   }
 
@@ -140,9 +152,14 @@ export const useLibrary = defineStore('library', () => {
     return changeFavorites({ action: 'remove', ids: [id] });
   }
 
-  /** The favourite that opens `path`, in any group; one saved as `~/…` counts. */
+  /** The star reflects only the built-in Favorites group. */
   function favoriteAt(path: string, home: string): Bookmark_Serialize | null {
-    return favorites.value.find((favorite) => fullLocation(favorite.path, home) === path) ?? null;
+    return shortcutAt(DEFAULT_GROUP_ID, path, home);
+  }
+
+  function shortcutAt(group: string, path: string, home: string): Bookmark_Serialize | null {
+    const target = fullLocation(path, home);
+    return favorites.value.find((row) => row.groupId === group && fullLocation(row.path, home) === target) ?? null;
   }
 
   async function toggleFavorite(path: string, home: string): Promise<void> {
@@ -262,8 +279,10 @@ export const useLibrary = defineStore('library', () => {
     dropExternalFavorites,
     removeFavorite,
     favoriteAt,
+    shortcutAt,
     toggleFavorite,
     moveFavorite,
+    copyFavorite: (id: string, group: string, index: number) => changeFavorites({ action: 'copy', id, group, index }),
     addGroup,
     removeGroup,
     removeRecent,
