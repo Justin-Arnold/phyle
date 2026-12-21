@@ -64,9 +64,9 @@ to permanent deletion. The shared Trash browser is a separate Files feature.
 
 ## Sidebar and workspace
 
-Open **Tools → Disk Management** to return to your last disk tool. The arrow
-expands the group without changing views. Pick a tool to open it in the centre
-of the window. **Back to Files** restores the two panes with their tabs,
+Click anywhere on **Disk Management** or **Custom Tools** to expand or
+collapse that group without changing views. Choose a disk tool to open it
+in the centre of the window. **Back to Files** restores both panes with their tabs,
 selections and scroll positions. Choosing a location such as Downloads opens
 it in the last active pane. Your scan and cleanup list stay available.
 

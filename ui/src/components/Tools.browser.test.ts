@@ -294,23 +294,37 @@ describe('custom tools and the terminal', () => {
     await expect.poll(() => backend.callsOf('launch_tool')).toEqual([{ request: { mode: { kind: 'direct' }, command: 'wc', input: 'selection', paths: [`${HOME}/report.txt`], cwd: HOME } }]);
   });
 
-  it('highlights the active tool and remembers it when its group is collapsed', async () => {
+  it('uses one toggle per tool group without changing the current view', async () => {
     const stop = mount(ToolsSection, {}, document.querySelector<HTMLElement>('[data-test-root]')!);
     try {
+      const disk = button('Disk Management')!;
+      const custom = button('Custom Tools')!;
+      expect(disk.getAttribute('aria-expanded')).toBe('true');
+      expect(custom.getAttribute('aria-expanded')).toBe('true');
       button('Duplicate Finder')!.click();
       await nextTick();
       expect(button('Duplicate Finder')?.getAttribute('aria-current')).toBe('page');
-      document.querySelector<HTMLButtonElement>('[aria-label="Disk Management tools"]')?.click();
+
+      disk.click();
       await nextTick();
+      expect(disk.getAttribute('aria-expanded')).toBe('false');
+      expect(disk.getAttribute('aria-current')).toBe('page');
       expect(button('Duplicate Finder')).toBeNull();
-      expect(button('Disk Management')?.getAttribute('aria-current')).toBe('page');
+      expect(custom.getAttribute('aria-expanded')).toBe('true');
       expect(useSurface().files).toBe(false);
-      useWorkspace().openHere(HOME);
-      expect(useSurface().files).toBe(true);
-      button('Disk Management')!.click();
-      document.querySelector<HTMLButtonElement>('[aria-label="Disk Management tools"]')?.click();
+
+      custom.click();
       await nextTick();
-      expect(button('Duplicate Finder')?.getAttribute('aria-current')).toBe('page');
+      expect(custom.getAttribute('aria-expanded')).toBe('false');
+      expect(disk.closest('section')?.querySelectorAll('button')).toHaveLength(2);
+      useWorkspace().openHere(HOME);
+      disk.focus();
+      await userEvent.keyboard('{Enter}');
+      await expect.poll(() => disk.getAttribute('aria-expanded')).toBe('true');
+      expect(useSurface().files).toBe(true);
+      expect(disk.hasAttribute('aria-current')).toBe(false);
+      expect(button('Duplicate Finder')).not.toBeNull();
+      expect(custom.getAttribute('aria-expanded')).toBe('false');
     } finally { stop(); }
   });
 

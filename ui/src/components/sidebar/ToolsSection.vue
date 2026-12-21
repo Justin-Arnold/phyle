@@ -50,23 +50,16 @@ function open(tool: typeof disk.tool) {
 
 <template>
   <SidebarSection title="Tools">
-    <div class="flex items-center">
-      <button
-        :class="[row, 'flex-1', current && !surface.diskExpanded ? highlight : '']"
-        :aria-current="current && !surface.diskExpanded ? 'page' : undefined"
-        @click="open(disk.tool)"
-      >
-        <LucideIcon :icon="HardDrive" /> Disk Management
-      </button>
-      <button
-        :class="row"
-        aria-label="Disk Management tools"
-        :aria-expanded="surface.diskExpanded"
-        @click="surface.diskExpanded=!surface.diskExpanded"
-      >
-        <LucideIcon :icon="surface.diskExpanded ? ChevronDown : ChevronRight" />
-      </button>
-    </div>
+    <button
+      :class="[row, current && !surface.diskExpanded ? highlight : '']"
+      :aria-current="current && !surface.diskExpanded ? 'page' : undefined"
+      :aria-expanded="surface.diskExpanded"
+      @click="surface.diskExpanded = !surface.diskExpanded"
+    >
+      <LucideIcon :icon="HardDrive" />
+      <span class="flex-1">Disk Management</span>
+      <LucideIcon :icon="surface.diskExpanded ? ChevronDown : ChevronRight" />
+    </button>
     <div
       v-if="surface.diskExpanded"
       class="ml-4 flex flex-col gap-px border-l border-line pl-1"
