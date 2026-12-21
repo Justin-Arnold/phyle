@@ -48,13 +48,9 @@ pub async fn by_default(
 /// file isn't downloaded for this.
 pub async fn choices(store: &Db, path: String) -> Result<AppChoices> {
     let item = Item::new(path)?;
-    let copy = item.local_copy().await?;
-    let (file_type, remembered) = item.remembered(store, copy.as_deref())?;
-
-    Ok(match copy {
-        Some(path) => AppChoices::for_file(&path, remembered),
-        None => AppChoices::for_type(file_type, remembered),
-    })
+    let file_type = item.selection_type();
+    let remembered = store.default_app(&file_type.key)?;
+    Ok(AppChoices::for_type(file_type, remembered))
 }
 
 /// Opens `path` with `editor_command`, or with its default app when no
@@ -98,12 +94,13 @@ pub async fn with_app(
     let item = Item::new(path)?;
     let copy = item.fetch(remotes).await?;
     let (file_type, remembered) = item.remembered(store, Some(&copy.path))?;
-    let choices = if copy.remote.is_some() {
-        AppChoices::for_type(file_type.clone(), remembered)
-    } else {
-        AppChoices::for_file(&copy.path, remembered)
-    };
-    let Some(chosen) = choices.apps.iter().find(|choice| choice.id == app_id) else {
+    let choices = AppChoices::for_type(file_type.clone(), remembered);
+    let Some(chosen) = choices
+        .apps
+        .iter()
+        .chain(&choices.other_apps)
+        .find(|choice| choice.id == app_id)
+    else {
         return Err(Error::new(
             ErrorKind::Launch,
             "The selected app is no longer available.",
@@ -170,13 +167,12 @@ impl Item {
         Ok((file_type, remembered))
     }
 
-    /// The item as a local file, without going to a remote: an archive
-    /// entry extracted, a local file as it is. `None` for a remote file.
-    async fn local_copy(&self) -> Result<Option<PathBuf>> {
+    /// Looking at app choices must never materialise a remote or archive member.
+    fn selection_type(&self) -> FileType {
         match &self.location {
-            Location::Archive(archive) => extract(archive).await.map(Some),
-            Location::Local(path) => Ok(Some(path.clone())),
-            Location::Remote(_) => Ok(None),
+            Location::Archive(archive) => FileType::of_name(archive.inner()),
+            Location::Local(path) => FileType::of_file(path),
+            Location::Remote(remote) => FileType::of_name(&remote.inner),
         }
     }
 

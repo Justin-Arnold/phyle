@@ -138,6 +138,7 @@ export class FakeBackend {
   /** Folders whose listing sends its entries and then waits, until it's stopped or `release` lets it finish. */
   readonly hangingFolders = new Set<string>();
   /** Files no app opens, which `launch_default` refuses as the backend does. */
+  noRecommendations = false;
   readonly withoutApp = new Set<string>();
   /** Folders whose listing fails after sending its entries, with the error it fails with. */
   readonly failingFolders = new Map<string, { code: ErrorKind; message: string }>();
@@ -653,12 +654,13 @@ export class FakeBackend {
       case 'launch_choices':
         return {
           fileType: { key: 'ext:txt', label: 'Plain text document', mimeType: 'text/plain', extension: 'txt' },
-          apps: [
+          otherApps: [{ id: 'kate.desktop', name: 'Kate', isSystemDefault: false, isRememberedDefault: false }],
+          apps: this.noRecommendations ? [] : [
             { id: 'org.gnome.TextEditor.desktop', name: 'Text Editor', description: 'Edit text files', desktopFile: '', isSystemDefault: true, isRememberedDefault: false },
             { id: 'code.desktop', name: 'Visual Studio Code', description: '', desktopFile: '', isSystemDefault: false, isRememberedDefault: false },
           ],
           rememberedAppId: null,
-          systemDefaultAppId: 'org.gnome.TextEditor.desktop',
+          systemDefaultAppId: this.noRecommendations ? null : 'org.gnome.TextEditor.desktop',
         };
       case 'groups_list':
         return this.groups;

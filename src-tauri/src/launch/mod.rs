@@ -10,7 +10,6 @@ pub mod open;
 pub mod terminal;
 mod tokenize;
 pub mod tools;
-mod xdg;
 
 pub use apps::AppChoices;
 pub use edit_sync::{EditSync, EditSyncDone, EditSyncFailed, SyncReport};

@@ -215,8 +215,6 @@ export type AgentKey = {
 export type AppChoice = {
 	id: string,
 	name: string,
-	description: string,
-	desktopFile: string,
 	isSystemDefault: boolean,
 	isRememberedDefault: boolean,
 };
@@ -228,6 +226,7 @@ export type AppChoices = AppChoices_Serialize | AppChoices_Deserialize;
 export type AppChoices_Deserialize = {
 	fileType: FileType_Deserialize,
 	apps: AppChoice[],
+	otherApps: AppChoice[],
 	rememberedAppId?: string | null,
 	systemDefaultAppId?: string | null,
 };
@@ -236,6 +235,7 @@ export type AppChoices_Deserialize = {
 export type AppChoices_Serialize = {
 	fileType: FileType_Serialize,
 	apps: AppChoice[],
+	otherApps: AppChoice[],
 	rememberedAppId: string | null,
 	systemDefaultAppId: string | null,
 };

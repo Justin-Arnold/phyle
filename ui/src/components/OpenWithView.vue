@@ -8,16 +8,17 @@ const emit = defineEmits<{ answer: [reply: OpenWithReply | null] }>();
 
 const chosen = ref<string | undefined>(undefined);
 const remember = ref(false);
+const expanded = ref(false);
 
 /** The app picked at first: the one remembered for this type, else the system's default, else the first. */
 function firstChoice(): string | undefined {
-  const { apps, rememberedAppId, systemDefaultAppId } = props.request.choices;
-  return rememberedAppId ?? systemDefaultAppId ?? apps[0]?.id;
+  return props.request.choices.apps[0]?.id;
 }
 
 watch(
   () => props.request,
   () => {
+    expanded.value = false;
     chosen.value = firstChoice();
     // With no app for the type yet, the one picked is likely the one wanted next time too.
     remember.value = props.request.noDefault ?? false;
@@ -25,14 +26,24 @@ watch(
   { immediate: true },
 );
 
-const apps = computed(() => props.request.choices.apps);
+const apps = computed(() => {
+  const choices = props.request.choices;
+  return expanded.value ? [...choices.apps, ...choices.otherApps] : choices.apps;
+});
+
+function toggleOthers(): void {
+  expanded.value = !expanded.value;
+  if (!apps.value.some((app) => app.id === chosen.value)) {
+    chosen.value = firstChoice();
+  }
+}
 const fileType = computed(() => {
   const type = props.request.choices.fileType;
   return type.extension ? `.${type.extension} files` : type.label || type.mimeType;
 });
 
 function open(): void {
-  if (chosen.value) {
+  if (chosen.value && apps.value.some((app) => app.id === chosen.value)) {
     emit('answer', { kind: 'app', appId: chosen.value, remember: remember.value });
   }
 }
@@ -84,10 +95,6 @@ const primary =
         >
           <span class="min-w-0 flex-1">
             <span class="block truncate">{{ app.name }}</span>
-            <span
-              v-if="app.description"
-              class="block truncate text-xs text-fg-faint"
-            >{{ app.description }}</span>
           </span>
           <span
             v-if="app.isRememberedDefault"
@@ -102,10 +109,19 @@ const primary =
           v-if="apps.length === 0"
           class="px-2 py-3 text-sm text-fg-faint"
         >
-          No installed app says it opens this kind of file.
+          No recommended apps found.
         </p>
       </ListboxContent>
     </ListboxRoot>
+    <button
+      v-if="request.choices.otherApps.length"
+      type="button"
+      :aria-expanded="expanded"
+      class="mt-2 rounded-sm px-1 py-0.5 text-sm text-accent hover:underline focus-visible:outline-accent"
+      @click="toggleOthers"
+    >
+      {{ expanded ? 'Hide other apps' : 'Show other apps' }}
+    </button>
     <label class="mt-3 flex items-center gap-2 text-sm text-fg">
       <input
         v-model="remember"

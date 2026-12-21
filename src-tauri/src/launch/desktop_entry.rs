@@ -27,11 +27,12 @@ impl DesktopEntry {
         let mut entries = application_dirs()
             .iter()
             .flat_map(|dir| desktop_files_in(dir))
+            // A hidden user override masks an entry from a later directory.
+            .filter(|file| seen.insert(file.file_name().unwrap_or_default().to_owned()))
             .filter_map(|file| Self::read(&file))
-            .filter(|entry| seen.insert(entry.id.clone()))
             .collect::<Vec<_>>();
 
-        entries.sort_by_key(|entry| entry.name.to_lowercase());
+        entries.sort_by_key(|entry| (entry.name.to_lowercase(), entry.id.clone()));
         entries
     }
 
@@ -90,11 +91,14 @@ impl DesktopEntry {
         })
     }
 
-    /// Whether the app lists `mime_type`, exactly or as `*/*`.
+    /// Catch-all handlers belong in Other apps.
     pub fn handles(&self, mime_type: &str) -> bool {
-        self.opens
-            .iter()
-            .any(|listed| listed == mime_type || listed == "*/*")
+        self.opens.iter().any(|listed| {
+            listed == mime_type
+                || (listed != "*/*"
+                    && (gio::content_type_equals(listed, mime_type)
+                        || super::file_types::canonical(listed) == mime_type))
+        })
     }
 
     /// The command line that opens `path` with this app.

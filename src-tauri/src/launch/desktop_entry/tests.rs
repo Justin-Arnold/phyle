@@ -183,9 +183,10 @@ fn parsing_a_desktop_file_reads_it_from_disk() {
 }
 
 #[test]
-fn an_app_handles_a_mime_type_it_lists_exactly_or_through_star_slash_star() {
+fn matches_equivalent_types_but_not_wildcards() {
     assert!(with_mime_types(&["text/plain"]).handles("text/plain"));
-    assert!(with_mime_types(&["*/*"]).handles("image/png"));
+    assert!(with_mime_types(&["video/x-matroska"]).handles("video/matroska"));
+    assert!(!with_mime_types(&["*/*"]).handles("image/png"));
     assert!(!with_mime_types(&["text/*"]).handles("text/plain"));
     assert!(!with_mime_types(&["Text/Plain"]).handles("text/plain"));
     assert!(!with_mime_types(&[]).handles("text/plain"));

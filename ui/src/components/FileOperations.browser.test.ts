@@ -528,6 +528,21 @@ describe('the file menu', () => {
 });
 
 describe('open with', () => {
+  it('waits for Show other apps when the file has no recommendations', async () => {
+    backend.noRecommendations = true;
+    await focusLeft(`${HOME}/notes.txt`);
+    useWorkspace().activeCommands()?.openWith();
+    await expect.poll(() => dialog()?.textContent).toContain('No recommended apps');
+    expect(dialog()?.textContent).not.toContain('Kate');
+    await userEvent.click(buttonNamed('Show other apps', dialog()!)!);
+    expect(buttonNamed('Open', dialog()!)?.disabled).toBe(true);
+    const kate = dialog()?.querySelector('[role=option]') as HTMLElement;
+    expect(kate.textContent).toContain('Kate');
+    await userEvent.click(kate);
+    await userEvent.click(buttonNamed('Open', dialog()!)!);
+    await expect.poll(() => backend.callsOf('launch_with')).toMatchObject([{ appId: 'kate.desktop' }]);
+  });
+
   it('lists the apps with the default picked, and opens with the one chosen', async () => {
     await focusLeft(`${HOME}/notes.txt`);
     useWorkspace().activeCommands()?.openWith();
