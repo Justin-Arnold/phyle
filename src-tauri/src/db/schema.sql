@@ -5,18 +5,6 @@ CREATE TABLE meta (
   value TEXT NOT NULL
 );
 
-CREATE TABLE bookmarks (
-  id TEXT PRIMARY KEY,
-  group_id TEXT NOT NULL DEFAULT 'favorites',
-  name TEXT NOT NULL,
-  path TEXT NOT NULL UNIQUE,
-  icon TEXT NOT NULL DEFAULT 'folder',
-  color TEXT,
-  position INTEGER NOT NULL,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-, is_file INTEGER NOT NULL DEFAULT 0 CHECK (is_file IN (0, 1)));
-
 CREATE TABLE bookmark_groups (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -24,10 +12,6 @@ CREATE TABLE bookmark_groups (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
-
-CREATE INDEX bookmarks_by_position ON bookmarks(position);
-
-CREATE INDEX bookmarks_by_group ON bookmarks(group_id, position);
 
 CREATE INDEX bookmark_groups_by_position ON bookmark_groups(position);
 
@@ -99,3 +83,21 @@ CREATE TABLE journal_items (
   error TEXT,
   PRIMARY KEY (job_id, position)
 ) WITHOUT ROWID;
+
+CREATE TABLE bookmarks (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL DEFAULT 'favorites',
+  name TEXT NOT NULL,
+  path TEXT NOT NULL,
+  icon TEXT NOT NULL DEFAULT 'folder',
+  color TEXT,
+  position INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  is_file INTEGER NOT NULL DEFAULT 0 CHECK (is_file IN (0, 1)),
+  UNIQUE (group_id, path)
+);
+
+CREATE INDEX bookmarks_by_position ON bookmarks(position);
+
+CREATE INDEX bookmarks_by_group ON bookmarks(group_id, position);

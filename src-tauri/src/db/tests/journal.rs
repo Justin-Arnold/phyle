@@ -542,7 +542,7 @@ fn a_file_from_the_interfaces_journal_moves_to_the_backends() {
 
     let store = fresh(&scratch);
 
-    assert_eq!(user_version(&store), 3);
+    assert_eq!(user_version(&store), crate::db::migrate::CURRENT as i64);
     let log = store.journal_list(10).expect("list the log").entries;
     let find = |id: &str| log.iter().find(|entry| entry.id == id).expect("entry");
     assert_eq!(find("copy-old").kind, JournalKind::Job);

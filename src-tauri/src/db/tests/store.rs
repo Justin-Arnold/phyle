@@ -115,7 +115,7 @@ fn a_new_file_is_brought_to_the_latest_version() {
     let store = fresh(&scratch);
 
     assert_eq!(UPGRADES.len(), 3);
-    assert_eq!(user_version(&store), 3);
+    assert_eq!(user_version(&store), crate::db::migrate::CURRENT as i64);
 
     let mut tables = raw(&store)
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -164,7 +164,7 @@ fn version_two_favourites_keep_their_ids_groups_labels_and_order() {
     fs::copy(&backup, &scratch.file).unwrap();
     for _ in 0..2 {
         let store = reopen(&scratch);
-        assert_eq!(user_version(&store), 3);
+        assert_eq!(user_version(&store), crate::db::migrate::CURRENT as i64);
         let listed = store.bookmarks().unwrap();
         assert_eq!(listed.len(), 2);
         for (index, (id, name, path)) in [
@@ -226,7 +226,7 @@ fn reopening_never_runs_an_upgrade_twice() {
     }
 
     let reopened = fresh(&scratch);
-    assert_eq!(user_version(&reopened), 3);
+    assert_eq!(user_version(&reopened), crate::db::migrate::CURRENT as i64);
     let error = reopened
         .default_app("ext:txt")
         .expect_err("the dropped table should stay dropped");
@@ -240,7 +240,7 @@ fn a_file_from_a_newer_phyle_is_refused_untouched() {
     {
         let store = fresh(&scratch);
         raw(&store)
-            .pragma_update(None, "user_version", 4_i64)
+            .pragma_update(None, "user_version", crate::db::migrate::CURRENT as i64 + 1)
             .expect("bump user_version");
     }
 
@@ -262,7 +262,7 @@ fn a_file_from_a_newer_phyle_is_refused_untouched() {
     let version: i64 = untouched
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .expect("read user_version");
-    assert_eq!(version, 4);
+    assert_eq!(version, crate::db::migrate::CURRENT as i64 + 1);
 }
 
 #[test]
@@ -280,7 +280,7 @@ fn a_negative_version_counts_as_no_upgrades_applied() {
     }
 
     let reopened = fresh(&scratch);
-    assert_eq!(user_version(&reopened), 3);
+    assert_eq!(user_version(&reopened), crate::db::migrate::CURRENT as i64);
     assert_eq!(
         reopened.pref(PrefKey::UiSettings).expect("read settings"),
         Some(serde_json::json!({ "kept": true }))
@@ -319,7 +319,7 @@ fn a_file_from_before_phyles_schema_is_kept_aside_and_a_new_one_started() {
     let store = fresh(&scratch);
     let kept = scratch.folder.join("phyle.db.old");
 
-    assert_eq!(user_version(&store), 3);
+    assert_eq!(user_version(&store), crate::db::migrate::CURRENT as i64);
     assert_eq!(count_rows(&store, "bookmarks"), 4, "the starter bookmarks");
     assert!(
         has_table(&kept, "settings_kv"),

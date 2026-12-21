@@ -14,6 +14,7 @@ const TARGET: &str = "migration:previous";
 
 type LossCheck = fn(&Connection) -> Sql<Option<String>>;
 
+#[derive(Clone, Copy)]
 pub(super) struct Pair {
     pub up: &'static str,
     pub down: &'static str,
@@ -21,7 +22,25 @@ pub(super) struct Pair {
     pub losses: Option<LossCheck>,
 }
 
-pub(super) const PAIRS: &[Pair] = &[];
+pub(super) const PAIRS: &[Pair] = &[Pair {
+    up: include_str!("migrations/004_group_shortcuts.up.sql"),
+    down: include_str!("migrations/004_group_shortcuts.down.sql"),
+    losses: Some(shortcut_losses),
+}];
+
+fn shortcut_losses(conn: &Connection) -> Sql<Option<String>> {
+    let count: i64 = conn
+        .query_row(
+            "SELECT count(*) - count(DISTINCT path) FROM bookmarks",
+            [],
+            |r| r.get(0),
+        )
+        .ctx(ACTION)?;
+    Ok((count > 0).then(|| {
+        let noun = if count == 1 { "shortcut" } else { "shortcuts" };
+        format!("{count} extra {noun} will be removed. Only one shortcut per path can be kept, preferring Favorites. Files are unaffected.")
+    }))
+}
 pub(super) const CURRENT: usize = BASE + PAIRS.len();
 
 pub(super) fn version(conn: &Connection) -> Sql<usize> {

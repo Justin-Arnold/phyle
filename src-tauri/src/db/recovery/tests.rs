@@ -1,4 +1,4 @@
-//! Simulate future builds with extra steps so a real database stays at V3.
+//! Simulate future builds with extra steps.
 use super::*;
 use crate::db::{location, migrate::Pair, Db};
 use std::fs;
@@ -27,7 +27,47 @@ impl Drop for Profile {
     }
 }
 
-const V4: Pair = Pair {
+fn future_steps(extra: &[Pair]) -> Vec<Pair> {
+    [migrate::PAIRS, extra].concat()
+}
+
+#[test]
+fn group_shortcuts_round_trip_with_one_preferred_entry_per_path() {
+    let db = Connection::open_in_memory().unwrap();
+    migrate::apply(&db, &[]).unwrap();
+    db.execute_batch(
+        "INSERT INTO bookmark_groups VALUES
+        ('a','A',2,1,1),('b','B',1,1,1),('c','C',1,1,1);
+        INSERT INTO bookmarks VALUES ('a1','a','Label','/path','custom','blue',5,6,7,1);",
+    )
+    .unwrap();
+    migrate::upgrade(&db).unwrap();
+    assert_eq!(migrate::target(&db).unwrap(), Some(3));
+    let count: i64 = db.query_row("SELECT count(*) FROM bookmarks WHERE group_id='a' AND name='Label' AND icon='custom' AND color='blue' AND position=5 AND is_file=1", [], |row| row.get(0)).unwrap();
+    assert_eq!(count, 1);
+    assert_eq!(migrate::PAIRS[0].losses.unwrap()(&db).unwrap(), None);
+    assert!(db.execute("INSERT INTO bookmarks SELECT 'other',group_id,name,path,icon,color,1,1,1,1 FROM bookmarks", []).is_err());
+    db.execute_batch(
+        "INSERT INTO bookmarks VALUES
+        ('f1','favorites','F','/path','file',NULL,0,1,1,1),
+        ('a2','a','A','/second','folder',NULL,0,1,1,0),
+        ('c2','c','C','/second','folder',NULL,0,1,1,0),
+        ('b2','b','B','/second','folder',NULL,0,1,1,0);",
+    )
+    .unwrap();
+    let losses = migrate::reverse(&db, 3, migrate::PAIRS).unwrap();
+    assert!(losses[0].starts_with("3 extra shortcuts"));
+    let kept: String = db
+        .query_row(
+            "SELECT group_concat(id) FROM (SELECT id FROM bookmarks ORDER BY id)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, "b2,f1");
+}
+
+const NOTES: Pair = Pair {
     up: "CREATE TABLE notes (note TEXT);",
     down: "DROP TABLE notes;",
     losses: Some(|db| {
@@ -37,7 +77,7 @@ const V4: Pair = Pair {
         Ok((count > 0).then(|| format!("{count} notes will be removed.")))
     }),
 };
-const V5: Pair = Pair {
+const COLOR: Pair = Pair {
     up: "CREATE TABLE color (id TEXT);",
     down: "DROP TABLE color;",
     losses: None,
@@ -53,17 +93,17 @@ const YES: Prompts = Prompts {
 fn future(profile: &Profile, loss: bool) {
     let db = profile.open();
     let conn = db.conn.lock().unwrap();
-    migrate::apply(&conn, &[V4, V5]).unwrap();
-    migrate::apply(&conn, &[V4, V5]).unwrap();
-    assert_eq!(migrate::target(&conn).unwrap(), Some(3));
+    migrate::apply(&conn, &future_steps(&[NOTES, COLOR])).unwrap();
+    migrate::apply(&conn, &future_steps(&[NOTES, COLOR])).unwrap();
+    assert_eq!(migrate::target(&conn).unwrap(), Some(migrate::CURRENT));
     conn.execute("INSERT INTO tags VALUES ('/latest','blue',99)", [])
         .unwrap();
     if loss {
         conn.execute("INSERT INTO notes VALUES ('new')", [])
             .unwrap();
     }
-    rollback::prepare(&conn, &profile.0, &[V4, V5]).unwrap();
-    assert_eq!(migrate::version(&conn).unwrap(), 5);
+    rollback::prepare(&conn, &profile.0, &future_steps(&[NOTES, COLOR])).unwrap();
+    assert_eq!(migrate::version(&conn).unwrap(), migrate::CURRENT + 2);
 }
 
 #[test]
@@ -85,7 +125,7 @@ fn skipped_versions_preserve_recent_changes_and_original_target() {
     assert_eq!(migrate::target(&db.conn.lock().unwrap()).unwrap(), None);
     let copies = backups::list(&p.0).0;
     assert_eq!(copies.len(), 1);
-    assert_eq!(copies[0].version, 5);
+    assert_eq!(copies[0].version, migrate::CURRENT + 2);
     assert!(!p.dir().join("rollback.json").exists());
 }
 
@@ -97,7 +137,7 @@ fn cancelling_a_lossy_rollback_preserves_the_source_and_can_be_retried() {
     assert!(before_open(&p.0, &SILENT).is_err());
     assert_eq!(files::digest(&p.0).unwrap(), hash);
     assert!(before_open(&p.0, &YES).unwrap().is_some());
-    assert_eq!(migrate::version(&p.raw()).unwrap(), 3);
+    assert_eq!(migrate::version(&p.raw()).unwrap(), migrate::CURRENT);
 }
 
 #[test]
@@ -115,7 +155,7 @@ fn changed_source_or_candidate_invalidates_rollback() {
             .execute("DELETE FROM tags", [])
             .unwrap();
         assert!(before_open(&p.0, &YES).is_err());
-        assert_eq!(migrate::version(&p.raw()).unwrap(), 5);
+        assert_eq!(migrate::version(&p.raw()).unwrap(), migrate::CURRENT + 2);
     }
 }
 
@@ -125,7 +165,7 @@ fn an_unfinished_session_never_reuses_the_last_copy() {
     future(&p, false);
     rollback::invalidate(&p.0).unwrap();
     assert!(before_open(&p.0, &YES).is_err());
-    assert_eq!(migrate::version(&p.raw()).unwrap(), 5);
+    assert_eq!(migrate::version(&p.raw()).unwrap(), migrate::CURRENT + 2);
 }
 
 #[test]
@@ -135,18 +175,18 @@ fn failing_a_jump_rolls_back_all_steps_and_target() {
     let db = p.raw();
     let failed = Pair {
         up: "INSERT INTO missing VALUES(1)",
-        ..V5
+        ..COLOR
     };
-    assert!(migrate::apply(&db, &[V4, failed]).is_err());
-    assert_eq!(migrate::version(&db).unwrap(), 3);
+    assert!(migrate::apply(&db, &future_steps(&[NOTES, failed])).is_err());
+    assert_eq!(migrate::version(&db).unwrap(), migrate::CURRENT);
     assert_eq!(migrate::target(&db).unwrap(), None);
     assert!(!migrate::has_table(&db, "notes").unwrap());
     let bad = Pair {
         down: "DELETE FROM missing",
-        ..V4
+        ..NOTES
     };
-    migrate::apply(&db, &[V4, V5]).unwrap();
-    assert!(rollback::prepare(&db, &p.0, &[bad, V5]).is_err());
+    migrate::apply(&db, &future_steps(&[NOTES, COLOR])).unwrap();
+    assert!(rollback::prepare(&db, &p.0, &future_steps(&[bad, COLOR])).is_err());
     assert!(!p.dir().join("rollback.json").exists());
     assert!(migrate::has_table(&db, "color").unwrap());
 }
@@ -156,12 +196,15 @@ fn advancing_again_targets_the_last_successful_upgrade() {
     let p = Profile::new();
     drop(p.open());
     let db = p.raw();
-    migrate::apply(&db, &[V4]).unwrap();
-    migrate::apply(&db, &[V4, V5]).unwrap();
-    assert_eq!(migrate::target(&db).unwrap(), Some(4));
-    rollback::prepare(&db, &p.0, &[V4, V5]).unwrap();
+    migrate::apply(&db, &future_steps(&[NOTES])).unwrap();
+    migrate::apply(&db, &future_steps(&[NOTES, COLOR])).unwrap();
+    assert_eq!(migrate::target(&db).unwrap(), Some(migrate::CURRENT + 1));
+    rollback::prepare(&db, &p.0, &future_steps(&[NOTES, COLOR])).unwrap();
     drop(db);
-    assert!(before_open(&p.0, &YES).is_err(), "V3 cannot use a V4 copy");
+    assert!(
+        before_open(&p.0, &YES).is_err(),
+        "cannot use a copy newer than this build"
+    );
 }
 
 #[test]
@@ -283,7 +326,7 @@ fn v2_upgrade_creates_a_standalone_backup_before_changing_anything() {
     assert_eq!(copy.version, 2);
     let kept = restore::install(&p.0, &copy).unwrap();
     assert!(kept.join("phyle.db").exists());
-    assert_eq!(migrate::version(&p.raw()).unwrap(), 3);
+    assert_eq!(migrate::version(&p.raw()).unwrap(), migrate::CURRENT);
     fs::write(&copy.path, b"bad").unwrap();
     assert!(restore::install(&p.0, &copy).is_err());
     assert!(location::claim(&p.0).unwrap().is_some());
