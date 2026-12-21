@@ -228,6 +228,7 @@ async function run(action: string, chosen: MenuTarget): Promise<void> {
     case 'collapse-all':
       session.setCollapsed([
         'network', 'devices', 'recent', 'remotes',
+        ...(diskBuild ? ['tools'] : []),
         ...library.groups.map((group) => 'group:' + group.id),
       ], action === 'collapse-all');
       return;

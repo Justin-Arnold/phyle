@@ -49,7 +49,10 @@ function open(tool: typeof disk.tool) {
 </script>
 
 <template>
-  <SidebarSection title="Tools">
+  <SidebarSection
+    title="Tools"
+    section-id="tools"
+  >
     <button
       :class="[row, current && !surface.diskExpanded ? highlight : '']"
       :aria-current="current && !surface.diskExpanded ? 'page' : undefined"

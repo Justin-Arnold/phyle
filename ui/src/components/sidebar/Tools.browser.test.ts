@@ -21,7 +21,7 @@ it('opens each disk tool and preserves the last choice when toggling the group i
     expect(host.querySelector('[aria-current]')?.textContent?.trim()).toBe(tool);
   }
   surface.showFiles();
-  host.querySelector<HTMLButtonElement>('[aria-expanded]')!.click();
+  click('Disk Management');
   await nextTick();
   expect(surface.files).toBe(true);
   click('Disk Management');

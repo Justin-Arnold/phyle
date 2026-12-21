@@ -316,7 +316,8 @@ describe('custom tools and the terminal', () => {
       custom.click();
       await nextTick();
       expect(custom.getAttribute('aria-expanded')).toBe('false');
-      expect(disk.closest('section')?.querySelectorAll('button')).toHaveLength(2);
+      const section = disk.closest('[data-section="tools"]')!;
+      expect([...section.querySelectorAll(':scope > button')]).toEqual([disk, custom]);
       useWorkspace().openHere(HOME);
       disk.focus();
       await userEvent.keyboard('{Enter}');
@@ -325,6 +326,16 @@ describe('custom tools and the terminal', () => {
       expect(disk.hasAttribute('aria-current')).toBe(false);
       expect(button('Duplicate Finder')).not.toBeNull();
       expect(custom.getAttribute('aria-expanded')).toBe('false');
+
+      const header = section.querySelector<HTMLButtonElement>('h2 button')!;
+      header.click();
+      await nextTick();
+      expect(button('Disk Management')).toBeNull();
+      expect(button('Custom Tools')).toBeNull();
+      header.click();
+      await nextTick();
+      expect(button('Disk Management')?.getAttribute('aria-expanded')).toBe('true');
+      expect(button('Custom Tools')?.getAttribute('aria-expanded')).toBe('false');
     } finally { stop(); }
   });
 
