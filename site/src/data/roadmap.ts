@@ -142,7 +142,6 @@ const milestones: Milestone[] = [
 				lead: 'Browse in step:',
 				text: 'a toggle that makes the other pane follow you into the same folder, handy for a local folder and its copy on the NAS.',
 			},
-			{ id: 'pin-tools', text: 'Pin your own tools to the toolbar.' },
 			{ id: 'clear-log', text: 'Clear the Log.' },
 			{
 				id: 'smaller-fixes',
