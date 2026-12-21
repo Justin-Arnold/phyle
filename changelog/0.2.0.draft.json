@@ -26,6 +26,12 @@
       "docs": "/docs/panes-and-navigation/#the-sidebar"
     },
     {
+      "title": "Rename shortcuts and groups inline",
+      "roadmap": "rename-favourites",
+      "description": "Press F2 on a sidebar shortcut or custom group to edit its name. Each shortcut can have its own label. Right-click a shortcut and choose Use default name to reset it, even when the drive or server is offline.",
+      "docs": "/docs/panes-and-navigation/#rename-shortcuts-and-groups"
+    },
+    {
       "title": "Database backups and recovery",
       "description": "Phyle saves a backup before changing the database version. Choose the folder and how many backups to keep in Settings → Safety. Quit Phyle and run phyle db recover to restore a backup.",
       "docs": "/docs/transfers-and-tools/#database-backups-and-recovery"

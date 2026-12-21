@@ -35,6 +35,7 @@ export const shortcutGroups: ShortcutGroup[] = [
 			{ action: 'Keyboard shortcuts', keys: [['F1']] },
 			{ action: 'Settings', keys: [['Ctrl', ',']] },
 			{ action: 'Show or hide the sidebar', keys: [['Ctrl', 'B']] },
+			{ action: 'Rename the focused sidebar shortcut or custom group', keys: [['F2']] },
 			{ action: 'Show the preview panel', keys: [['F3'], ['Alt', 'Enter']] },
 			{ action: 'Show or hide the preview panel', keys: [['Ctrl', 'Q']] },
 			{ action: 'Swap the panes', keys: [['Ctrl', 'U']] },

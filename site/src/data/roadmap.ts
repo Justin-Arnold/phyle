@@ -133,7 +133,7 @@ const milestones: Milestone[] = [
 				id: 'sidebar-sections',
 				text: 'Collapse sections per workspace, rename groups and manage shortcuts from sidebar menus.',
 			},
-			{ id: 'rename-favourites', text: 'Rename individual favourites.' },
+			{ id: 'rename-favourites', text: 'Rename shortcuts and custom groups inline, and restore default shortcut names.' },
 			{ id: 'window-buttons', text: 'Preview and choose macOS, GNOME or Windows style for the window buttons.' },
 			{ id: 'column-widths', text: 'Column widths for each pane on its own.' },
 			{ id: 'mouse-navigation', text: 'The mouse’s back and forward buttons.' },
