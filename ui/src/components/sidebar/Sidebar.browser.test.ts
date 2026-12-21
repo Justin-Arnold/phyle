@@ -28,6 +28,7 @@ let pinia: ReturnType<typeof createPinia>;
 let unmount: () => void;
 
 const sidebar = () => document.querySelector<HTMLElement>('nav[aria-label=Sidebar]');
+const fileSystem = () => sidebar()?.querySelector<HTMLElement>('[data-sidebar-item="location"][data-item-id="/"]') ?? null;
 /** The footer below the sidebar's list, which holds the workspaces menu. */
 const sidebarFooter = () => sidebar()?.parentElement?.querySelector<HTMLElement>(':scope > footer') ?? null;
 const dialog = () => document.querySelector<HTMLElement>('[role=dialog]');
@@ -125,6 +126,22 @@ afterEach(() => {
 describe('collapsible sections', () => {
   const heading = (id: string) => sidebar()?.querySelector<HTMLButtonElement>(`[data-section="${id}"] h2 button`);
 
+  it('keeps File System first and accessible even with a saved collapse for the former heading', async () => {
+    useSession().setCollapsed(['locations'], true);
+    await nextTick();
+    expect(heading('locations')).toBeNull();
+    expect(sidebar()?.firstElementChild).toBe(fileSystem());
+    const button = fileSystem()!.querySelector('button')!;
+    expect(button.hasAttribute('aria-expanded')).toBe(false);
+    openMenu(button);
+    await expect.poll(() => menuItem('Open in new tab')).not.toBeNull();
+    expect(menuItem('Collapse')).toBeNull();
+    expect(menuItem('Expand')).toBeNull();
+    menuItem('Open in new tab')?.click();
+    await expect.poll(() => usePane('left').location).toBe('/');
+    expect(usePane('left').tabList).toHaveLength(2);
+  });
+
   it('folds groups independently, keeps the heading reachable and saves the default layout', async () => {
     backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
     await useLibrary().load();
@@ -134,7 +151,7 @@ describe('collapsible sections', () => {
     await expect.poll(() => favorites.getAttribute('aria-expanded')).toBe('false');
     expect(row('Favorites', 'docs')).toBeNull();
     expect(heading('group:work')?.getAttribute('aria-expanded')).toBe('true');
-    expect(heading('locations')?.getAttribute('aria-expanded')).toBe('true');
+    expect(heading('remotes')?.getAttribute('aria-expanded')).toBe('true');
     await useSession().flush();
     expect(backend.callsOf('prefs_save').filter((c) => c.key === 'ui:session').at(-1)?.value)
       .toMatchObject({ layout: { collapsedSections: ['group:favorites'] } });
@@ -143,19 +160,23 @@ describe('collapsible sections', () => {
   });
 
   it('opens a heading menu from the keyboard and restores focus without toggling on Escape', async () => {
-    const locations = heading('locations')!;
-    locations.focus();
+    backend.drives = [
+      { name: 'USB', path: '/run/media/test/USB', devicePath: '/dev/sdd1', isRemovable: true, isMounted: true, needsUnlock: false },
+    ];
+    await useDrives().refresh();
+    const devices = heading('devices')!;
+    devices.focus();
     await userEvent.keyboard('{Shift>}{F10}{/Shift}');
     await expect.poll(() => menuItem('Collapse')).not.toBeNull();
     expect(menu()?.querySelectorAll('[role=menuitem]')).toHaveLength(1);
     await userEvent.keyboard('{Escape}');
-    await expect.poll(() => document.activeElement).toBe(locations);
-    expect(locations.getAttribute('aria-expanded')).toBe('true');
-    openMenu(locations);
+    await expect.poll(() => document.activeElement).toBe(devices);
+    expect(devices.getAttribute('aria-expanded')).toBe('true');
+    openMenu(devices);
     await expect.poll(() => menuItem('Collapse')).not.toBeNull();
     menuItem('Collapse')?.click();
-    await expect.poll(() => locations.getAttribute('aria-expanded')).toBe('false');
-    openMenu(locations);
+    await expect.poll(() => devices.getAttribute('aria-expanded')).toBe('false');
+    openMenu(devices);
     await expect.poll(() => menuItem('Expand')).not.toBeNull();
   });
 
@@ -175,6 +196,8 @@ describe('collapsible sections', () => {
     expect(menuItem('Connect to server')).not.toBeNull();
     menuItem('Collapse all')?.click();
     await expect.poll(() => sidebar()?.querySelectorAll('h2 button[aria-expanded=true]').length).toBe(0);
+    expect(useSession().collapsedSections).not.toContain('locations');
+    expect(fileSystem()?.querySelector('button')?.textContent).toContain('File System');
     openMenu(sidebar());
     await expect.poll(() => menuItem('Expand all')).not.toBeNull();
     menuItem('Expand all')?.click();
@@ -226,7 +249,7 @@ describe('collapsible sections', () => {
   it('keeps temporary pane changes separate from the last workspace and the default sidebar', async () => {
     const session = useSession();
     useSettings().update({ features: { ...useSettings().settings.features, workspaces: true } });
-    heading('locations')?.click();
+    heading('group:favorites')?.click();
     const create = session.saveWorkspace();
     await expect.poll(dialogField).not.toBeNull();
     await userEvent.keyboard('{Enter}');
@@ -241,20 +264,20 @@ describe('collapsible sections', () => {
     expect(session.workspaces[0]?.panes).toEqual(saved);
     const state = backend.callsOf('prefs_save').filter((c) => c.key === 'ui:session').at(-1)?.value;
     expect(state).toMatchObject({ lastWorkspace: id, activeWorkspace: null,
-      layout: { collapsedSections: ['locations'] },
-      workspaces: [{ id, collapsedSections: ['locations', 'remotes'] }] });
+      layout: { collapsedSections: ['group:favorites'] },
+      workspaces: [{ id, collapsedSections: ['group:favorites', 'remotes'] }] });
     useSettings().update({ features: { ...useSettings().settings.features, workspaces: false } });
-    expect(session.collapsedSections).toEqual(['locations']);
+    expect(session.collapsedSections).toEqual(['group:favorites']);
     useSettings().update({ features: { ...useSettings().settings.features, workspaces: true } });
     session.applyWorkspace(id);
-    expect(session.collapsedSections).toEqual(['locations', 'remotes']);
+    expect(session.collapsedSections).toEqual(['group:favorites', 'remotes']);
   });
 });
 
 describe('icons and actions', () => {
   it('marks each place with an icon by where it is, tinted by its tag, and the current one in the accent', async () => {
     await expect.poll(() => rowIcon('Favorites', 'docs')).not.toBeNull();
-    expect(rowIcon('Locations', 'File System')?.getAttribute('data-icon')).toBe('hard-drive');
+    expect(fileSystem()?.querySelector('[data-icon]')?.getAttribute('data-icon')).toBe('hard-drive');
     expect(rowIcon('Favorites', 'docs')?.getAttribute('data-icon')).toBe('folder');
     expect(rowIcon('Favorites', 'docs')?.classList).toContain('text-fg-muted');
     expect(rowIcon('Recent', 'music')?.getAttribute('data-icon')).toBe('folder');
@@ -403,7 +426,7 @@ describe('favourites', () => {
     expect(button.getAttribute('aria-expanded')).toBe('false');
     hover(button, 'left');
     await expect.poll(() => button.getAttribute('aria-expanded')).toBe('true');
-    hover(row('Locations', 'File System')!, 'left');
+    hover(fileSystem()!, 'left');
     await expect.poll(() => button.getAttribute('aria-expanded')).toBe('false');
     hover(button, 'outside');
     await expect.poll(() => button.getAttribute('aria-expanded')).toBe('true');
@@ -494,7 +517,7 @@ describe('favourites', () => {
       const box = element?.getBoundingClientRect();
       return [(box?.left ?? 0) + 40, (box?.top ?? 0) + (box?.height ?? 0) / 2] as const;
     };
-    const [rootX, rootY] = at(row('Locations', 'File System'));
+    const [rootX, rootY] = at(fileSystem());
     expect(dropTargetAt(rootX, rootY, [`${HOME}/todo.txt`], () => HOME)?.folder).toBe('/');
     const [recentX, recentY] = at(row('Recent', 'music'));
     expect(dropTargetAt(recentX, recentY, [`${HOME}/todo.txt`], () => HOME)?.folder).toBe(`${HOME}/music`);
@@ -1235,15 +1258,14 @@ describe('network', () => {
     useNetwork().start();
   });
 
-  it('sits below Locations, and stops looking when turned off', async () => {
+  it('sits below File System and stops looking when turned off', async () => {
     backend.networkServers = [NAS];
     turn(true);
     await expect.poll(() => rowButton('Network', 'truenas')?.textContent ?? '').toContain('SMB');
     expect(backend.callsOf('network_browse')).toEqual([{ on: true }]);
     expect(rowIcon('Network', 'truenas')?.getAttribute('data-icon')).toBe('server');
     expect(rowButton('Network', 'truenas')?.title).toBe('truenas.local · 10.0.0.20 · fd07::20');
-    const titles = [...(sidebar()?.querySelectorAll<HTMLElement>('section[aria-label]') ?? [])].map((each) => each.getAttribute('aria-label'));
-    expect(titles.slice(0, 2)).toEqual(['Locations', 'Network']);
+    expect(fileSystem()?.nextElementSibling).toBe(section());
 
     turn(false);
     await expect.poll(section).toBeNull();

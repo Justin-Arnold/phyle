@@ -24,7 +24,6 @@ import RecentSection from './RecentSection.vue';
 import RemotesSection from './RemotesSection.vue';
 import SidebarMenu from './SidebarMenu.vue';
 import SidebarRow from './SidebarRow.vue';
-import SidebarSection from './SidebarSection.vue';
 
 withDefaults(
   defineProps<{
@@ -209,7 +208,7 @@ async function run(action: string, chosen: MenuTarget): Promise<void> {
     case 'expand-all':
     case 'collapse-all':
       session.setCollapsed([
-        'locations', 'network', 'devices', 'recent', 'remotes',
+        'network', 'devices', 'recent', 'remotes',
         ...library.groups.map((group) => 'group:' + group.id),
       ], action === 'collapse-all');
       return;
@@ -275,21 +274,17 @@ async function run(action: string, chosen: MenuTarget): Promise<void> {
           @contextmenu.capture="onContextMenu"
           @keydown="onKeydown"
         >
-          <SidebarSection
-            title="Locations"
-            section-id="locations"
-          >
-            <SidebarRow
-              kind="location"
-              item-id="/"
-              label="File System"
-              icon="hard-drive"
-              :current="here === '/'"
-              hint="/"
-              drop-folder="/"
-              @activate="(inNewTab: boolean) => workspace.openHere('/', inNewTab)"
-            />
-          </SidebarSection>
+          <SidebarRow
+            class="shrink-0"
+            kind="location"
+            item-id="/"
+            label="File System"
+            icon="hard-drive"
+            :current="here === '/'"
+            hint="/"
+            drop-folder="/"
+            @activate="(inNewTab: boolean) => workspace.openHere('/', inNewTab)"
+          />
           <NetworkSection />
           <DevicesSection />
           <FavoritesSection />
