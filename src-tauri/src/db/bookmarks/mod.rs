@@ -6,7 +6,7 @@ mod batch;
 mod groups;
 mod seed;
 
-use rusqlite::{params, Connection, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use super::query::{with_tx, Context, Record, Sql};
@@ -183,6 +183,30 @@ impl Db {
                     .at(bookmark.path)
                     .into()
             })
+        })
+    }
+
+    /// A label belongs to one shortcut, even when other groups save the same path.
+    pub fn rename_bookmark(&self, id: String, name: String) -> Result<Bookmark> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Enter a shortcut name.",
+            ));
+        }
+        self.run(|conn| {
+            conn.query_row(
+                &format!(
+                    "UPDATE bookmarks SET name = ?1, updated_at = ?2 WHERE id = ?3 RETURNING {}",
+                    Bookmark::COLUMNS
+                ),
+                params![name, now_secs(), id],
+                Bookmark::from_row,
+            )
+            .optional()
+            .ctx("Unable to rename shortcut")?
+            .ok_or_else(|| Error::new(ErrorKind::Missing, "The shortcut no longer exists.").into())
         })
     }
 

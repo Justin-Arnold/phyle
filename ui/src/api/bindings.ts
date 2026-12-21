@@ -56,6 +56,7 @@ export const commands = {
 	favoritesList: (options?: InvokeOptions) => typedError<Bookmark_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("favorites_list", undefined, options)),
 	favoritesChange: (change: FavoriteChange_Deserialize, options?: InvokeOptions) => typedError<Bookmark_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("favorites_change", { change }, options)),
 	favoriteAdd: (favorite: NewBookmark_Deserialize, options?: InvokeOptions) => typedError<Bookmark_Serialize, CommandError_Serialize>(__TAURI_INVOKE("favorite_add", { favorite }, options)),
+	favoriteRename: (id: string, name: string, options?: InvokeOptions) => typedError<Bookmark_Serialize, CommandError_Serialize>(__TAURI_INVOKE("favorite_rename", { id, name }, options)),
 	favoriteRemove: (id: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("favorite_remove", { id }, options)),
 	favoriteMove: (id: string, targetGroupId: string | null, targetIndex: number, options?: InvokeOptions) => typedError<Bookmark_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("favorite_move", { id, targetGroupId, targetIndex }, options)),
 	groupsList: (options?: InvokeOptions) => typedError<BookmarkGroup[], CommandError_Serialize>(__TAURI_INVOKE("groups_list", undefined, options)),

@@ -43,6 +43,7 @@ pub fn builder() -> Builder<Wry> {
             api::library::favorites_list,
             api::library::favorites_change,
             api::library::favorite_add,
+            api::library::favorite_rename,
             api::library::favorite_remove,
             api::library::favorite_move,
             api::library::groups_list,

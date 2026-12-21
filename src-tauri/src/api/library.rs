@@ -46,6 +46,14 @@ pub async fn favorite_add(favorite: NewBookmark, store: State<'_, Db>) -> Result
 
 #[tauri::command]
 #[specta::specta]
+pub async fn favorite_rename(id: String, name: String, store: State<'_, Db>) -> Result<Bookmark> {
+    store
+        .in_background(move |db| db.rename_bookmark(id, name))
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn favorite_remove(id: String, store: State<'_, Db>) -> Result<()> {
     store.in_background(move |db| db.remove_bookmark(id)).await
 }

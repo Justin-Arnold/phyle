@@ -280,6 +280,65 @@ fn duplicate_paths_are_independent_across_groups_and_unchanged_within_one() {
 }
 
 #[test]
+fn renaming_one_shortcut_allows_matching_labels_and_survives_reopening() {
+    let scratch = Scratch::new("rename-shortcut");
+    let store = fresh(&scratch);
+    let work = store.add_group("Work".into()).unwrap().id;
+    let path = "/offline/projects";
+    let original = store.add_bookmark(new_bookmark(path)).unwrap();
+    let other = store
+        .add_bookmark(new_bookmark_in(path, "Projects", &work))
+        .unwrap();
+    store
+        .add_bookmark(new_bookmark_in("/elsewhere", "Code", &work))
+        .unwrap();
+    let renamed = store
+        .rename_bookmark(other.id.clone(), " Code ".into())
+        .unwrap();
+    assert_eq!(renamed.id, other.id);
+    assert_eq!(renamed.name, "Code");
+    assert_eq!(renamed.path, path);
+    assert_eq!(renamed.group_id, work);
+    assert_eq!(renamed.position, other.position);
+    assert_eq!(renamed.created_at, other.created_at);
+    drop(store);
+
+    let store = super::reopen(&scratch);
+    assert_eq!(positions_in(&store, &work), numbered(&["Code", "Code"]));
+    let saved = store.bookmarks().unwrap();
+    let first = saved.iter().find(|row| row.id == original.id).unwrap();
+    assert_eq!(first.name, original.name);
+    assert_eq!(first.path, path);
+}
+
+#[test]
+fn rejected_shortcut_renames_leave_the_saved_label_intact() {
+    let scratch = Scratch::new("reject-shortcut-rename");
+    let store = fresh(&scratch);
+    let id = store.add_bookmark(new_bookmark("/offline")).unwrap().id;
+    let before = serde_json::to_value(store.bookmarks().unwrap()).unwrap();
+    let rename = |id: &str, name: &str| {
+        store
+            .rename_bookmark(id.into(), name.into())
+            .unwrap_err()
+            .kind
+    };
+    assert_eq!(rename(&id, "   "), ErrorKind::InvalidInput);
+    assert_eq!(rename("absent", "Changed"), ErrorKind::Missing);
+    raw(&store)
+        .execute_batch(
+            "CREATE TEMP TRIGGER fail_rename BEFORE UPDATE OF name ON bookmarks
+             BEGIN SELECT RAISE(ABORT, 'rename failed'); END;",
+        )
+        .unwrap();
+    assert_eq!(rename(&id, "Changed"), ErrorKind::Db);
+    assert_eq!(
+        serde_json::to_value(store.bookmarks().unwrap()).unwrap(),
+        before
+    );
+}
+
+#[test]
 fn adding_a_bookmark_with_a_blank_path_is_refused() {
     let scratch = Scratch::new("favorite-blank-path");
     let store = fresh(&scratch);
