@@ -5,7 +5,7 @@ import { useSurface } from '@/stores/surface';
 import { useDisk } from '@/stores/disk';
 import ToolsSection from './ToolsSection.vue';
 
-it('opens each tool, collapses without navigating and returns to the last tool', async () => {
+it('opens each disk tool and preserves the last choice when toggling the group in Files', async () => {
   const pinia = createPinia();
   setActivePinia(pinia);
   const surface = useSurface();
@@ -25,7 +25,10 @@ it('opens each tool, collapses without navigating and returns to the last tool',
   await nextTick();
   expect(surface.files).toBe(true);
   click('Disk Management');
+  await nextTick();
+  expect(surface.files).toBe(true);
   expect(disk.tool).toBe('Similar Media');
+  click('Similar Media');
   expect(surface.disk).toBe(true);
   app.unmount();
 });
