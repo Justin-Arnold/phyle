@@ -46,7 +46,7 @@ npm ci
 npm run tauri dev
 ```
 
-Without Nix you need Node 22, Rust 1.85+, and the WebKitGTK 4.1 and GTK 3
+Without Nix you need Node 22, Rust 1.95+, and the WebKitGTK 4.1 and GTK 3
 development packages.
 
 ## Checks
