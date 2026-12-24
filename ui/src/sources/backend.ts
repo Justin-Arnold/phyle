@@ -16,7 +16,7 @@ export function backendSource(): FolderSource {
 
   const source: FolderSource = {
     home: () => call(commands.folderHome()),
-    stream(path, sudoPassword, onBatch): Listing {
+    stream(path, sudoPassword, onBatch, quiet = false): Listing {
       if (isSynthetic(path)) {
         return synthetic.stream(path, sudoPassword, onBatch);
       }
@@ -55,7 +55,7 @@ export function backendSource(): FolderSource {
           settle();
         }
       });
-      call(commands.folderList(path, sudoPassword, id, batches)).catch((error: unknown) => settle(error));
+      call(commands.folderList(path, sudoPassword, id, batches, quiet)).catch((error: unknown) => settle(error));
       return {
         done,
         stop() {

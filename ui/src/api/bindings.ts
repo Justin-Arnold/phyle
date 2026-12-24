@@ -12,8 +12,9 @@ export const commands = {
 	 *  `batches` as they arrive, unsorted and tagged, and then a last message
 	 *  marked done. It fails when the folder can't be listed, sends nothing for
 	 *  30 seconds, or is stopped with `folder_list_stop`.
+	 *  A quiet listing never prompts for a remote sign-in.
 	 */
-	folderList: (path: string, sudoPassword: string | null, listing: string, batches: Channel<ListingBatch_Deserialize>, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("folder_list", { path, sudoPassword, listing, batches }, options)),
+	folderList: (path: string, sudoPassword: string | null, listing: string, batches: Channel<ListingBatch_Deserialize>, quiet: boolean, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("folder_list", { path, sudoPassword, listing, batches, quiet }, options)),
 	/**  Stops the listing `listing`, even one that hasn't started yet. */
 	folderListStop: (listing: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("folder_list_stop", { listing }, options)),
 	folderHome: (options?: InvokeOptions) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("folder_home", undefined, options)),
