@@ -5,6 +5,7 @@ import {
   HISTORY_LIMIT,
   historyBack,
   historyCurrent,
+  historyFollow,
   historyForward,
   historyStart,
   historyVisit,
@@ -16,6 +17,17 @@ function visited(...paths: [string, ...string[]]): History {
   const [first, ...rest] = paths;
   return rest.reduce(historyVisit, historyStart(first));
 }
+
+describe('historyFollow', () => {
+  it('matches the nearest visit in that direction and preserves skipped entries', () => {
+    const july = visited('/May', '/June', '/May', '/June', '/July');
+    const may = historyFollow(july, '/May', 'back');
+    expect(may).toEqual({ entries: july.entries, index: 2 });
+    expect(historyFollow(may, '/July', 'forward')).toEqual(july);
+    expect(historyFollow(may, '/May', 'back')).toBe(may);
+    expect(historyFollow(may, '/August', 'back')).toEqual(visited('/May', '/June', '/May', '/August'));
+  });
+});
 
 describe('historyStart', () => {
   it('holds only the starting location', () => {
