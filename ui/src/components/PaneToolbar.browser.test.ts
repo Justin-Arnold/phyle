@@ -97,6 +97,26 @@ afterEach(() => {
 });
 
 describe('the toolbar', () => {
+  it('counts rapid side button presses from the pending history entry', async () => {
+    const left = usePane('left');
+    await left.open(`${HOME}/docs`);
+    await left.open(`${HOME}/docs/inner`);
+    const pane = document.querySelector('[data-history-pane=left]')!;
+    const press = (button: number) => pane.dispatchEvent(new MouseEvent('mousedown', { button, bubbles: true }));
+    press(3);
+    press(3);
+    await expect.poll(() => left.location).toBe(HOME);
+    press(4);
+    press(4);
+    press(3);
+    await expect.poll(() => left.location).toBe(`${HOME}/docs`);
+    expect(left.history?.index).toBe(1);
+    await left.open(HOME);
+    press(3);
+    press(3);
+    await expect.poll(() => left.history?.index).toBe(0);
+  });
+
   it('navigates the hovered tab without changing the source selection or focus', async () => {
     const left = usePane('left');
     const right = usePane('right');

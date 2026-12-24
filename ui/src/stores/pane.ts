@@ -69,6 +69,10 @@ const BIG_FOLDER = 50_000;
 const KEPT_BACKGROUND_TABS = 2;
 const KEPT_BACKGROUND_ENTRIES = 1500;
 
+interface ListingOptions extends OpenOptions {
+  history?: History;
+}
+
 export interface OpenOptions {
   /** Add the folder to the back/forward history (the default). */
   record?: boolean;
@@ -125,6 +129,8 @@ interface Tab {
   readonly levels: ComputedRef<readonly number[]>;
   readonly paths: ComputedRef<readonly string[]>;
   latestRequest: number;
+  /** Rapid history presses count from the last request, even before its first row. */
+  pendingHistory?: History;
   /** The item to reveal when retrying a listing after an access prompt. */
   retryReveal?: OpenOptions['reveal'];
   /** The latest listing asked for each open folder, so an older answer is dropped. */
@@ -315,11 +321,12 @@ function definePane(id: PaneId) {
     async function openIn(
       tab: Tab,
       asked: string,
-      options: OpenOptions = {},
+      options: ListingOptions = {},
       sudoPassword: string | null = null,
       mountTried = false,
     ): Promise<boolean> {
       const request = ++tab.latestRequest;
+      tab.pendingHistory = options.history;
       tab.retryReveal = undefined;
       tab.listing?.stop();
       tab.listing = null;
@@ -378,7 +385,9 @@ function definePane(id: PaneId) {
           s.entries = first;
           tab.typed = emptyTypeAhead;
           tab.scrollTop = 0;
-          if (options.record !== false) {
+          if (options.history) {
+            s.history = options.history;
+          } else if (options.record !== false) {
             s.history = s.history ? historyVisit(s.history, path) : historyStart(path);
           }
           if (isNewFolder && inDesktopApp() && isRecordable(path)) {
@@ -392,6 +401,7 @@ function definePane(id: PaneId) {
         }
         place();
         switched = true;
+        tab.pendingHistory = undefined;
         s.streaming = true;
       };
 
@@ -429,6 +439,11 @@ function definePane(id: PaneId) {
           changeList(tab, () => {
             s.entries = gathered;
           });
+          // Two rapid history presses can land on an earlier visit to
+          // this same folder without ever displaying the one in between.
+          if (options.history) {
+            s.history = options.history;
+          }
           // A reload of the folder reloads the folders open inside it too.
           for (const folder of s.expanded.keys()) {
             void loadFolder(tab, folder, { quiet: true });
@@ -494,6 +509,7 @@ function definePane(id: PaneId) {
         return false;
       } finally {
         if (request === tab.latestRequest) {
+          tab.pendingHistory = undefined;
           s.loading = false;
           s.streaming = false;
           tab.listing = null;
@@ -723,31 +739,17 @@ function definePane(id: PaneId) {
       return parent === null ? Promise.resolve(false) : open(parent, { focus: state.value.location });
     }
 
-    async function goBack(): Promise<boolean> {
+    function moveInHistory(direction: 'back' | 'forward'): Promise<boolean> {
       const tab = active.value;
-      const back = tab.state.history ? historyBack(tab.state.history) : null;
-      if (!back) {
-        return false;
+      const history = tab.pendingHistory ?? tab.state.history;
+      const next = history && (direction === 'back' ? historyBack(history) : historyForward(history));
+      if (!next) {
+        return Promise.resolve(false);
       }
-      const previous = tab.state.location;
-      const opened = await openIn(tab, back.entries[back.index] ?? '', { record: false, focus: previous });
-      if (opened) {
-        tab.state.history = back;
-      }
-      return opened;
-    }
-
-    async function goForward(): Promise<boolean> {
-      const tab = active.value;
-      const forward = tab.state.history ? historyForward(tab.state.history) : null;
-      if (!forward) {
-        return false;
-      }
-      const opened = await openIn(tab, forward.entries[forward.index] ?? '', { record: false });
-      if (opened) {
-        tab.state.history = forward;
-      }
-      return opened;
+      return openIn(tab, next.entries[next.index] ?? '', {
+        history: next,
+        focus: direction === 'back' ? tab.state.location : undefined,
+      });
     }
 
     /** Applies a selection change from the model to the active tab's list. */
@@ -1037,8 +1039,8 @@ function definePane(id: PaneId) {
       signIn,
       refresh,
       goParent,
-      goBack,
-      goForward,
+      goBack: () => moveInHistory('back'),
+      goForward: () => moveInHistory('forward'),
       select,
       setSort,
       setView,
