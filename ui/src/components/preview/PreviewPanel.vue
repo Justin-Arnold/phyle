@@ -2,12 +2,14 @@
 import { computed } from 'vue';
 import { TabsContent, TabsList, TabsRoot, TabsTrigger } from 'reka-ui/vapor';
 import { useJobs } from '@/stores/jobs';
+import { useJournal } from '@/stores/journal';
 import { useLayout } from '@/stores/layout';
 import JobRow from '../JobRow.vue';
 import InfoTab from './InfoTab.vue';
 import LogTab from './LogTab.vue';
 
 const jobs = useJobs();
+const journal = useJournal();
 const layout = useLayout();
 const running = computed(() => jobs.active.length);
 
@@ -25,29 +27,40 @@ const tab =
       v-model="layout.previewTab"
       class="flex min-h-0 flex-1 flex-col"
     >
-      <TabsList
-        class="flex h-9 shrink-0 items-center gap-1 px-2"
-        aria-label="Preview panel"
-      >
-        <TabsTrigger
-          value="info"
-          :class="tab"
+      <div class="flex h-9 shrink-0 items-center justify-between px-2">
+        <TabsList
+          class="flex items-center gap-1"
+          aria-label="Preview panel"
         >
-          Info
-        </TabsTrigger>
-        <TabsTrigger
-          value="work"
-          :class="tab"
+          <TabsTrigger
+            value="info"
+            :class="tab"
+          >
+            Info
+          </TabsTrigger>
+          <TabsTrigger
+            value="work"
+            :class="tab"
+          >
+            Work<span v-if="running > 0"> ({{ running }})</span>
+          </TabsTrigger>
+          <TabsTrigger
+            value="log"
+            :class="tab"
+          >
+            Log
+          </TabsTrigger>
+        </TabsList>
+        <button
+          v-if="layout.previewTab === 'log'"
+          type="button"
+          class="h-6 rounded-sm border border-line px-2 text-sm text-fg outline-none enabled:hover:bg-elevated focus-visible:border-accent disabled:text-fg-faint"
+          :disabled="!journal.canClear"
+          @click="journal.clear()"
         >
-          Work<span v-if="running > 0"> ({{ running }})</span>
-        </TabsTrigger>
-        <TabsTrigger
-          value="log"
-          :class="tab"
-        >
-          Log
-        </TabsTrigger>
-      </TabsList>
+          Clear Log
+        </button>
+      </div>
       <TabsContent
         value="info"
         class="flex min-h-0 flex-1 flex-col outline-none"

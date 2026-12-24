@@ -1,0 +1,41 @@
+{
+  "date": "2026-12-13",
+  "title": "First public release",
+  "features": [
+    {
+      "title": "Two panes, each with its own tabs",
+      "description": "Open a folder on each side and press Tab to switch panes. Use Ctrl+T to keep another folder open in a new tab.",
+      "docs": "/docs/panes-and-navigation/#panes-and-tabs"
+    },
+    {
+      "title": "Local and remote storage side by side",
+      "description": "Use the + beside Remote Storage to connect to SFTP, SMB, FTP or FTPS, WebDAV, S3, Backblaze B2 or OpenStack Swift. Open the saved connection from the sidebar.",
+      "docs": "/docs/remotes/#add-a-remote"
+    },
+    {
+      "title": "File transfers",
+      "description": "Press F5 to copy selected files to the other pane or F6 to move them. Pause, resume or retry transfers in the queue.",
+      "docs": "/docs/transfers-and-tools/#the-transfer-queue"
+    },
+    {
+      "title": "Compare and sync",
+      "description": "Press F9 to compare two local folders. Review the differences before syncing in one direction.",
+      "docs": "/docs/transfers-and-tools/#compare-and-sync-folders"
+    },
+    {
+      "title": "Archives",
+      "description": "Open a local ZIP, TAR, tar.gz, tar.zst or 7z archive like a folder. Extract individual files or create a new archive from a selection.",
+      "docs": "/docs/transfers-and-tools/#archives"
+    },
+    {
+      "title": "Previews",
+      "description": "Press F3 to preview images, video, audio, PDFs and source files, including files on a remote or inside an archive.",
+      "docs": "/docs/transfers-and-tools/#previews"
+    },
+    {
+      "title": "Search by name or contents",
+      "description": "Press Ctrl+P to find a file by name or Ctrl+Shift+F to look inside text files, PDFs and office documents.",
+      "docs": "/docs/transfers-and-tools/#search"
+    }
+  ]
+}

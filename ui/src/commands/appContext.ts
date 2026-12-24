@@ -28,6 +28,7 @@ export function appCommandContext(): AppCommandContext {
     showPreview: () => useLayout().showPreview(),
     togglePreview: () => useLayout().togglePreview(),
     swapPanes: () => workspace.swapPanes(),
+    toggleBrowsing: () => workspace.toggleBrowsing(),
     saveWorkspace: () => void useSession().saveWorkspace(),
     newGroup: () => void useLibrary().addGroup(),
     toggleFavorite: () => {

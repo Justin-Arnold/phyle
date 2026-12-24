@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { COLUMN_LIMITS, defaultSettings, parseExtensions, readSettings } from './settings';
+import { COLUMN_LIMITS, defaultSettings, fitColumns, parseExtensions, readSettings } from './settings';
 
 describe('readSettings', () => {
   it('gives the defaults for nothing saved', () => {
     expect(readSettings(null)).toEqual(defaultSettings);
     expect(readSettings('nonsense')).toEqual(defaultSettings);
     expect(readSettings([])).toEqual(defaultSettings);
+  });
+
+  it('defaults to revealing files with a label and remembers the two preferences independently', () => {
+    expect(readSettings({})).toMatchObject({ favoriteFileAction: 'show', showFavoriteFileLabel: true });
+    expect(readSettings({ favoriteFileAction: 'bad', showFavoriteFileLabel: false }))
+      .toMatchObject({ favoriteFileAction: 'show', showFavoriteFileLabel: false });
+    const saved = { favoriteFileAction: 'open', showFavoriteFileLabel: true };
+    expect(readSettings(saved)).toMatchObject(saved);
   });
 
   it('keeps valid values and replaces invalid ones with defaults', () => {
@@ -27,6 +35,16 @@ describe('readSettings', () => {
     expect(settings.defaultView).toBe('grid');
   });
 
+  it('preserves the macOS look on upgrade and validates saved button styles independently of layout', () => {
+    const layout = { windowButtons: 'close', windowControls: 'right' };
+    expect(readSettings(layout)).toMatchObject({ ...layout, windowButtonStyle: 'macos' });
+    expect(readSettings({ windowButtonStyle: 'unknown' }).windowButtonStyle).toBe('macos');
+    for (const windowButtonStyle of ['macos', 'gnome', 'windows']) {
+      const saved = { ...layout, windowButtonStyle };
+      expect(readSettings(saved)).toMatchObject(saved);
+    }
+  });
+
   it('keeps workspaces off and Network on until changed', () => {
     expect(defaultSettings.features).toEqual({ workspaces: false, network: true });
     expect(readSettings({}).features).toEqual({ workspaces: false, network: true });
@@ -38,13 +56,28 @@ describe('readSettings', () => {
     expect(readSettings({ features: [] }).features).toEqual({ workspaces: false, network: true });
   });
 
-  it('keeps column widths inside their limits', () => {
+  it('migrates shared widths to each side, keeping limits and unrelated preferences', () => {
     const settings = readSettings({ columnWidths: { name: 5, size: 10_000, modified: 'wide' } });
-    expect(settings.columnWidths).toEqual({
-      name: COLUMN_LIMITS.name.min,
-      size: COLUMN_LIMITS.size.max,
-      modified: COLUMN_LIMITS.modified.initial,
-    });
+    const bounded = { size: COLUMN_LIMITS.size.max, modified: COLUMN_LIMITS.modified.initial };
+    expect(settings.columnWidths).toEqual({ left: bounded, right: bounded });
+    const old = { size: 106, modified: 211 };
+    const upgraded = readSettings({ columnWidths: old, showHidden: true });
+    expect(upgraded.columnWidths).toEqual({ left: old, right: old });
+    const right = { size: 80, modified: 123 };
+    const next = { ...upgraded, columnWidths: { ...upgraded.columnWidths, right } };
+    expect(readSettings(JSON.parse(JSON.stringify(next)))).toEqual(next);
+    expect(readSettings({ columnWidths: { left: null, right: { size: -1, modified: 155 } } }).columnWidths)
+      .toEqual({ left: defaultSettings.columnWidths.left, right: { size: 72, modified: 155 } });
+  });
+
+  it('fits the date and size before hiding either and never changes the preferred widths', () => {
+    const saved = { size: 120, modified: 240 };
+    expect(fitColumns(600, saved)).toEqual(saved);
+    expect(fitColumns(500, saved)).toEqual({ size: 94, modified: 166 });
+    expect(fitColumns(416, saved)).toEqual({ size: 72, modified: 104 });
+    expect(fitColumns(325, saved)).toEqual({ size: 93, modified: 0 });
+    expect(fitColumns(302, saved)).toEqual({ size: 0, modified: 0 });
+    expect(fitColumns(700, saved)).toEqual({ size: 120, modified: 240 });
   });
 
   it('cleans custom tools and gives repeated ids their own', () => {

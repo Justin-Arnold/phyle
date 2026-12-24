@@ -3,13 +3,15 @@ title: Panes and navigation
 description: Panes, tabs and views, the path bar, history, sorting, filtering, favourites and workspaces.
 ---
 
+import PreviewTag from '../../../components/PreviewTag.astro';
+
 Phyle shows two folders at once, side by side.
 
 ## Panes and tabs
 
 - There are two panes, and each has its own tabs: up to 64 per pane.
 - Tabs can be dragged between panes.
-- <kbd>Tab</kbd> switches pane. <kbd>Alt</kbd>+<kbd>F1</kbd> goes to the left pane and <kbd>Alt</kbd>+<kbd>F2</kbd> to the right.
+- Press <kbd>Tab</kbd> in a file list to switch panes. You can also choose **Go to the left pane** or **Go to the right pane** in the command palette.
 - <kbd>Ctrl</kbd>+<kbd>U</kbd> swaps the two panes.
 - <kbd>Ctrl</kbd>+<kbd>T</kbd> opens a tab and <kbd>Ctrl</kbd>+<kbd>W</kbd> closes it.
 
@@ -25,9 +27,27 @@ Each tab has its own view:
 
 <kbd>Ctrl</kbd>+<kbd>F1</kbd> switches to the grid and <kbd>Ctrl</kbd>+<kbd>F2</kbd> to the list.
 
+### List column widths
+
+<PreviewTag version="0.2.0" /> Drag the left edge of **Size** or **Modified** to resize that column. Each side remembers its own widths, even when you swap panes or restart Phyle. **Name** fills the remaining space.
+
+With the divider focused, use <kbd>←</kbd> or <kbd>→</kbd> to resize. Hold <kbd>Shift</kbd> for larger steps. <kbd>Home</kbd> and <kbd>End</kbd> set the smallest and largest widths. Double-click the divider or press <kbd>Enter</kbd> to reset that column.
+
+In a narrow pane, Phyle shrinks the columns, then hides **Modified** and finally **Size** to leave room for names. You can still sort by either one from the toolbar. Widen the pane to bring the columns and your preferred widths back.
+
 ### Folders open in place
 
 In list view, a folder opens in place, with its chevron or the arrow keys: <kbd>→</kbd> expands it and <kbd>←</kbd> collapses it. That way you can see inside several folders at once.
+
+## Create inside a folder
+
+<PreviewTag version="0.2.0" /> Right-click a single folder in the sidebar or in any pane view and choose **New file…** or **New folder…**. For example, right-click **Projects** in Documents to create `Projects/notes.md` while you stay in Documents. Choose **Show in Folder** in the bottom bar to select the new item in the original pane’s current tab.
+
+The dialog title names the destination. Phyle checks the suggested name in the background and keeps what you type. If the name is taken, edit it in the same dialog and try again.
+
+A saved connection uses the folder it normally opens. Sign in first if prompted. A whole SMB server lists its shares, so choose a folder or a share inside it. On services that cannot reserve a name when writing, another user could create the same file between Phyle’s last check and the write.
+
+To create something in the folder you’re viewing, right-click empty space. <kbd>F7</kbd> creates a folder in the current pane and <kbd>Shift</kbd>+<kbd>F7</kbd> creates one in the other pane.
 
 ## The path bar
 
@@ -44,6 +64,26 @@ The path bar shows where you are as breadcrumbs.
 
 Each tab keeps its own back and forward history: <kbd>Alt</kbd>+<kbd>←</kbd> and <kbd>Alt</kbd>+<kbd>→</kbd>, or <kbd>Ctrl</kbd>+<kbd>[</kbd> and <kbd>Ctrl</kbd>+<kbd>]</kbd>.
 
+<PreviewTag version="0.2.0" /> Your mouse’s Back and Forward buttons use the history of the pane under the pointer. For example, select files on the left and press Back over the right pane to change the destination. The left pane keeps its selection and keyboard focus, ready for <kbd>F5</kbd>.
+
+## Browse in step
+
+<PreviewTag version="0.2.0" /> Open the two folders you want to browse together. Choose **Browse in step** in the toolbar, in **Folder actions** when space is tight, or in the command palette. Choose it again to unlink.
+
+For example, start in **Photos** on your computer and **Backup** on a server. Open **2026/May** on either side and the other pane opens **2026/May** under its own starting folder. Going up, using the path bar and opening favourites work too. Each tab keeps its own history.
+
+If **June** is missing on the server, that pane stays in **May**. The toolbar shows that Phyle is waiting for a match. Open **July** on your computer and the server pane catches up if it has **July**. Back on the server then takes both panes to **May**. If a move would clear selected items in the other pane, Phyle keeps the selection and turns the link off.
+
+The link works with local and remote folders. It ends when you leave a starting folder’s tree, enter an archive, change either visible tab, swap panes, switch workspaces or quit. You can change focus and open tabs in the background while linked.
+
+Browsing together only changes which folders you see. To compare or copy files between two local folders, see [Compare and sync folders](../transfers-and-tools/#compare-and-sync-folders).
+
+## Compact toolbar
+
+<PreviewTag version="0.2.0" /> When space is tight, open **Folder actions** beside Search to switch views, change the sort order, browse in step or add or remove the folder from your favourites.
+
+The Search field stays visible at every width. Press <kbd>Ctrl</kbd>+<kbd>F</kbd> to focus it. The separate toolbar buttons return when there's room.
+
 ## Sorting
 
 Sort by name, extension, date modified or size, or leave the list unsorted, and reverse any of them.
@@ -58,38 +98,75 @@ Sort by name, extension, date modified or size, or leave the list unsorted, and 
 - **Jump.** Type a name to jump to it.
 - **Hidden files.** <kbd>Ctrl</kbd>+<kbd>.</kbd> turns them on or off.
 
-To search by name or by contents beyond the folder you're in, see [Search](/docs/transfers-and-tools/#search).
+To search by name or by contents beyond the folder you're in, see [Search](../transfers-and-tools/#search).
 
 ## The sidebar
 
+**File System** opens the root folder `/` in the active pane. It stays at the top of the sidebar and **Places**, even when you collapse every section.
+
 | Section | What's in it |
 |---|---|
-| Locations | The whole file system. |
-| Network | SMB and SSH servers found on the local network. See [network discovery](/docs/remotes/#network-discovery). |
+| Network | SMB and SSH servers found on the local network. See [network discovery](../remotes/#network-discovery). |
 | Devices | Removable and mounted drives. Mount, unlock encrypted (LUKS) drives and eject. |
-| Favourites | Your folders, in named groups. |
+| Favorites and custom groups | Shortcuts to your files and folders. |
 | Recent | The last folders you opened. |
-| Remote Storage | Your saved connections, each with its status. See [Remotes](/docs/remotes/). |
+| Remote Storage | Your saved connections, each with its status. See [Remotes](../remotes/). |
 | Workspaces | Optional. Both panes' tabs, saved under a name. |
 
 <kbd>Ctrl</kbd>+<kbd>B</kbd> shows or hides the sidebar.
 
+<PreviewTag version="0.2.0" /> Click a section heading to collapse or expand it. Each group opens independently. When the sidebar is hidden, **Places** shows the same layout. With a heading focused, press <kbd>Space</kbd> or <kbd>Enter</kbd> to toggle it, or <kbd>Shift</kbd>+<kbd>F10</kbd> to open its menu.
+
+Right-click a heading for actions such as **Clear recent folders** under Recent or **Connect to server…** under Network and Remote Storage. Right-click empty sidebar space to expand or collapse all sections, create a group, connect to a server or add the current folder to Favorites.
+
 ### Favourites and groups
 
-Favourites live in named groups that you make and reorder. New installs start with Home, Desktop, Documents and Downloads.
+<PreviewTag version="0.2.0" /> On first launch, Phyle adds Home and the Desktop, Documents and Downloads folders configured by your desktop. It uses their actual names and skips missing, disabled and duplicate folders. Existing favourites stay as you left them.
 
-- The star on the toolbar adds or removes the open folder.
-- Folders can be dropped onto a group.
+The toolbar star adds or removes the open folder.
+
+<PreviewTag version="0.2.0" /> The star now controls **Favorites** alone. A folder you previously saved only in **Work** stays in Work and shows an empty star. You can also save it in **Personal** and star it without changing either group.
+
+Right-click a file or folder and choose the star beside the tag colours. Right-click empty space in a pane to add or remove the open folder.
+
+- **Add to Favorites** adds only the selected items missing from Favorites.
+- When every selected item is in Favorites, **Remove from Favorites** removes those shortcuts. Other groups keep their copies. If any part of a bulk change fails, your shortcuts stay as they were.
+- **Add to group** adds the selection to one custom group. A check mark means that group already has every selected item. Choose **New group…** to create a group for this selection.
+
+Right-click a group heading to **Add current folder** from the active pane. You can also rename or remove a custom group. Group names must be unique, even if the capitalisation differs. Right-click a shortcut and choose **Remove from group** to remove just that shortcut. Removing a shortcut or a group leaves the files on disk.
+
+You can favourite local files and files on saved remote connections. You can also favourite an archive such as a ZIP file. Extract a file inside the archive before adding it.
+
+Click a file favourite to show it selected in its folder. Right-click it to open it in the default application. In **Settings → Files**, you can change what a click does and hide the **File** label.
+
+**Drag a sidebar shortcut** to reorder it or move it to another group. Hold <kbd>Ctrl</kbd> as you drop to keep a copy in the original group. If the destination already has that shortcut, both stay in place.
+
+**Drag from a pane or another app** to add shortcuts. Drop on a heading to append, or pause over a collapsed heading to open it temporarily. Drop between rows at the insertion line. The group closes again when you finish or leave it.
+
+Watch which target lights up. Dropping files on the centre of a folder copies or moves the files into it. The centre of a file shortcut ignores drops.
+
+The previous database format keeps only one shortcut per path. See [returning to an earlier build](../transfers-and-tools/#returning-to-an-earlier-build) before switching back.
+
+### Rename shortcuts and groups
+
+<PreviewTag version="0.2.0" /> Right-click a sidebar shortcut or a custom group heading and choose **Rename shortcut…** or **Rename group…**. You can also focus the row and press <kbd>F2</kbd>. The name is selected so you can type over it. This works in **Places** too.
+
+Press <kbd>Enter</kbd> or click elsewhere to save. Press <kbd>Escape</kbd> to cancel. If you click away with a blank name or a group name already in use, Phyle restores the previous name and tells you why.
+
+Only the sidebar label changes. For example, the same folder can appear as **Projects** in Favorites and **Client work** in another group. Shortcuts can share a name. Hover over one to see its path.
+
+Moving or copying a shortcut keeps its label. You can rename each copy independently. Adding the folder again from a pane starts with its default name.
+
+Right-click a shortcut and choose **Use default name** to restore the file or folder name, including any file extension. Your home folder returns to **Home**, and a connection’s root uses its saved connection name. You can rename and reset shortcuts even when the drive is unplugged or the server is offline.
 
 ### Workspaces
 
 A workspace saves both panes' tabs under a name, so you can switch back to them later. Workspaces are optional: turn them on in Settings › Features.
 
+<PreviewTag version="0.2.0" /> A new workspace takes the current sidebar layout. Changes to collapsed sections save automatically for the selected workspace, even after you browse elsewhere or restart with tab restoration off. Updating its saved tabs is still manual. Switching workspaces restores the other layout. When Workspaces is off or no workspace is selected, Phyle remembers a separate default layout.
+
 ## Coming later
 
-Both of these are planned, not in Phyle today:
-
-- Sidebar sections that fold, planned for 0.2.
 - A view that stays with each folder, planned for 0.3.
 
 The [roadmap](/roadmap/) has the rest.

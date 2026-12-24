@@ -1,9 +1,9 @@
 [package]
 name = "phyle"
-version = "0.1.2"
+version = "0.2.0"
 description = "A dual-pane file manager for Linux."
 authors = ["Justin Arnold"]
-license = "MIT"
+license = "GPL-3.0-only"
 repository = "https://github.com/Justin-Arnold/phyle"
 edition = "2021"
 rust-version = "1.95"
@@ -61,7 +61,7 @@ base64 = "0.22"
 rand = "0.9"
 regex = "1.12"
 quick-xml = "0.39"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
 sha2 = "0.10"
 url = "2"
 keyring = { version = "3.6.3", default-features = false, features = ["linux-native-sync-persistent", "crypto-rust", "vendored"] }

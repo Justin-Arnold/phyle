@@ -23,8 +23,8 @@ export interface ListOptions {
  */
 export interface FolderSource {
   home(): Promise<string>;
-  /** Lists a folder, handing `onBatch` its entries as they arrive; with `sudoPassword`, through sudo. */
-  stream(path: string, sudoPassword: string | null, onBatch: BatchListener): Listing;
+  /** A quiet listing uses the saved sign-in without presenting login prompts. */
+  stream(path: string, sudoPassword: string | null, onBatch: BatchListener, quiet?: boolean): Listing;
   /** Lists a whole folder, in no particular order; with `sudoPassword`, through sudo. */
   list(path: string, sudoPassword?: string | null, options?: ListOptions): Promise<readonly Entry[]>;
   /** Replaces the set of folders being watched for changes. */

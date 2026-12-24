@@ -185,6 +185,12 @@ pub trait Provider: Send + Sync {
 
     async fn create_folder(&self, inner: &str) -> Result<()>;
 
+    /// Manual New Folder must report a collision. Copies can reuse a
+    /// directory on services where create_folder is idempotent.
+    async fn create_new_folder(&self, inner: &str) -> Result<()> {
+        self.create_folder(inner).await
+    }
+
     async fn create_file(&self, inner: &str) -> Result<()>;
 
     async fn rename(&self, from: &str, to: &str) -> Result<()>;

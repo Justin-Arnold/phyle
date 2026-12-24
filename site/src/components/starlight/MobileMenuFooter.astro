@@ -1,9 +1,10 @@
 ---
 import NavLinks from '../NavLinks.astro';
+import { docsLink, docsVersion } from '../../lib/docs';
 ---
 
 <nav class="mobile-site-nav" aria-label="Site">
-	<NavLinks current="docs" />
+	<NavLinks current="docs" docsHome={docsLink('docs', docsVersion(Astro.locals.starlightRoute.id))} />
 </nav>
 
 <style>
@@ -13,8 +14,5 @@ import NavLinks from '../NavLinks.astro';
 	}
 	.mobile-site-nav :global(.nav-links) {
 		flex-wrap: wrap;
-	}
-	.mobile-site-nav :global(.nav-source-text) {
-		display: inline;
 	}
 </style>

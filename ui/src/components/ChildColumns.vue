@@ -104,25 +104,35 @@ watch(
 // so the columns follow finished listings only.
 watch(
   () => [pane.listed, pane.sortKey, pane.sortDirection, settings.settings.showHidden],
-  async () => {
-    const before = columns.value;
-    if (before.length === 0) {
-      return;
-    }
-    const mine = ++request;
-    const signal = nextListings();
-    const fresh = await Promise.all(before.map((column) => listed(column.folder, signal)));
-    if (mine !== request) {
-      return;
-    }
-    columns.value = before.map((column, index) => {
-      const next = fresh[index] ?? { entries: [], error: null };
-      const paths = next.entries.map((entry) => entry.path);
-      const selection = reconcileSelection(column.selection, column.entries.map((entry) => entry.path), paths);
-      return { folder: column.folder, entries: next.entries, selection, error: next.error };
-    });
-  },
+  () => refreshColumns(),
 );
+
+// A remote change in a child column need not reload the pane's main folder.
+onBeforeUnmount(pane.registerColumns({
+  entriesIn: (folder) => columns.value.find((column) => column.folder === folder)?.entries,
+  refresh: refreshColumns,
+}));
+
+async function refreshColumns(folders?: readonly string[]): Promise<void> {
+  const before = columns.value;
+  if (!before.some((column) => !folders || folders.includes(column.folder))) {
+    return;
+  }
+  const mine = ++request;
+  const signal = nextListings();
+  const fresh = await Promise.all(before.map(async (column) => {
+    if (folders && !folders.includes(column.folder)) {
+      return column;
+    }
+    const next = await listed(column.folder, signal);
+    const paths = next.entries.map((entry) => entry.path);
+    const selection = reconcileSelection(column.selection, column.entries.map((entry) => entry.path), paths);
+    return { folder: column.folder, entries: next.entries, selection, error: next.error };
+  }));
+  if (mine === request) {
+    columns.value = fresh;
+  }
+}
 
 function onClick(event: MouseEvent, columnIndex: number, rowIndex: number): void {
   const column = columns.value[columnIndex];
@@ -182,6 +192,7 @@ const dropFolder = computed(() => {
       :aria-label="nameOf(column.folder) || column.folder"
       :data-column-pane="paneId"
       :data-column-folder="column.folder"
+      :data-multiple="column.selection.picked.size > 1 ? '' : undefined"
       class="flex w-60 shrink-0 flex-col overflow-y-auto border-l border-line"
       :class="dropFolder === column.folder ? 'bg-bg-subtle' : ''"
     >

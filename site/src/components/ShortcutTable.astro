@@ -5,10 +5,11 @@ import { shortcutGroups } from '../data/shortcuts';
 
 interface Props {
 	group: string;
+	groups?: typeof shortcutGroups;
 }
 
-const { group } = Astro.props;
-const data = shortcutGroups.find((g) => g.id === group);
+const { group, groups = shortcutGroups } = Astro.props;
+const data = groups.find((g) => g.id === group);
 if (!data) throw new Error(`No shortcut group called "${group}"`);
 ---
 

@@ -11,6 +11,22 @@ export interface History {
 /** How many locations a history keeps; the oldest are dropped past this. */
 export const HISTORY_LIMIT = 80;
 
+export type Navigation = 'visit' | 'back' | 'forward';
+
+/** The follower can have skipped folders that were missing on its side. */
+export function historyFollow(history: History, path: string, direction: Navigation): History {
+  if (direction === 'visit' || historyCurrent(history) === path) {
+    return historyVisit(history, path);
+  }
+  const step = direction === 'back' ? -1 : 1;
+  for (let index = history.index + step; index >= 0 && index < history.entries.length; index += step) {
+    if (history.entries[index] === path) {
+      return { entries: history.entries, index };
+    }
+  }
+  return historyVisit(history, path);
+}
+
 /** A history holding only `path`. */
 export function historyStart(path: string): History {
   return { entries: [path], index: 0 };

@@ -1,7 +1,7 @@
 //! Choosing an app: the installed apps that can open a file type, ranked,
 //! and opening a file with one of them or with the desktop's default.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 use std::process::Command;
 
@@ -13,7 +13,6 @@ use crate::error::{Error, ErrorKind, Result};
 
 use super::desktop_entry::DesktopEntry;
 use super::file_types::FileType;
-use super::xdg;
 
 /// What the open-with dialog shows for a file.
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -21,6 +20,8 @@ use super::xdg;
 pub struct AppChoices {
     pub file_type: FileType,
     pub apps: Vec<AppChoice>,
+    pub other_apps: Vec<AppChoice>,
+    pub has_saved_default: bool,
     pub remembered_app_id: Option<String>,
     pub system_default_app_id: Option<String>,
 }
@@ -31,8 +32,6 @@ pub struct AppChoices {
 pub struct AppChoice {
     pub id: String,
     pub name: String,
-    pub description: String,
-    pub desktop_file: String,
     pub is_system_default: bool,
     pub is_remembered_default: bool,
 }
@@ -52,92 +51,79 @@ impl AppChoice {
 }
 
 impl AppChoices {
-    /// The choices for the local file at `path`.
-    pub fn for_file(path: &Path, remembered: Option<DefaultApp>) -> Self {
-        Self::for_type(FileType::of_file(path), remembered)
+    pub fn for_type(file_type: FileType, remembered: Option<DefaultApp>) -> Self {
+        let mut handlers = HashSet::new();
+        let mut system = None;
+        let mut types = vec![file_type.mime_type.as_str()];
+        if file_type.mime_type == "video/matroska" {
+            types.push("video/x-matroska");
+        }
+        for mime in types {
+            system = system.or_else(|| {
+                gio::AppInfo::default_for_type(mime, false)
+                    .and_then(|app| app.id())
+                    .map(|id| id.to_string())
+            });
+            let matches = gio::AppInfo::recommended_for_type(mime)
+                .into_iter()
+                .chain(gio::AppInfo::all_for_type(mime));
+            handlers.extend(matches.filter_map(|app| app.id().map(|id| id.to_string())));
+        }
+
+        Self::ranked(
+            file_type,
+            DesktopEntry::installed(),
+            &handlers,
+            remembered.map(|app| app.app_id),
+            system,
+        )
     }
 
-    /// The choices for files of `file_type`, with the app remembered for it.
-    pub fn for_type(file_type: FileType, remembered: Option<DefaultApp>) -> Self {
-        let remembered_app_id = remembered.map(|app| app.app_id);
-        let system_default_app_id = xdg::default_app_for(&file_type.mime_type);
-        let apps = ranked(
-            &file_type,
-            remembered_app_id.as_deref(),
-            system_default_app_id.as_deref(),
-        );
-
+    fn ranked(
+        file_type: FileType,
+        installed: Vec<DesktopEntry>,
+        handlers: &HashSet<String>,
+        remembered: Option<String>,
+        system: Option<String>,
+    ) -> Self {
+        let mut apps = Vec::new();
+        let mut other_apps = Vec::new();
+        for entry in installed {
+            let is_remembered_default = remembered.as_ref() == Some(&entry.id);
+            let is_system_default = system.as_ref() == Some(&entry.id);
+            if entry.unlisted && !is_remembered_default && !is_system_default {
+                continue;
+            }
+            let recommended = is_remembered_default
+                || is_system_default
+                || handlers.contains(&entry.id)
+                || entry.handles(&file_type.mime_type);
+            let choice = AppChoice {
+                id: entry.id,
+                name: entry.name,
+                is_system_default,
+                is_remembered_default,
+            };
+            if recommended {
+                apps.push(choice);
+            } else {
+                other_apps.push(choice);
+            }
+        }
+        // Installed entries already have a stable alphabetical order.
+        apps.sort_by_key(AppChoice::rank);
+        let has_saved_default = remembered.is_some();
+        let remembered_app_id = remembered.filter(|_| apps.iter().any(|a| a.is_remembered_default));
+        let system_default_app_id = system.filter(|_| apps.iter().any(|a| a.is_system_default));
         Self {
             file_type,
             apps,
+            other_apps,
+            has_saved_default,
             remembered_app_id,
             system_default_app_id,
         }
     }
-}
-
-/// The apps that handle `file_type` (or every listed app when none does),
-/// plus the two defaults, each once, ranked and then sorted by name.
-fn ranked(
-    file_type: &FileType,
-    remembered: Option<&str>,
-    system_default: Option<&str>,
-) -> Vec<AppChoice> {
-    let installed = DesktopEntry::installed();
-    let by_id = installed
-        .iter()
-        .map(|entry| (entry.id.as_str(), entry))
-        .collect::<HashMap<_, _>>();
-    let mut candidates = installed
-        .iter()
-        .filter(|entry| entry.handles(&file_type.mime_type))
-        .collect::<Vec<_>>();
-
-    if candidates.is_empty() {
-        candidates = installed.iter().filter(|entry| !entry.unlisted).collect();
-    }
-
-    candidates.extend(
-        [remembered, system_default]
-            .into_iter()
-            .flatten()
-            .filter_map(|id| by_id.get(id).copied()),
-    );
-
-    let mut seen = HashSet::new();
-    let mut apps = candidates
-        .into_iter()
-        .filter(|entry| seen.insert(entry.id.as_str()))
-        .map(|entry| {
-            let is_system_default = system_default == Some(entry.id.as_str());
-            let is_remembered_default = remembered == Some(entry.id.as_str());
-            let description = if is_remembered_default {
-                "Remembered default".to_string()
-            } else if is_system_default {
-                "System default".to_string()
-            } else if entry.handles(&file_type.mime_type) {
-                format!("Supports {}", file_type.label)
-            } else {
-                "Application".to_string()
-            };
-
-            AppChoice {
-                id: entry.id.clone(),
-                name: entry.name.clone(),
-                description,
-                desktop_file: entry.file.to_string_lossy().into_owned(),
-                is_system_default,
-                is_remembered_default,
-            }
-        })
-        .collect::<Vec<_>>();
-
-    apps.sort_by(|left, right| {
-        left.rank()
-            .cmp(&right.rank())
-            .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
-    });
-    apps
 }
 
 /// Opens `path` with the remembered app, or with the desktop's default when
@@ -207,11 +193,13 @@ pub fn open_in_app(path: &Path, app_id: &str) -> Result<()> {
         return Err(launch_error("Choose an app to open this file."));
     }
 
-    let entry = DesktopEntry::installed()
-        .into_iter()
-        .find(|entry| entry.id == app_id)
+    let entry = DesktopEntry::by_id(app_id)
         .ok_or_else(|| launch_error("The selected app is no longer available."))?;
-    let command = entry.command_for(path);
+    launch(&entry, &[path])
+}
+
+pub(super) fn launch(entry: &DesktopEntry, paths: &[&Path]) -> Result<()> {
+    let command = entry.command_for(paths);
     let Some((program, args)) = command.split_first() else {
         return Err(Error::new(
             ErrorKind::Launch,
@@ -229,7 +217,7 @@ pub fn open_in_app(path: &Path, app_id: &str) -> Result<()> {
                 ErrorKind::Launch,
                 format!("Unable to open with {}: {error}", entry.name),
             )
-            .at(path.to_string_lossy())
+            .at(paths[0].to_string_lossy())
         })
 }
 

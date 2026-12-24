@@ -12,6 +12,7 @@ pub struct DesktopEntry {
     pub id: String,
     pub name: String,
     pub exec_line: String,
+    pub icon: Option<String>,
     pub file: PathBuf,
     /// The MIME types it opens.
     pub opens: Vec<String>,
@@ -27,12 +28,26 @@ impl DesktopEntry {
         let mut entries = application_dirs()
             .iter()
             .flat_map(|dir| desktop_files_in(dir))
+            // A hidden user override masks an entry from a later directory.
+            .filter(|file| seen.insert(file.file_name().unwrap_or_default().to_owned()))
             .filter_map(|file| Self::read(&file))
-            .filter(|entry| seen.insert(entry.id.clone()))
             .collect::<Vec<_>>();
 
-        entries.sort_by_key(|entry| entry.name.to_lowercase());
+        entries.sort_by_key(|entry| (entry.name.to_lowercase(), entry.id.clone()));
         entries
+    }
+
+    /// Resolve only a desktop ID. Respect the same directory precedence
+    /// (including hidden overrides) as the app list.
+    pub fn by_id(id: &str) -> Option<Self> {
+        if !id.ends_with(".desktop") || Path::new(id).file_name()?.to_str()? != id {
+            return None;
+        }
+        let file = application_dirs()
+            .into_iter()
+            .map(|dir| dir.join(id))
+            .find(|file| file.exists())?;
+        Self::read(&file)
     }
 
     /// The entry in the desktop file at `file`.
@@ -84,22 +99,32 @@ impl DesktopEntry {
             id,
             name,
             exec_line: exec,
+            icon: keys.get("Icon").filter(|value| !value.is_empty()).cloned(),
             file: file.to_path_buf(),
             opens,
             unlisted: flag("NoDisplay"),
         })
     }
 
-    /// Whether the app lists `mime_type`, exactly or as `*/*`.
+    /// Catch-all handlers belong in Other apps.
     pub fn handles(&self, mime_type: &str) -> bool {
-        self.opens
-            .iter()
-            .any(|listed| listed == mime_type || listed == "*/*")
+        self.opens.iter().any(|listed| {
+            listed == mime_type
+                || (listed != "*/*"
+                    && (gio::content_type_equals(listed, mime_type)
+                        || super::file_types::canonical(listed) == mime_type))
+        })
     }
 
-    /// The command line that opens `path` with this app.
-    pub fn command_for(&self, path: &Path) -> Vec<String> {
-        expand(&split_exec(&self.exec_line), path)
+    /// Only standalone list field codes can accept an entire selection.
+    pub fn accepts_many(&self) -> bool {
+        split_exec(&self.exec_line)
+            .iter()
+            .any(|word| matches!(word.as_str(), "%F" | "%U"))
+    }
+
+    pub fn command_for(&self, paths: &[&Path]) -> Vec<String> {
+        expand(&split_exec(&self.exec_line), paths)
     }
 }
 
@@ -211,20 +236,34 @@ fn split_exec(exec: &str) -> Vec<String> {
     words
 }
 
-/// Fills an `Exec` line's field codes for `path`, in one pass over each
-/// word: `%f`/`%F` with the path, `%u`/`%U` with its `file://` URI, and the
-/// path appended when neither appears. Words that are only `%i`, `%c` or
-/// `%k` are dropped; any other code goes, and `%%` is one `%`. What goes in
-/// is never read again, so a `%` in the path stays as it is.
-fn expand(words: &[String], path: &Path) -> Vec<String> {
-    let path_text = path.to_string_lossy().into_owned();
-    let uri = url::Url::from_file_path(path)
+fn file_uri(path: &Path) -> String {
+    url::Url::from_file_path(path)
         .map(|url| url.to_string())
-        .unwrap_or_else(|_| path_text.clone());
+        .unwrap_or_else(|_| path.to_string_lossy().into_owned())
+}
+
+/// Expand field codes once. Each path is a separate argument, including
+/// paths with quotes, whitespace, or percent signs of their own.
+fn expand(words: &[String], paths: &[&Path]) -> Vec<String> {
+    let Some(first) = paths.first() else {
+        return Vec::new();
+    };
+    let path_text = first.to_string_lossy().into_owned();
     let mut has_file = false;
     let mut command = Vec::new();
 
     for word in words {
+        if matches!(word.as_str(), "%F" | "%U") {
+            has_file = true;
+            command.extend(paths.iter().map(|path| {
+                if word == "%U" {
+                    file_uri(path)
+                } else {
+                    path.to_string_lossy().into_owned()
+                }
+            }));
+            continue;
+        }
         if matches!(word.as_str(), "%i" | "%c" | "%k") {
             continue;
         }
@@ -244,7 +283,7 @@ fn expand(words: &[String], path: &Path) -> Vec<String> {
                     has_file = true;
                 }
                 Some('u' | 'U') => {
-                    filled.push_str(&uri);
+                    filled.push_str(&file_uri(first));
                     has_file = true;
                 }
                 // `%%`, or a `%` at the end.

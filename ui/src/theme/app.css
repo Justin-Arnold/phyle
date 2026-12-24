@@ -80,7 +80,7 @@
   --color-tag-purple: var(--palette-tag-purple);
   --color-tag-gray: var(--palette-tag-gray);
 
-  /* The round window buttons, and the symbols they show under the pointer. */
+  /* macOS lights and symbols, and the Windows close button under the pointer. */
   --color-window-close: var(--palette-window-close);
   --color-window-minimize: var(--palette-window-minimize);
   --color-window-maximize: var(--palette-window-maximize);

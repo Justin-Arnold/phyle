@@ -1,36 +1,34 @@
 <script setup vapor lang="ts">
-import { computed, onMounted, shallowRef, watch } from 'vue';
-import { commands, type JournalEntry_Serialize } from '@/api/bindings';
-import { call } from '@/api/call';
+import { computed, onBeforeUnmount, onMounted } from 'vue';
+import { events } from '@/api/bindings';
 import { inDesktopApp } from '@/api/window';
 import { formatModified } from '@/model/format';
-import { isFinished } from '@/model/jobs';
-import { useJobs } from '@/stores/jobs';
+import { useJournal } from '@/stores/journal';
 import { useSettings } from '@/stores/settings';
 
-/** How many of the newest entries the log shows. */
-const SHOWN = 120;
-
-const jobs = useJobs();
+const journal = useJournal();
 const settings = useSettings();
-const entries = shallowRef<readonly JournalEntry_Serialize[]>([]);
+let closed = false;
+let stopListening: (() => void) | undefined;
 
-async function load(): Promise<void> {
+// Job events can precede the writer's commit. Listen for committed changes,
+// including quick actions, dismissals and cleanup, while the Log is open.
+onMounted(async () => {
   if (!inDesktopApp()) {
     return;
   }
-  const listed = await call(commands.journalList(SHOWN)).catch(() => null);
-  if (listed) {
-    entries.value = listed;
+  const stop = await events.journalChanged.listen(() => void journal.refresh()).catch(() => undefined);
+  if (closed) {
+    stop?.();
+    return;
   }
-}
-
-onMounted(load);
-// The log reads the journal again as jobs finish.
-watch(
-  () => jobs.jobs.filter((job) => isFinished(job.status)).length,
-  () => void load(),
-);
+  stopListening = stop;
+  await journal.refresh();
+});
+onBeforeUnmount(() => {
+  closed = true;
+  stopListening?.();
+});
 
 const WORDS: Record<string, string> = {
   completed: 'Done',
@@ -40,7 +38,7 @@ const WORDS: Record<string, string> = {
 };
 
 const lines = computed(() =>
-  entries.value.map((entry) => {
+  journal.page.entries.map((entry) => {
     return {
       id: entry.id,
       label: entry.label,
@@ -60,7 +58,7 @@ const lines = computed(() =>
       v-if="lines.length === 0"
       class="p-4 text-sm text-fg-faint"
     >
-      Nothing done yet.
+      No entries in the Log.
     </p>
     <ol
       v-else

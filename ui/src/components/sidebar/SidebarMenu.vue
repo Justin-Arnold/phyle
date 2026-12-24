@@ -5,29 +5,35 @@ import {
   ContextMenuItem,
   ContextMenuPortal,
   ContextMenuSeparator,
-  ContextMenuSub,
-  ContextMenuSubContent,
-  ContextMenuSubTrigger,
 } from 'reka-ui/vapor';
+import ShortcutGroupMenu from '../ShortcutGroupMenu.vue';
+import { shortcutName } from '@/model/paths';
 import { DEFAULT_GROUP_ID, useLibrary } from '@/stores/library';
+import { useSession } from '@/stores/session';
+import { useWorkspace } from '@/stores/workspace';
+import { canChange } from '@/stores/operations';
 import { useDrives } from '@/stores/drives';
 import { addedAs, useNetwork } from '@/stores/network';
+import type { CreateKind } from '@/stores/creation';
 import type { MenuTarget } from './kinds';
 
-const props = defineProps<{ target: MenuTarget | null }>();
+const props = defineProps<{ target: MenuTarget | null; newItems: readonly CreateKind[] }>();
 const emit = defineEmits<{ run: [action: string]; closeAutoFocus: [event: Event] }>();
 
 const library = useLibrary();
+const session = useSession();
+const workspace = useWorkspace();
 const drives = useDrives();
 const network = useNetwork();
 
 interface Item {
   readonly action: string;
   readonly label: string;
+  readonly disabled?: boolean;
 }
 
 /** The menu's items for its target, in groups split by separators. */
-const groups = computed<Item[][]>(() => {
+const rowGroups = computed<Item[][]>(() => {
   const target = props.target;
   if (!target) {
     return [];
@@ -48,13 +54,59 @@ const groups = computed<Item[][]>(() => {
       }
       return [open, more].filter((group) => group.length > 0);
     }
-    case 'favorite':
-      return [open, [copy], [{ action: 'remove-favorite', label: 'Remove from favourites' }]];
+    case 'background':
     case 'group':
-      return [
-        [{ action: 'new-group', label: 'New group…' }],
-        ...(target.id === DEFAULT_GROUP_ID ? [] : [[{ action: 'remove-group', label: 'Remove group…' }]]),
+    case 'section': {
+      const section = target.kind === 'group' ? 'group:' + target.id : target.id;
+      const toggle = session.collapsedSections.includes(section)
+        ? { action: 'expand', label: 'Expand' }
+        : { action: 'collapse', label: 'Collapse' };
+      const connect = { action: 'connect', label: 'Connect to server…' };
+      if (target.kind === 'section') {
+        if (target.id === 'network' || target.id === 'remotes') {
+          return [[toggle], [connect]];
+        }
+        return target.id === 'recent' ? [[toggle], [{ action: 'clear-recent', label: 'Clear recent folders' }]] : [[toggle]];
+      }
+      const id = target.kind === 'group' ? target.id : DEFAULT_GROUP_ID;
+      const add = [
+        {
+          action: 'add-current',
+          label: 'Add current folder',
+          disabled: !canChange(target.folder) || !!library.shortcutAt(id, target.folder, workspace.home),
+        },
+        { action: 'new-group', label: 'New group…' },
       ];
+      if (target.kind === 'background') {
+        return [add, [connect], [{ action: 'expand-all', label: 'Expand all' }, { action: 'collapse-all', label: 'Collapse all' }]];
+      }
+      const sections = [[toggle], add];
+      if (id !== DEFAULT_GROUP_ID) {
+        sections.push([{ action: 'rename-group', label: 'Rename group…' }, { action: 'remove-group', label: 'Remove group…' }]);
+      }
+      return sections;
+    }
+    case 'favorite': {
+      const shortcut = library.favorites.find((item) => item.id === target.id);
+      const rename = [
+        { action: 'rename-favorite', label: 'Rename shortcut…' },
+        {
+          action: 'reset-favorite',
+          label: 'Use default name',
+          disabled: !shortcut || shortcut.name === shortcutName(shortcut.path, workspace.home),
+        },
+      ];
+      const remove = { action: 'remove-favorite', label: shortcut?.groupId === DEFAULT_GROUP_ID ? 'Remove from Favorites' : 'Remove from group' };
+      if (shortcut?.isFile) {
+        return [
+          [{ action: 'show', label: 'Show in containing folder' }, { action: 'open', label: 'Open in default application' }],
+          [copy],
+          rename,
+          [remove],
+        ];
+      }
+      return [open, [copy], rename, [remove]];
+    }
     case 'recent':
       return [open, [copy], [{ action: 'remove-recent', label: 'Remove from recent' }]];
     case 'remote': {
@@ -89,17 +141,23 @@ const groups = computed<Item[][]>(() => {
   return [];
 });
 
-/** For a favourite: the groups it can move to. */
-const otherGroups = computed(() => {
-  const target = props.target;
-  if (target?.kind !== 'favorite') {
-    return [];
+const groups = computed<Item[][]>(() => {
+  const rows = rowGroups.value;
+  if (!props.newItems.length || !rows.length) {
+    return rows;
   }
-  const own = library.favorites.find((favorite) => favorite.id === target.id)?.groupId;
-  return library.grouped.map((each) => each.group).filter((group) => group.id !== own);
+  const create = props.newItems.map((kind) => ({
+    action: `new-${kind}`,
+    label: kind === 'folder' ? 'New folder…' : 'New file…',
+  }));
+  return [...rows.slice(0, 1), create, ...rows.slice(1)];
 });
 
-const item = 'flex h-7 items-center rounded-sm px-2 outline-none data-highlighted:bg-selection';
+const shortcut = computed(() => props.target?.kind === 'favorite'
+  ? library.favorites.find((favorite) => favorite.id === props.target?.id)
+  : undefined);
+
+const item = 'flex h-7 items-center rounded-sm px-2 outline-none data-highlighted:bg-selection data-disabled:opacity-50';
 const content =
   'z-(--layer-popover) min-w-48 rounded-md border border-line bg-overlay p-1 text-sm text-fg shadow-overlay outline-none';
 </script>
@@ -121,38 +179,23 @@ const content =
         <ContextMenuItem
           v-for="each in group"
           :key="each.action"
+          :disabled="each.disabled"
           :class="item"
           @select="emit('run', each.action)"
         >
           {{ each.label }}
         </ContextMenuItem>
-        <ContextMenuSub v-if="index === 1 && target?.kind === 'favorite'">
-          <ContextMenuSubTrigger :class="[item, 'justify-between gap-6']">
-            Move to group <span aria-hidden="true">›</span>
-          </ContextMenuSubTrigger>
-          <ContextMenuPortal>
-            <ContextMenuSubContent :class="content">
-              <ContextMenuItem
-                v-for="other in otherGroups"
-                :key="other.id"
-                :class="item"
-                @select="emit('run', `move-to:${other.id}`)"
-              >
-                {{ other.name }}
-              </ContextMenuItem>
-              <ContextMenuSeparator
-                v-if="otherGroups.length > 0"
-                class="my-1 h-px bg-line"
-              />
-              <ContextMenuItem
-                :class="item"
-                @select="emit('run', 'move-to-new')"
-              >
-                New group…
-              </ContextMenuItem>
-            </ContextMenuSubContent>
-          </ContextMenuPortal>
-        </ContextMenuSub>
+        <template v-if="group[0]?.action === 'copy-path' && shortcut">
+          <ShortcutGroupMenu
+            :paths="[shortcut.path]"
+            @pick="(id: string | null) => emit('run', 'add-to:' + (id ?? ''))"
+          />
+          <ShortcutGroupMenu
+            :paths="[shortcut.path]"
+            :move-from="shortcut.groupId"
+            @pick="(id: string | null) => emit('run', 'move-to:' + (id ?? ''))"
+          />
+        </template>
       </template>
     </ContextMenuContent>
   </ContextMenuPortal>

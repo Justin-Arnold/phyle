@@ -1,0 +1,16 @@
+{
+  "date": "2026-12-14",
+  "title": "Website and documentation",
+  "improvements": [
+    {
+      "title": "A home for Phyle",
+      "description": "Explore the website, take a tour of the file manager and see what’s planned on the roadmap. The app itself is unchanged.",
+      "docs": "/"
+    },
+    {
+      "title": "Getting started",
+      "description": "Follow the guide to install Phyle with Nix, copy your first files and connect to a server.",
+      "docs": "/docs/getting-started/"
+    }
+  ]
+}

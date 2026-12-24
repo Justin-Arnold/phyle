@@ -13,9 +13,11 @@ use serde_json::Value;
 use tauri::State;
 
 use crate::db::{
-    Bookmark, BookmarkGroup, Db, JournalEntry, LogLine, NewBookmark, PrefKey, Recent, TagShift,
+    Bookmark, BookmarkGroup, Db, FavoriteChange, JournalEntry, JournalPage, LogLine, NewBookmark,
+    PrefKey, Recent, TagShift,
 };
 use crate::error::Result;
+use crate::jobs::{queue::JournalChanged, Queue};
 
 #[tauri::command]
 #[specta::specta]
@@ -25,9 +27,28 @@ pub async fn favorites_list(store: State<'_, Db>) -> Result<Vec<Bookmark>> {
 
 #[tauri::command]
 #[specta::specta]
+pub async fn favorites_change(
+    change: FavoriteChange,
+    store: State<'_, Db>,
+) -> Result<Vec<Bookmark>> {
+    store
+        .in_background(move |db| db.change_favorites(change))
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn favorite_add(favorite: NewBookmark, store: State<'_, Db>) -> Result<Bookmark> {
     store
         .in_background(move |db| db.add_bookmark(favorite))
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn favorite_rename(id: String, name: String, store: State<'_, Db>) -> Result<Bookmark> {
+    store
+        .in_background(move |db| db.rename_bookmark(id, name))
         .await
 }
 
@@ -60,6 +81,14 @@ pub async fn groups_list(store: State<'_, Db>) -> Result<Vec<BookmarkGroup>> {
 #[specta::specta]
 pub async fn group_add(name: String, store: State<'_, Db>) -> Result<BookmarkGroup> {
     store.in_background(move |db| db.add_group(name)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn group_rename(id: String, name: String, store: State<'_, Db>) -> Result<BookmarkGroup> {
+    store
+        .in_background(move |db| db.rename_group(id, name))
+        .await
 }
 
 #[tauri::command]
@@ -134,17 +163,38 @@ pub async fn recents_clear(store: State<'_, Db>) -> Result<()> {
 /// The newest `limit` journal entries, newest first: what the Log shows.
 #[tauri::command]
 #[specta::specta]
-pub async fn journal_list(limit: u32, store: State<'_, Db>) -> Result<Vec<JournalEntry>> {
+pub async fn journal_list(limit: u32, store: State<'_, Db>) -> Result<JournalPage> {
+    store.in_background(move |db| db.journal_list(limit)).await
+}
+
+/// Clears eligible history and returns the newest surviving entries.
+#[tauri::command]
+#[specta::specta]
+pub async fn journal_clear(
+    limit: u32,
+    store: State<'_, Db>,
+    queue: State<'_, Queue>,
+) -> Result<JournalPage> {
+    let queue = queue.inner().clone();
     store
-        .in_background(move |db| db.journal_summaries(limit))
+        .in_background(move |db| {
+            queue.flush_journal()?;
+            db.journal_clear(limit)
+        })
         .await
 }
 
 /// Logs something done at once rather than as a job, such as a rename.
 #[tauri::command]
 #[specta::specta]
-pub async fn journal_log(line: LogLine, store: State<'_, Db>) -> Result<JournalEntry> {
-    store.in_background(move |db| db.journal_log(line)).await
+pub async fn journal_log(
+    line: LogLine,
+    store: State<'_, Db>,
+    app: tauri::AppHandle,
+) -> Result<JournalEntry> {
+    let entry = store.in_background(move |db| db.journal_log(line)).await?;
+    crate::events::emit(&app, JournalChanged);
+    Ok(entry)
 }
 
 /// The JSON saved under `key`, or `null` if nothing was saved there.
@@ -161,4 +211,36 @@ pub async fn prefs_save(key: PrefKey, value: Value, store: State<'_, Db>) -> Res
     store
         .in_background(move |db| db.save_pref(key, value))
         .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn backup_settings(store: State<'_, Db>) -> Result<crate::db::BackupSettings> {
+    store.in_background(Db::backup_settings).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn backup_settings_save(
+    folder: Option<String>,
+    keep: u32,
+    store: State<'_, Db>,
+) -> Result<crate::db::BackupSettings> {
+    store
+        .in_background(move |db| db.set_backup_settings(folder, keep))
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn backup_folder_choose(app: tauri::AppHandle) -> Result<Option<String>> {
+    use crate::error::{Error, ErrorKind};
+    let (send, receive) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let _ = send.send(crate::db::recovery::select_folder());
+    })
+    .map_err(|e| Error::new(ErrorKind::Io, e.to_string()))?;
+    receive
+        .await
+        .map_err(|e| Error::new(ErrorKind::Io, e.to_string()))
 }

@@ -1,9 +1,13 @@
 import { defineStore } from 'pinia';
-import { ref, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
+import { PhyleError } from '@/api/call';
+import type { Navigation } from '@/model/history';
+import { isSameOrInside, matchingFolder, nameOf } from '@/model/paths';
 import { clearSelection } from '@/model/selection';
 import { folderSource } from '@/sources';
 import type { PaneCommandContext } from '@/commands/pane';
-import { usePane, type PaneId } from './pane';
+import { useNotices, type Notice } from './notices';
+import { isRecordable, usePane, type PaneId } from './pane';
 import { useSettings } from './settings';
 
 /** How long a folder must be quiet after a change before it reloads. */
@@ -19,13 +23,113 @@ export const useWorkspace = defineStore('workspace', () => {
   const right = usePane('right');
   const other = (id: PaneId): PaneId => (id === 'left' ? 'right' : 'left');
 
-  /** Makes a pane active. The other pane's picks are cleared, as clicking into a pane does. */
+  // A link belongs to exactly these two visible tabs, never to a saved session.
+  const link = shallowRef<Record<PaneId, { tab: string; root: string }> | null>(null);
+  const browsingInStep = computed(() => link.value !== null);
+  const waitingForMatch = ref(false);
+  const canLink = computed(() => [left, right].every((pane) =>
+    isRecordable(pane.location) && !pane.error && !pane.loading,
+  ));
+  let pending: AbortController | null = null;
+  let mismatch: Notice | null = null;
+
+  function clearMismatch(): void {
+    if (mismatch && useNotices().current === mismatch) {
+      useNotices().clear();
+    }
+    mismatch = null;
+    waitingForMatch.value = false;
+  }
+
+  function unlink(): void {
+    pending?.abort();
+    pending = null;
+    link.value = null;
+    clearMismatch();
+  }
+
+  function toggleBrowsing(): void {
+    if (link.value) {
+      unlink();
+    } else if (canLink.value) {
+      link.value = {
+        left: { tab: left.activeTabId, root: left.location },
+        right: { tab: right.activeTabId, root: right.location },
+      };
+    } else {
+      useNotices().show('Open a local or remote folder in each pane to browse in step.');
+    }
+  }
+
+  function startNavigation(id: PaneId, direction: Navigation) {
+    const pair = link.value;
+    if (!pair) {
+      return;
+    }
+    // Either side can take the lead while the other is still waiting.
+    pending?.abort();
+    pending = new AbortController();
+    const { signal } = pending;
+    const target = usePane(other(id));
+    return (path: string) => {
+      if (signal.aborted) {
+        return;
+      }
+      const match = matchingFolder(path, pair[id].root, pair[target.id].root);
+      if (!match || !isRecordable(match)) {
+        unlink();
+        return;
+      }
+      clearMismatch();
+      if (target.location === match) {
+        return;
+      }
+      const allow = () => {
+        if (signal.aborted) {
+          return false;
+        }
+        if (target.selection.picked.size > 0) {
+          unlink();
+          useNotices().show('Stopped browsing in step to keep your selection.');
+          return false;
+        }
+        return true;
+      };
+      void target.followFolder(match, direction, { signal, allow }).catch((error: unknown) => {
+        if (signal.aborted) {
+          return;
+        }
+        waitingForMatch.value = true;
+        const code = error instanceof PhyleError ? error.code : null;
+        const folder = nameOf(match) || match;
+        const reason = code === 'missing' ? `No matching folder for “${folder}”.`
+          : code === 'denied' ? `Permission denied for “${folder}”.`
+          : `“${folder}” is unavailable.`;
+        useNotices().show(`${reason} Still linked.`);
+        mismatch = useNotices().current;
+      });
+    };
+  }
+
+  for (const pane of [left, right]) {
+    pane.onNavigation((direction) => startNavigation(pane.id, direction));
+    watch([() => pane.activeTabId, () => pane.location], ([tab, path]) => {
+      const side = link.value?.[pane.id];
+      if (side && (side.tab !== tab || !isRecordable(path) || !isSameOrInside(path, side.root))) {
+        unlink();
+      }
+    }, { flush: 'sync' });
+  }
+
+  /** Keep picks while linked so a follow can protect them after focus changes. */
   function activate(id: PaneId): void {
     if (activePane.value === id) {
       return;
     }
     activePane.value = id;
-    usePane(other(id)).select((sel) => clearSelection(sel));
+    if (!browsingInStep.value) {
+      usePane(other(id)).select((sel) => clearSelection(sel));
+    }
   }
 
   /** Lets a pane's list say how to give it keyboard focus. */
@@ -131,6 +235,10 @@ export const useWorkspace = defineStore('workspace', () => {
 
   return {
     activePane,
+    browsingInStep,
+    waitingForMatch,
+    canLink,
+    toggleBrowsing,
     home,
     activate,
     registerFocus,

@@ -4,6 +4,9 @@ import starlight from '@astrojs/starlight';
 import { SITE_URL, BASE_PATH } from './site.config.mjs';
 import { rehypeCodeBlocks } from './src/plugins/rehype-code-blocks.mjs';
 import { rehypeBaseLinks } from './src/plugins/rehype-base-links.mjs';
+import { prepareDocs } from './scripts/docs-versions.mjs';
+
+process.env.PHYLE_STABLE_TAG = prepareDocs();
 
 export default defineConfig({
 	site: SITE_URL,
@@ -30,6 +33,7 @@ export default defineConfig({
 			disable404Route: true,
 			pagefind: true,
 			lastUpdated: false,
+			routeMiddleware: './src/docs-navigation.ts',
 			social: [{ icon: 'github', label: 'Phyle on GitHub', href: 'https://github.com/Justin-Arnold/phyle' }],
 			customCss: ['./src/styles/starlight.css'],
 			components: {

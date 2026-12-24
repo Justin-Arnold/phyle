@@ -1,0 +1,44 @@
+---
+import { releases } from '../data/changelog';
+import { previewGuide } from '../data/install';
+import { href } from '../lib/url';
+import { isVersion } from '../../../changelog/model';
+
+interface Props {
+	version: string;
+}
+const { version } = Astro.props;
+if (!isVersion(version)) throw new Error('Expected a full Preview version, got ' + version);
+const published = releases.some(release => release.version === version);
+---
+
+{!published && (
+	<a class="preview-tag" href={href(previewGuide)} aria-label={`Try Preview for Phyle ${version}`}>
+		Preview <span>· {version}</span>
+	</a>
+)}
+
+<style>
+	:global(.sl-markdown-content) a.preview-tag {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.375rem;
+		vertical-align: 0.08em;
+		padding: 0.25rem 0.625rem;
+		border: 1px solid color-mix(in srgb, var(--ph-purple) 55%, transparent);
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--ph-purple) 12%, var(--ph-bg));
+		color: var(--sl-color-purple-high);
+		font: 600 0.8125rem/1.2 var(--ph-font-body);
+		text-decoration: none;
+		white-space: nowrap;
+	}
+	.preview-tag span {
+		font: 600 0.75rem/1 var(--ph-font-mono);
+	}
+	:global(p) > .preview-tag { margin-inline-end: 0.25rem; }
+	:global(.sl-markdown-content) a.preview-tag:is(:hover, :focus-visible) {
+		border-color: var(--ph-purple);
+		background: color-mix(in srgb, var(--ph-purple) 24%, var(--ph-bg));
+	}
+</style>

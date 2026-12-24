@@ -3,7 +3,7 @@
 use super::*;
 
 fn expanded(exec: &str, path: &str) -> Vec<String> {
-    expand(&split_exec(exec), Path::new(path))
+    expand(&split_exec(exec), &[Path::new(path)])
 }
 
 #[test]
@@ -30,7 +30,7 @@ fn an_entry_fills_its_own_exec_line() {
     let entry = with_mime_types(&[]);
 
     assert_eq!(
-        entry.command_for(Path::new("/tmp/a.txt")),
+        entry.command_for(&[Path::new("/tmp/a.txt")]),
         strings(&["app", "/tmp/a.txt"])
     );
 }
@@ -161,4 +161,31 @@ fn a_double_percent_before_f_is_a_percent_and_an_f() {
         expanded("app %%f", "/tmp/a.txt"),
         strings(&["app", "%f", "/tmp/a.txt"])
     );
+}
+
+#[test]
+fn lists_are_expanded_into_individual_arguments_in_order() {
+    let paths = [Path::new("/tmp/a b"), Path::new("/tmp/50%u's")];
+    let mut app = with_mime_types(&[]);
+    app.exec_line = "player --files %F --end".into();
+    assert!(app.accepts_many());
+    assert_eq!(
+        app.command_for(&paths),
+        ["player", "--files", "/tmp/a b", "/tmp/50%u's", "--end"]
+    );
+    app.exec_line = "player %U".into();
+    assert!(app.accepts_many());
+    assert_eq!(
+        app.command_for(&paths),
+        ["player", "file:///tmp/a%20b", "file:///tmp/50%25u's"]
+    );
+}
+
+#[test]
+fn single_and_missing_codes_require_separate_launches() {
+    let mut app = with_mime_types(&[]);
+    for command in ["app %u", "app %f", "app", "app %%F", "app --value=%U"] {
+        app.exec_line = command.into();
+        assert!(!app.accepts_many(), "{command}");
+    }
 }

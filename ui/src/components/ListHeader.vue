@@ -1,9 +1,10 @@
 <script setup vapor lang="ts">
-import { COLUMN_LIMITS } from '@/model/settings';
+import { COLUMN_LIMITS, type ColumnWidths } from '@/model/settings';
+import type { PaneId } from '@/stores/pane';
 import type { SortDirection, SortKey } from '@/model/sorting';
 import { useSettings } from '@/stores/settings';
 
-const props = defineProps<{ sortKey: SortKey; sortDirection: SortDirection }>();
+const props = defineProps<{ paneId: PaneId; widths: ColumnWidths; sortKey: SortKey; sortDirection: SortDirection }>();
 const emit = defineEmits<{ sort: [key: SortKey] }>();
 
 const settings = useSettings();
@@ -15,7 +16,8 @@ type Column = 'size' | 'modified';
 function setWidth(column: Column, width: number): void {
   const { min, max } = COLUMN_LIMITS[column];
   const widths = settings.settings.columnWidths;
-  settings.update({ columnWidths: { ...widths, [column]: Math.round(Math.min(max, Math.max(min, width))) } });
+  const side = { ...widths[props.paneId], [column]: Math.round(Math.min(max, Math.max(min, width))) };
+  settings.update({ columnWidths: { ...widths, [props.paneId]: side } });
 }
 
 const resetWidth = (column: Column) => setWidth(column, COLUMN_LIMITS[column].initial);
@@ -28,7 +30,7 @@ function onPointerDown(event: PointerEvent, column: Column): void {
     return;
   }
   event.preventDefault();
-  drag = { column, pointerId: event.pointerId, startX: event.clientX, startWidth: settings.settings.columnWidths[column] };
+  drag = { column, pointerId: event.pointerId, startX: event.clientX, startWidth: props.widths[column] };
   (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
 }
 
@@ -45,7 +47,7 @@ function onPointerUp(event: PointerEvent): void {
 }
 
 function onKeydown(event: KeyboardEvent, column: Column): void {
-  const width = settings.settings.columnWidths[column];
+  const width = props.widths[column];
   const step = event.shiftKey ? BIG_STEP : STEP;
   const keys: Record<string, () => void> = {
     ArrowLeft: () => setWidth(column, width + step),
@@ -96,12 +98,17 @@ const handle =
       class="w-3 shrink-0"
       aria-hidden="true"
     />
-    <div class="relative flex h-full w-(--col-size) shrink-0 justify-end">
+    <div
+      v-if="widths.size"
+      class="relative flex h-full w-(--col-size) shrink-0 justify-end"
+    >
       <span
         role="separator"
         aria-orientation="vertical"
         aria-label="Size column width"
-        :aria-valuenow="settings.settings.columnWidths.size"
+        :aria-valuemin="COLUMN_LIMITS.size.min"
+        :aria-valuemax="COLUMN_LIMITS.size.max"
+        :aria-valuenow="widths.size"
         tabindex="0"
         :class="handle"
         @pointerdown="onPointerDown($event, 'size')"
@@ -119,12 +126,17 @@ const handle =
         {{ arrow('size') }} Size
       </button>
     </div>
-    <div class="relative flex h-full w-(--col-modified) shrink-0">
+    <div
+      v-if="widths.modified"
+      class="relative flex h-full w-(--col-modified) shrink-0"
+    >
       <span
         role="separator"
         aria-orientation="vertical"
         aria-label="Modified column width"
-        :aria-valuenow="settings.settings.columnWidths.modified"
+        :aria-valuemin="COLUMN_LIMITS.modified.min"
+        :aria-valuemax="COLUMN_LIMITS.modified.max"
+        :aria-valuenow="widths.modified"
         tabindex="0"
         :class="handle"
         @pointerdown="onPointerDown($event, 'modified')"

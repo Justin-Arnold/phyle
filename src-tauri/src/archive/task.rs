@@ -151,7 +151,7 @@ async fn create_staged(
     overwrite: bool,
     remote_destination: Option<RemoteRef>,
 ) -> Result<()> {
-    let workspace = Workspace::new("archive")?;
+    let workspace = Workspace::new()?;
     // Downloads and uploads stop for the job's pause and cancel too.
     let ctl = TransferControl::of(job);
     count_downloads(job, remotes, &paths, &ctl).await?;
@@ -213,7 +213,7 @@ async fn extract_staged(
     destination_directory: String,
     remote_destination: Option<RemoteRef>,
 ) -> Result<Vec<String>> {
-    let workspace = Workspace::new("unarchive")?;
+    let workspace = Workspace::new()?;
     // Downloads and uploads stop for the job's pause and cancel too.
     let ctl = TransferControl::of(job);
     count_downloads(job, remotes, &paths, &ctl).await?;

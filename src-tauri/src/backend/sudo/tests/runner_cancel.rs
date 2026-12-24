@@ -30,6 +30,7 @@ fn stand_in(folder: &Path, tools: Option<&Path>) -> PathBuf {
         &sudo,
         &format!(
             r#"#!/bin/sh
+[ "$LC_ALL" = C ] || exit 3
 validate=0
 fresh=0
 while [ $# -gt 0 ]; do
@@ -99,6 +100,7 @@ fn cancelling_the_job_stops_a_copy_as_root_and_leaves_no_stage() {
 
 #[test]
 fn a_copy_as_root_that_is_not_cancelled_finishes() {
+    let parent_locale = std::env::var_os("LC_ALL");
     let folder = Scratch::new("sudo-runner-copy");
     let source = folder.join("source");
     let destination = folder.join("destination");
@@ -110,6 +112,7 @@ fn a_copy_as_root_that_is_not_cancelled_finishes() {
     sudo.copy(&path(&source), &path(&destination), false)
         .expect("copied");
 
+    assert_eq!(std::env::var_os("LC_ALL"), parent_locale);
     assert_eq!(fs::read(&destination).expect("read copy"), b"data");
     assert!(stages(&folder).is_empty());
 }
@@ -307,4 +310,29 @@ fn a_recursive_chmod_as_root_follows_the_x_rule_like_the_local_one() {
     sudo.chmod(&path(&shared), 0o755, false)
         .expect("plain chmod");
     assert_eq!(mode(&shared), 0o755);
+}
+
+#[test]
+fn manual_creation_as_root_never_replaces_an_item() {
+    let folder = Scratch::new("sudo-new-item");
+    let sudo = Sudo::new("right".to_string()).through(stand_in(&folder, None));
+    let file = folder.join("new file");
+    sudo.create_file(&path(&file)).unwrap();
+    fs::write(&file, b"original").unwrap();
+    let sub = folder.join("sub");
+    sudo.create_folder(&path(&sub)).unwrap();
+    let link = folder.join("dangling");
+    std::os::unix::fs::symlink("missing", &link).unwrap();
+    for item in [&file, &sub, &link] {
+        assert_eq!(
+            sudo.create_file(&path(item)).unwrap_err().kind,
+            ErrorKind::Exists
+        );
+        assert_eq!(
+            sudo.create_folder(&path(item)).unwrap_err().kind,
+            ErrorKind::Exists
+        );
+    }
+    assert_eq!(fs::read(file).unwrap(), b"original");
+    assert!(!folder.join("missing").exists());
 }

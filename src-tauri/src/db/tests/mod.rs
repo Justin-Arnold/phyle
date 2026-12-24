@@ -23,7 +23,7 @@ use rusqlite::Connection;
 
 use super::credentials::SecretStore;
 use super::query::meta_get;
-use super::{Db, ItemRow, JobRow};
+use super::{Db, ItemRow, JobFollowUp, JobRow};
 use crate::error::{Error, ErrorKind, Result};
 
 /// A store file in its own temporary folder, removed when dropped.
@@ -231,7 +231,7 @@ fn write_job(store: &Db, id: &str, status: &str) {
         .write(|batch| {
             batch.insert_job(&job(id))?;
             if status != "queued" {
-                batch.set_status(id, status, None, 200)?;
+                batch.set_status(id, status, None, JobFollowUp::None, 200)?;
             }
             Ok(())
         })

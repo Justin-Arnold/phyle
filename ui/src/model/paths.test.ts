@@ -6,13 +6,32 @@ import {
   formatLocation,
   fullLocation,
   isSameOrInside,
+  matchingFolder,
   nameOf,
   parentOf,
   parseLocation,
+  shortcutName,
   type Location,
 } from './paths';
 
 const HOME = '/home/justin';
+
+describe('matchingFolder', () => {
+  it.each([
+    ['/work', '/work', 'remote://nas/', 'remote://nas/'],
+    ['/a/夏 24', '/', 'remote://nas/photos', 'remote://nas/photos/a/夏 24'],
+    ['remote://nas/a/b', 'remote://nas', '/', '/a/b'],
+    ['remote://one/a/b', 'remote://one/a', 'remote://two/x', 'remote://two/x/b'],
+    ['/work/June', '/work', '/tmp/backup', '/tmp/backup/June'],
+    ['/workshop', '/work', '/tmp', null],
+    ['remote://other/a', 'remote://nas', '/tmp', null],
+    ['remote://nas/../outside', 'remote://nas/', '/tmp', null],
+    ['archive:///work/a.zip!/inside', '/work', '/tmp', null],
+    ['/work', '/', 'archive:///a.zip!/', null],
+  ])('maps %s from %s to %s', (path, from, to, expected) => {
+    expect(matchingFolder(path, from, to)).toBe(expected);
+  });
+});
 
 describe('fullLocation', () => {
   it('expands ~ and tidies the path, and leaves what it can’t read', () => {
@@ -21,6 +40,23 @@ describe('fullLocation', () => {
     expect(fullLocation('/srv//media', HOME)).toBe('/srv/media');
     expect(fullLocation('remote://nas/media', HOME)).toBe('remote://nas/media');
     expect(fullLocation('~/Music', '')).toBe('~/Music');
+  });
+});
+
+describe('shortcutName', () => {
+  it.each([
+    ['~', 'Home'],
+    [HOME + '/', 'Home'],
+    ['~/Downloads', 'Downloads'],
+    ['/', '/'],
+    ['/mnt/unplugged/Photos/', 'Photos'],
+    ['/missing/report.pdf', 'report.pdf'],
+    ['archive:///tmp/A%20B.zip!/', 'A B.zip'],
+    ['archive:///tmp/A%20B.zip!/docs', 'docs'],
+    ['remote://nas/media/tracks.flac', 'tracks.flac'],
+    ['remote://unknown/', 'unknown'],
+  ])('labels %s as %s', (path, label) => {
+    expect(shortcutName(path, HOME)).toBe(label);
   });
 });
 
@@ -158,9 +194,9 @@ describe('parseLocation', () => {
       expect(parseLocation('remote://nas///')).toEqual({ kind: 'remote', remoteId: 'nas', path: '' });
     });
 
-    it('trims leading and trailing slashes and spaces, keeping inner ones', () => {
+    it('trims leading and trailing slashes, keeping spaces and inner slashes', () => {
       expect(parseLocation('remote://nas//photos/2026//')).toEqual({ kind: 'remote', remoteId: 'nas', path: 'photos/2026' });
-      expect(parseLocation('remote://nas/  photos  ')).toEqual({ kind: 'remote', remoteId: 'nas', path: 'photos' });
+      expect(parseLocation('remote://nas/  photos  ')).toEqual({ kind: 'remote', remoteId: 'nas', path: '  photos  ' });
       expect(parseLocation('remote://nas/a//b')).toEqual({ kind: 'remote', remoteId: 'nas', path: 'a//b' });
     });
 

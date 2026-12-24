@@ -1,10 +1,12 @@
 //! The app each file type opens with by default, keyed by the file type's
-//! key (such as `ext:txt`).
+//! key (such as `mime:text/plain`).
+
+use std::collections::BTreeMap;
 
 use rusqlite::{params, Row};
 use serde::Serialize;
 
-use super::query::{Context, Record};
+use super::query::{with_tx, Context, Record};
 use super::{now_secs, Db};
 use crate::error::{Error, ErrorKind, Result};
 
@@ -32,6 +34,58 @@ impl Record for DefaultApp {
 }
 
 impl Db {
+    /// Consolidate extension preferences without touching unrelated formats.
+    /// A stable secondary sort resolves ties in the old seconds-only timestamps.
+    pub(crate) fn merge_default_apps(
+        &self,
+        key_for: impl Fn(&str) -> String,
+        mut installed: impl FnMut(&str) -> bool,
+    ) -> Result<()> {
+        self.run(|conn| {
+            let rows: Vec<DefaultApp> =
+                DefaultApp::select_all(conn, "ORDER BY updated_at DESC, type_key", [])
+                    .ctx("Unable to read saved applications")?;
+            let mut groups = BTreeMap::<String, Vec<DefaultApp>>::new();
+            for row in rows {
+                groups
+                    .entry(key_for(&row.file_type_key))
+                    .or_default()
+                    .push(row);
+            }
+            groups.retain(|key, rows| {
+                !key.is_empty() && (rows.len() > 1 || rows[0].file_type_key != *key)
+            });
+            if groups.is_empty() {
+                return Ok(());
+            }
+            let action = "Unable to merge saved applications";
+            with_tx(conn, action, |tx| {
+                for (key, rows) in groups {
+                    for row in &rows {
+                        tx.execute(
+                            "DELETE FROM default_apps WHERE type_key = ?1",
+                            [&row.file_type_key],
+                        )
+                        .ctx(action)?;
+                    }
+                    // Preserve an unavailable preference if there is no installed
+                    // alternative. Open falls back to the desktop in that case.
+                    let chosen = rows
+                        .iter()
+                        .find(|row| installed(&row.app_id))
+                        .unwrap_or(&rows[0]);
+                    DefaultApp::insert_row(
+                        tx,
+                        "INSERT",
+                        params![key, chosen.app_id, chosen.app_name, chosen.updated_at],
+                    )
+                    .ctx(action)?;
+                }
+                Ok(())
+            })
+        })
+    }
+
     /// The app remembered for `key`, trimmed, as it was saved.
     pub fn default_app(&self, key: &str) -> Result<Option<DefaultApp>> {
         self.run(|conn| {

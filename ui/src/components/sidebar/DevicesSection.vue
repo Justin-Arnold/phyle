@@ -31,6 +31,7 @@ const idOf = (drive: Drive_Serialize) => drive.devicePath ?? drive.path;
 <template>
   <SidebarSection
     v-if="drives.devices.length > 0"
+    section-id="devices"
     title="Devices"
   >
     <SidebarRow

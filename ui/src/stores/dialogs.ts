@@ -22,6 +22,10 @@ export interface PromptRequest {
   readonly value: string;
   /** The part of `value` selected when the dialog opens, such as a name without its extension. */
   readonly selection?: readonly [number, number];
+  /** A name check can finish while the user is typing. */
+  readonly validate?: (value: string) => string | undefined;
+  readonly suggest?: (signal: AbortSignal) => Promise<string | null>;
+  readonly problem?: string;
 }
 
 export interface ChoiceRequest {
@@ -78,7 +82,8 @@ export interface ConflictReply {
 /** Picks an app to open a file with. */
 export interface OpenWithRequest {
   readonly kind: 'open-with';
-  /** The file's name, for the title. */
+  /** The name of the first file and total selected count, for the title. */
+  readonly count: number;
   readonly name: string;
   readonly choices: AppChoices_Serialize;
   /** Offers showing the file in the desktop's file manager instead. */
@@ -89,7 +94,8 @@ export interface OpenWithRequest {
 
 export type OpenWithReply =
   | { readonly kind: 'app'; readonly appId: string; readonly remember: boolean }
-  | { readonly kind: 'reveal' };
+  | { readonly kind: 'reveal' }
+  | { readonly kind: 'reset' };
 
 /** Asks whether to trust an SFTP server's key, the first time Phyle connects to it. */
 export interface HostKeyRequest extends HostKey {

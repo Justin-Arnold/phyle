@@ -11,11 +11,13 @@ import type {
   BatchReport_Serialize,
   Disposal,
   ErrorKind,
+  FavoriteChange,
   HostKey,
   Identities_Serialize,
   ItemReport_Serialize,
   JobRequest_Deserialize,
   JournalEntry_Serialize,
+  LaunchRequest,
   LogLine_Deserialize,
   NetworkServer_Serialize,
   RemoteChanges_Deserialize,
@@ -26,7 +28,7 @@ import type {
   RemoteSettings_Serialize,
   RemoteStatus,
 } from '@/api/bindings';
-import { nameOf, parentOf } from '@/model/paths';
+import { fullLocation, nameOf, parentOf } from '@/model/paths';
 import { FakeJobs, type Worked } from './jobs';
 import type { ListingChannel } from './listing';
 
@@ -70,6 +72,7 @@ export interface FakeRemote {
   laterHostKeys?: HostKey[];
   /** Its protocol: `smb` unless said. */
   scheme?: string;
+  rootListsShares?: boolean;
   root?: string | null;
   /** Its settings, secrets included, which `remote_get` never gives. */
   options?: Record<string, string>;
@@ -110,9 +113,11 @@ export class FakeBackend {
   readonly calls: FakeCall[] = [];
   /** Folders a change inside needs sudo for. */
   readonly deniedFolders = new Set<string>();
+  pendingProbe?: Promise<boolean>;
+  failFavoriteChange = false;
   readonly sudoPassword = 'secret';
   readonly groups = [{ id: 'favorites', name: 'Favorites', sortOrder: 0, createdAt: 0, updatedAt: 0 }];
-  favorites: { id: string; groupId: string; name: string; path: string; icon: string; color: string | null; sortOrder: number; createdAt: number; updatedAt: number }[] = [];
+  favorites: { isFile: boolean; id: string; groupId: string; name: string; path: string; icon: string; color: string | null; sortOrder: number; createdAt: number; updatedAt: number }[] = [];
   recents: { path: string; name: string; visitedAt: number }[] = [];
   readonly tags = new Map<string, string>();
   drives: FakeDrive[] = [];
@@ -134,6 +139,9 @@ export class FakeBackend {
   /** Folders whose listing sends its entries and then waits, until it's stopped or `release` lets it finish. */
   readonly hangingFolders = new Set<string>();
   /** Files no app opens, which `launch_default` refuses as the backend does. */
+  noRecommendations = false;
+  extraRecommendations = 0;
+  savedApp: string | null = null;
   readonly withoutApp = new Set<string>();
   /** Folders whose listing fails after sending its entries, with the error it fails with. */
   readonly failingFolders = new Map<string, { code: ErrorKind; message: string }>();
@@ -142,6 +150,8 @@ export class FakeBackend {
   private readonly hung = new Map<string, () => void>();
   /** The journal, newest first: what `journal_list` returns and `journal_log` adds to. */
   journal: JournalEntry_Serialize[] = [];
+  readonly protectedJobs = new Set<string>();
+  failJournalClear = false;
   /** Whether `paths` share a device with `folder`, as `paths_same_device` answers. */
   sameDevice: (paths: readonly string[], folder: string) => boolean = () => true;
   /** The job queue: set `jobs.hold` to keep jobs running until `jobs.release()`. */
@@ -313,11 +323,11 @@ export class FakeBackend {
   }
 
   /** Adds a favourite to a group, at its end. */
-  favorite(path: string, groupId = 'favorites'): string {
+  favorite(path: string, groupId = 'favorites', isFile = false): string {
     this.ids += 1;
     const id = `fav-${this.ids}`;
     const sortOrder = this.favorites.filter((each) => each.groupId === groupId).length;
-    this.favorites.push({ id, groupId, name: nameOf(path), path, icon: 'folder', color: null, sortOrder, createdAt: 0, updatedAt: 0 });
+    this.favorites.push({ id, groupId, name: nameOf(path), path, isFile, icon: isFile ? 'file' : 'folder', color: null, sortOrder, createdAt: 0, updatedAt: 0 });
     return id;
   }
 
@@ -361,7 +371,7 @@ export class FakeBackend {
       isMounted: true,
       isEncrypted: false,
       needsUnlock: false,
-      capabilities: { canRead: true, canWrite: true, canCreateFolders: true, canRename: true, canDelete: true, canRecursiveDelete: true, canServerSideCopy: false, canStreamMedia: false, canSearchFilenames: false, canSearchContent: false, hasPosixPermissions: false, hasOwnerGroup: false, hasSymlinks: false, isMountBacked: false },
+      capabilities: { canRead: true, canWrite: true, canCreateFolders: true, rootListsShares: remote.rootListsShares ?? false, canRename: true, canDelete: true, canRecursiveDelete: true, canServerSideCopy: false, canStreamMedia: false, canSearchFilenames: false, canSearchContent: false, hasPosixPermissions: false, hasOwnerGroup: false, hasSymlinks: false, isMountBacked: false },
       health: this.healthOf(remote),
     };
   }
@@ -604,6 +614,11 @@ export class FakeBackend {
         this.hung.get(id)?.();
         return null;
       }
+      case 'entry_exists': {
+        const pending = this.pendingProbe;
+        this.pendingProbe = undefined;
+        return pending ?? this.items.has(args.path as string);
+      }
       case 'entry_details':
         return { ...this.entry(args.path as string), createdAt: null, accessedAt: null, permissions: null };
       case 'entry_rename': {
@@ -639,28 +654,100 @@ export class FakeBackend {
           fail('no_default_app', 'No app is set to open this kind of file.', args.path as string);
         }
         return null;
-      case 'launch_choices':
+      case 'launch_icon':
+        return null;
+      case 'launch_reset_default':
+        this.savedApp = null;
+        return null;
+      case 'launch_with': {
+        const request = args.request as LaunchRequest;
+        if (request.paths.length >= 10 && !request.confirmed) {
+          return { appName: 'Text Editor', appId: request.appId, count: request.paths.length };
+        }
+        if (request.remember) {
+          this.savedApp = request.appId;
+        }
+        return null;
+      }
+      case 'launch_choices': {
+        const hasSystem = !this.noRecommendations && !this.withoutApp.has((args.paths as string[])[0]!);
         return {
-          fileType: { key: 'ext:txt', label: 'Plain text document', mimeType: 'text/plain', extension: 'txt' },
-          apps: [
-            { id: 'org.gnome.TextEditor.desktop', name: 'Text Editor', description: 'Edit text files', desktopFile: '', isSystemDefault: true, isRememberedDefault: false },
-            { id: 'code.desktop', name: 'Visual Studio Code', description: '', desktopFile: '', isSystemDefault: false, isRememberedDefault: false },
+          fileType: { key: 'mime:text/plain', label: 'Plain text document', mimeType: 'text/plain', extension: 'txt' },
+          otherApps: [{ id: 'kate.desktop', name: 'Kate', isSystemDefault: false, isRememberedDefault: false }],
+          apps: this.noRecommendations ? [] : [
+            { id: 'org.gnome.TextEditor.desktop', name: 'Text Editor', isSystemDefault: hasSystem, isRememberedDefault: this.savedApp === 'org.gnome.TextEditor.desktop' },
+            { id: 'code.desktop', name: 'Visual Studio Code', isSystemDefault: false, isRememberedDefault: this.savedApp === 'code.desktop' },
+            ...Array.from({ length: this.extraRecommendations }, (_, index) => ({
+              id: `viewer-${index}.desktop`, name: `Viewer ${index + 1}`, isSystemDefault: false, isRememberedDefault: false,
+            })),
           ],
-          rememberedAppId: null,
-          systemDefaultAppId: 'org.gnome.TextEditor.desktop',
+          hasSavedDefault: this.savedApp !== null,
+          rememberedAppId: this.savedApp,
+          systemDefaultAppId: hasSystem ? 'org.gnome.TextEditor.desktop' : null,
         };
+      }
       case 'groups_list':
         return this.groups;
       // Copies, as the real backend's answers are: a store that keeps the
       // same array would never see it change.
       case 'favorites_list':
         return this.favorites.map((each) => ({ ...each }));
+      case 'favorites_change': {
+        if (this.failFavoriteChange) {
+          return fail('db', 'Couldn’t save favourites');
+        }
+        const change = args.change as FavoriteChange;
+        if (change.action === 'remove') {
+          this.favorites = this.favorites.filter((each) => !change.ids.includes(each.id));
+        } else {
+          const group = change.action === 'add' ? 'favorites' : change.group;
+          if (!this.groups.some((each) => each.id === group)) {
+            return fail('missing', 'The group no longer exists.');
+          }
+          const members = this.favorites.filter((each) => each.groupId === group).sort((a, b) => a.sortOrder - b.sortOrder);
+          let index = change.action === 'add' ? members.length : change.index ?? members.length;
+          const copy = change.action === 'copy' ? this.favorites.find((each) => each.id === change.id) : null;
+          const items = change.action === 'copy' ? (copy ? [copy] : []) : change.items;
+          for (const item of items) {
+            const saved = members.some((each) => fullLocation(each.path, this.home) === fullLocation(item.path, this.home));
+            if (!saved) {
+              const id = this.favorite(item.path, group, item.isFile);
+              const added = this.favorites.at(-1)!;
+              added.name = item.name;
+              if (copy) {
+                Object.assign(added, copy, { id, groupId: group });
+              }
+              members.splice(index++, 0, added);
+            }
+          }
+          this.renumber(group, members);
+        }
+        for (const group of this.groups) {
+          this.renumber(group.id, this.favorites.filter((each) => each.groupId === group.id).sort((a, b) => a.sortOrder - b.sortOrder));
+        }
+        return this.favorites.map((each) => ({ ...each }));
+      }
       case 'favorite_add': {
         // As the backend does, a path already saved comes back as it is, in its own group.
         const added = args.favorite as { path: string; groupId?: string };
-        const saved = this.favorites.find((each) => each.path === added.path);
+        const saved = this.favorites.find((each) => each.path === added.path && each.groupId === (added.groupId ?? 'favorites'));
         const id = saved?.id ?? this.favorite(added.path, added.groupId ?? 'favorites');
         return this.favorites.find((each) => each.id === id);
+      }
+      case 'favorite_rename': {
+        if (this.failFavoriteChange) {
+          return fail('db', 'Couldn’t save favourites');
+        }
+        const saved = this.favorites.find((item) => item.id === args.id);
+        if (!saved) {
+          return fail('missing', 'The shortcut no longer exists.');
+        }
+        const name = (args.name as string).trim();
+        if (!name) {
+          return fail('invalid_input', 'Enter a shortcut name.');
+        }
+        saved.name = name;
+        return { ...saved };
       }
       case 'favorite_remove':
         this.favorites = this.favorites.filter((each) => each.id !== args.id);
@@ -671,6 +758,9 @@ export class FakeBackend {
         if (moving) {
           const from = moving.groupId;
           const rest = this.favorites.filter((each) => each.groupId === groupId && each.id !== moving.id).sort((a, b) => a.sortOrder - b.sortOrder);
+          if (rest.some((each) => fullLocation(each.path, this.home) === fullLocation(moving.path, this.home))) {
+            return this.favorites;
+          }
           rest.splice(args.targetIndex as number, 0, moving);
           this.renumber(groupId, rest);
           if (from !== groupId) {
@@ -679,9 +769,22 @@ export class FakeBackend {
         }
         return this.favorites;
       }
+      case 'group_rename':
       case 'group_add': {
+        const name = (args.name as string).trim();
+        if (!name || this.groups.some((each) => each.id !== args.id && each.name.toLowerCase() === name.toLowerCase())) {
+          return fail('invalid_input', 'Choose a unique group name.');
+        }
+        if (args.id !== undefined) {
+          const group = this.groups.find((each) => each.id === args.id);
+          if (!group || group.id === 'favorites') {
+            return fail('invalid_input', 'Cannot rename this group.');
+          }
+          group.name = name;
+          return { ...group };
+        }
         this.ids += 1;
-        const group = { id: `group-${this.ids}`, name: args.name as string, sortOrder: this.groups.length, createdAt: 0, updatedAt: 0 };
+        const group = { id: `group-${this.ids}`, name, sortOrder: this.groups.length, createdAt: 0, updatedAt: 0 };
         this.groups.push(group);
         return group;
       }
@@ -907,7 +1010,16 @@ export class FakeBackend {
         return { results, scannedEntries: this.items.size, matchedEntries: results.length };
       }
       case 'journal_list':
-        return this.journal.slice(0, args.limit as number);
+      case 'journal_clear': {
+        const clearable = (entry: JournalEntry_Serialize) => entry.finishedAt !== null && !this.protectedJobs.has(entry.id);
+        if (cmd === 'journal_clear') {
+          if (this.failJournalClear) {
+            return fail('db', 'The journal is busy');
+          }
+          this.journal = this.journal.filter((entry) => !clearable(entry));
+        }
+        return { entries: this.journal.slice(0, args.limit as number), canClear: this.journal.some(clearable) };
+      }
       case 'journal_log': {
         const line = args.line as LogLine_Deserialize;
         const at = (this.clock += 1);
@@ -926,6 +1038,7 @@ export class FakeBackend {
           finishedAt: at,
         };
         this.journal.unshift(entry);
+        void emit('journal:changed', null);
         return entry;
       }
       case 'watch_folders':

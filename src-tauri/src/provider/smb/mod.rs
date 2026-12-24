@@ -156,6 +156,25 @@ enum Place {
 }
 
 impl Smb {
+    /// Copies may reuse a directory, manual creation always needs a free name.
+    async fn make_folder(&self, inner: &str, reuse: bool) -> Result<()> {
+        let (share, path) = self.place_to_change(inner)?;
+        let made = self
+            .call(&share, false, |tree, mut connection| {
+                let path = path.clone();
+                async move { tree.create_directory(&mut connection, &path).await }
+            })
+            .await;
+        match made {
+            Ok(()) => Ok(()),
+            Err(failure) => match self.info(inner).await {
+                Ok(Some(info)) if reuse && info.is_directory => Ok(()),
+                Ok(Some(_)) => Err(occupied(self.uri(inner))),
+                _ => Err(self.fault(ErrorKind::RemoteFailed, inner, failure)),
+            },
+        }
+    }
+
     /// Connects to the remote `config` describes. A share remote checks its
     /// share and folder too, so a wrong one is found when it's saved.
     pub async fn open(config: &RemoteConfig) -> Result<Self> {
@@ -680,7 +699,17 @@ impl Provider for Smb {
                 async move { tree.open_directory_reader(connection, &path).await }
             })
             .await
-            .map_err(|failure| self.fault(ErrorKind::RemoteFailed, inner, failure))?;
+            .map_err(|failure| {
+                let kind = match &failure {
+                    Failure::Call(error) | Failure::Share(_, error) => match error.kind() {
+                        SmbKind::NotFound => ErrorKind::Missing,
+                        SmbKind::AccessDenied => ErrorKind::Denied,
+                        _ => ErrorKind::RemoteFailed,
+                    },
+                    Failure::Connect(_) => ErrorKind::RemoteFailed,
+                };
+                self.fault(kind, inner, failure)
+            })?;
         let folder = object::clean(inner);
         let uri = self.uri(inner);
         let deleted = self.deleted_in(&folder);
@@ -851,21 +880,11 @@ impl Provider for Smb {
     }
 
     async fn create_folder(&self, inner: &str) -> Result<()> {
-        let (share, path) = self.place_to_change(inner)?;
-        let made = self
-            .call(&share, false, |tree, mut connection| {
-                let path = path.clone();
-                async move { tree.create_directory(&mut connection, &path).await }
-            })
-            .await;
-        match made {
-            Ok(()) => Ok(()),
-            // A folder that's already there is made, as on other remotes.
-            Err(failure) => match self.info(inner).await {
-                Ok(Some(info)) if info.is_directory => Ok(()),
-                _ => Err(self.fault(ErrorKind::RemoteFailed, inner, failure)),
-            },
-        }
+        self.make_folder(inner, true).await
+    }
+
+    async fn create_new_folder(&self, inner: &str) -> Result<()> {
+        self.make_folder(inner, false).await
     }
 
     async fn create_file(&self, inner: &str) -> Result<()> {
@@ -884,11 +903,12 @@ impl Provider for Smb {
             .await;
         match made {
             Ok(()) => Ok(()),
-            Err(Failure::Call(error)) if error.kind() == SmbKind::AlreadyExists => Err(Error::new(
-                ErrorKind::RemoteFailed,
-                "A file with that name already exists.",
-            )
-            .at(self.uri(inner))),
+            Err(Failure::Call(error)) if error.kind() == SmbKind::AlreadyExists => {
+                Err(occupied(self.uri(inner)))
+            }
+            Err(_) if self.info(inner).await.is_ok_and(|info| info.is_some()) => {
+                Err(occupied(self.uri(inner)))
+            }
             Err(failure) => Err(self.fault(ErrorKind::RemoteFailed, inner, failure)),
         }
     }

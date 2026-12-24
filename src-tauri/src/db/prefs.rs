@@ -24,14 +24,21 @@ pub enum PrefKey {
     /// The UI's session: its tabs, layout and workspaces.
     #[serde(rename = "ui:session")]
     UiSession,
+    /// The installed version and any unread release notes.
+    #[serde(rename = "ui:changelog")]
+    UiChangelog,
 }
 
 impl PrefKey {
-    fn slot(self) -> Slot {
+    pub(super) fn slot(self) -> Slot {
         match self {
             Self::UiSettings => Slot {
                 key: "ui:settings",
                 noun: "UI settings",
+            },
+            Self::UiChangelog => Slot {
+                key: "ui:changelog",
+                noun: "changelog progress",
             },
             Self::UiSession => Slot {
                 key: "ui:session",

@@ -16,19 +16,31 @@ import { formatChord, keysFor, parseChord } from '@/model/keymap';
 import { archiveRoot, canExtract } from '@/model/archives';
 import { toolsFor } from '@/model/customTools';
 import { parseLocation } from '@/model/paths';
+import { ICONS } from '@/model/icons';
+import type { OpenWithPick } from '@/stores/launching';
+import OpenWithMenu from './OpenWithMenu.vue';
+import ShortcutGroupMenu from './ShortcutGroupMenu.vue';
+import LucideIcon from './LucideIcon.vue';
 import { TAG_COLORS, tagFill } from '@/model/tags';
+import type { CreateKind } from '@/stores/creation';
 import { useSettings } from '@/stores/settings';
 
 const props = defineProps<{
   /** The menu for an item, or for the folder's empty space. */
-  kind: 'entry' | 'background';
+  kind: 'entry' | 'background' | 'column';
+  newItems: readonly CreateKind[];
   /** The item the menu is for. */
   entry: Entry | null;
   /** The selected items, which the custom tools must fit. */
   entries: readonly Entry[];
+  shortcutPaths: readonly string[];
+  favoriteAction?: 'add' | 'remove';
 }>();
-const emit = defineEmits<{ run: [command: string]; closeAutoFocus: [event: Event] }>();
+const emit = defineEmits<{ openWith: [pick: OpenWithPick]; run: [command: string]; closeAutoFocus: [event: Event] }>();
 
+const favoriteLabel = computed(() => props.favoriteAction === 'remove' ? 'Remove from Favorites' : 'Add to Favorites');
+const showGroups = computed(() => props.favoriteAction && props.kind !== 'column'
+  && 'add to group'.includes(query.value.trim().toLowerCase()));
 const settings = useSettings();
 const query = ref('');
 const filterField = useTemplateRef<HTMLInputElement>('filter');
@@ -42,7 +54,7 @@ watch(
 
 /** Shorter names for menus than the palette's, where they differ. */
 const menuTitles = computed<Record<string, string>>(() => ({
-  'entry.open-with': 'Open with…',
+  'entry.open-with': 'Open with',
   'tab.focused-folder': 'Open in new tab',
   'entry.reveal': 'Show in file manager',
   'clipboard.path': 'Copy path',
@@ -78,22 +90,24 @@ const groups = computed<MenuItem[][]>(() => {
   const canBrowse = entry !== null && !isFolder && archiveRoot(entry.path) !== null;
   const extractable = entry !== null && !isFolder && canExtract(entry.path);
   const isOneFile = entry !== null && !isFolder && props.entries.length <= 1;
+  const create = props.newItems.map((kind) => `entry.new-${kind}`);
   const ids: (string | false)[][] =
-    props.kind === 'entry'
+    props.kind === 'column' ? [create] : props.kind === 'entry'
       ? [
           ['entry.open', !isFolder && 'entry.open-with', 'entry.edit', isFolder && 'tab.focused-folder', isLocal && 'entry.reveal'],
+          create,
           ['clipboard.path', 'entry.rename', 'entry.batch-rename', 'entry.permissions', isOneFile && 'entry.checksum'],
           ['entry.copy-other', 'entry.move-other'],
           ['entry.create-archive', canBrowse && 'folder.open-focused', extractable && 'entry.extract'],
           ['entry.delete'],
         ]
       : [
-          ['entry.new-folder', 'entry.new-file'],
+          create,
           ['folder.refresh', 'tab.new', 'clipboard.folder-path', 'folder.terminal'],
           ['folders.compare'],
         ];
   const wanted = query.value.trim().toLowerCase();
-  return ids
+  const result = ids
     .map((group) =>
       group
         .filter((id): id is string => id !== false && (paneCommandById.has(id) || appCommandById.has(id)))
@@ -103,12 +117,17 @@ const groups = computed<MenuItem[][]>(() => {
           return {
             id,
             title: menuTitles.value[id] ?? paneCommandById.get(id)?.title ?? appCommandById.get(id)?.title ?? id,
-            keys: key ? formatChord(parseChord(key)) : '',
+            // F7 creates in the pane, even when the highlighted row is a folder.
+            keys: key && (props.kind === 'background' || !create.includes(id)) ? formatChord(parseChord(key)) : '',
           };
         })
         .filter((item) => wanted === '' || item.title.toLowerCase().includes(wanted)),
     )
     .filter((group) => group.length > 0);
+  if (props.favoriteAction && (props.kind === 'background' || (wanted && favoriteLabel.value.toLowerCase().includes(wanted)))) {
+    result.push([{ id: 'favorite', title: favoriteLabel.value, keys: '' }]);
+  }
+  return result;
 });
 
 // The menu opens with its first item highlighted, so typing goes to the
@@ -168,21 +187,40 @@ const item =
           v-if="index > 0"
           class="my-1 h-px bg-line"
         />
-        <ContextMenuItem
+        <template
           v-for="each in group"
           :key="each.id"
-          :class="item"
-          @select="emit('run', each.id)"
         >
-          <span class="flex-1">{{ each.title }}</span>
-          <kbd
-            v-if="each.keys"
-            class="font-sans text-xs text-fg-faint"
-          >{{ each.keys }}</kbd>
-        </ContextMenuItem>
+          <OpenWithMenu
+            v-if="each.id === 'entry.open-with' && entry"
+            :entries="entries"
+            @pick="emit('openWith', $event)"
+          />
+          <ContextMenuItem
+            v-else
+            :class="item"
+            @select="emit('run', each.id)"
+          >
+            <span class="flex-1">{{ each.title }}</span>
+            <kbd
+              v-if="each.keys"
+              class="font-sans text-xs text-fg-faint"
+            >{{ each.keys }}</kbd>
+          </ContextMenuItem>
+        </template>
+      </template>
+      <template v-if="showGroups">
+        <ContextMenuSeparator
+          v-if="groups.length"
+          class="my-1 h-px bg-line"
+        />
+        <ShortcutGroupMenu
+          :paths="shortcutPaths"
+          @pick="(id: string | null) => emit('run', 'add-to:' + (id ?? ''))"
+        />
       </template>
       <p
-        v-if="groups.length === 0"
+        v-if="!showGroups && groups.length === 0"
         class="px-2 py-1 text-fg-faint"
       >
         Nothing matches
@@ -214,8 +252,21 @@ const item =
         <div
           class="flex items-center gap-1 px-1"
           role="group"
-          aria-label="Tag"
+          aria-label="Tags and favourites"
         >
+          <ContextMenuItem
+            v-if="favoriteAction"
+            class="mr-1 grid size-6 place-items-center rounded-sm outline-none data-highlighted:bg-selection"
+            :class="favoriteAction === 'remove' ? 'text-tag-yellow' : 'text-fg-muted'"
+            :aria-label="favoriteLabel"
+            :title="favoriteLabel"
+            @select="emit('run', 'favorite')"
+          >
+            <LucideIcon
+              :icon="ICONS.star"
+              :filled="favoriteAction === 'remove'"
+            />
+          </ContextMenuItem>
           <ContextMenuItem
             class="grid size-6 place-items-center rounded-sm outline-none data-highlighted:bg-selection"
             aria-label="No tag"

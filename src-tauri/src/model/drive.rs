@@ -23,6 +23,8 @@ pub struct RemoteCaps {
     pub can_read: bool,
     pub can_write: bool,
     pub can_create_folders: bool,
+    /// A whole SMB server lists shares at its root. Only the shares hold files.
+    pub root_lists_shares: bool,
     pub can_rename: bool,
     pub can_delete: bool,
     pub can_recursive_delete: bool,

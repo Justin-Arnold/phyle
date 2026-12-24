@@ -26,7 +26,8 @@ use futures::future::BoxFuture;
 use tokio::sync::oneshot;
 
 pub use journal::{
-    rebuilt, row_of, DbJournal, Journal, NoJournal, Note, StoredKind, StoredRequest, TagsMoved,
+    rebuilt, row_of, DbJournal, Journal, JournalChanged, NoJournal, Note, StoredKind,
+    StoredRequest, TagsMoved,
 };
 pub use places::{places_of, Place};
 pub use request::{
@@ -40,8 +41,7 @@ pub use state::{
 };
 
 use super::{control, Control, Ended, JobCtx, Jobs, Meter, Positions, Seen, Signal, Sink};
-use crate::db::ItemPhase;
-use crate::db::StoredJob;
+use crate::db::{ItemPhase, JobFollowUp, StoredJob};
 use crate::error::{Error, ErrorKind, Result};
 use crate::model::BatchReport;
 
@@ -246,6 +246,7 @@ impl Queue {
                     id,
                     status: JobStatus::Cancelled,
                     error: None,
+                    follow_up: JobFollowUp::None,
                 });
             }
             return Err(closing());
@@ -667,9 +668,28 @@ impl Queue {
         Ok(board.entries[index].state(false))
     }
 
-    /// Waits up to `within` for what the journal was told to be written.
-    pub fn flush_journal(&self, within: Duration) {
-        self.shared.journal.flush(within);
+    /// Wait for earlier status changes without holding the queue or database lock.
+    pub fn flush_journal(&self) -> Result<()> {
+        if self.shared.journal.flush() {
+            Ok(())
+        } else {
+            Err(Error::new(
+                ErrorKind::Db,
+                "Couldn't save pending job changes.",
+            ))
+        }
+    }
+
+    /// A busy or failed shutdown leaves recovery to this build on restart.
+    pub fn finish_journal(&self, within: Duration) -> bool {
+        self.halt();
+        let settled = self
+            .shared
+            .lock()
+            .entries
+            .iter()
+            .all(|entry| entry.status.is_finished() || entry.status == JobStatus::Paused);
+        self.shared.journal.finish(within) && settled
     }
 
     /// The job `id`, without its outcome.
@@ -886,7 +906,7 @@ impl Shared {
         if let Some(index) = board.position(id) {
             self.finish_at(&mut board, index, result);
         }
-        board.forget_old();
+        board.forget_old(self.journal.as_ref());
         self.schedule(&mut board);
         self.flush(&mut board);
     }
@@ -982,14 +1002,9 @@ impl Shared {
         // A resumed run cancelled before it reached an item leaves that
         // item's stage from the crash, so it's cleared up. A batch rename
         // has put its names back by now, so it has nothing to clear.
-        if let (JobStatus::Cancelled, Some(kept)) = (status, kept) {
-            if !matches!(entry.start.request, JobRequest::Rename(_)) {
-                let work = self
-                    .runner
-                    .discard(entry.id.clone(), entry.start.request.clone(), kept);
-                tauri::async_runtime::spawn(work);
-            }
-        }
+        let cleanup = kept.filter(|_| {
+            status == JobStatus::Cancelled && !matches!(entry.start.request, JobRequest::Rename(_))
+        });
 
         // A batch rename's tags move once every step is done.
         if let (JobStatus::Completed, JobRequest::Rename(rename)) = (status, &entry.start.request) {
@@ -999,19 +1014,36 @@ impl Shared {
             }
         }
 
-        if entry.journalled {
-            self.journal.note(Note::Status {
-                id: entry.id.clone(),
-                status,
-                error: entry.error.as_ref().map(|error| error.message.clone()),
-            });
-        }
-
         // The finishing event carries what this run did, a retry's own report.
         let state = JobState {
             outcome: own,
             ..entry.state(false)
         };
+        if entry.journalled {
+            self.journal.note(Note::Status {
+                id: entry.id.clone(),
+                status,
+                error: entry.error.as_ref().map(|error| error.message.clone()),
+                follow_up: if state.can_retry || state.can_retry_as_root {
+                    JobFollowUp::Retry
+                } else if cleanup.is_some() {
+                    JobFollowUp::Cleanup
+                } else {
+                    JobFollowUp::None
+                },
+            });
+        }
+        if let Some(kept) = cleanup {
+            let id = entry.id.clone();
+            let work = self
+                .runner
+                .discard(id.clone(), entry.start.request.clone(), kept);
+            let journal = self.journal.clone();
+            tauri::async_runtime::spawn(async move {
+                work.await;
+                journal.note(Note::Forget { id });
+            });
+        }
         entry.sent = Some((entry.status, entry.phase));
         self.emitter.changed(&state);
         for waiter in entry.waiters.drain(..) {
@@ -1061,6 +1093,7 @@ impl Shared {
                     id: entry.id.clone(),
                     status: entry.status,
                     error: None,
+                    follow_up: JobFollowUp::None,
                 });
             }
             self.emitter.changed(&entry.state(false));
@@ -1164,7 +1197,7 @@ impl Board {
 
     /// Forgets the oldest finished jobs beyond [`KEEP_FINISHED`]. An
     /// interrupted job stays until it's resumed or dismissed.
-    fn forget_old(&mut self) {
+    fn forget_old(&mut self, journal: &dyn Journal) {
         let forgettable =
             |entry: &Entry| entry.status.is_finished() && entry.status != JobStatus::Interrupted;
         let finished = self
@@ -1175,6 +1208,12 @@ impl Board {
         let mut extra = finished.saturating_sub(KEEP_FINISHED);
         self.entries.retain(|entry| {
             if extra > 0 && forgettable(entry) {
+                // Once the request leaves the queue, neither retry is possible.
+                if entry.journalled && entry.status == JobStatus::Failed {
+                    journal.note(Note::Dismissed {
+                        id: entry.id.clone(),
+                    });
+                }
                 extra -= 1;
                 false
             } else {

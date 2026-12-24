@@ -36,10 +36,15 @@ rustPlatform.buildRustPackage (finalAttrs: {
   src = lib.fileset.toSource {
     inherit root;
     fileset = lib.fileset.unions [
+      ../LICENSE
+      ../NOTICE
       ../package.json
       ../package-lock.json
       ../vite.config.js
       ../scripts
+      # Roadmap-only changes should not rebuild the desktop app.
+      (lib.fileset.fileFilter (file: !(lib.hasSuffix ".draft.json" file.name)) ../changelog)
+      ../site/site.config.mjs
       ../src-tauri
       # The interface: the build makes its page, and a Rust test compares its
       # checked-in bindings with the backend.
@@ -101,7 +106,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
   meta = {
     description = "A dual-pane file manager for Linux";
     homepage = "https://github.com/Justin-Arnold/phyle";
-    license = lib.licenses.mit;
+    license = lib.licenses.gpl3Only;
     mainProgram = "phyle";
     platforms = lib.platforms.linux;
   };

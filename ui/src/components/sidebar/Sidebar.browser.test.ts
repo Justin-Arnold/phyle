@@ -7,6 +7,7 @@ import { activeDrag, dropTargetAt, groupTargetAt } from '@/interaction/drag';
 import { goingWith, newerHealth, useDrives } from '@/stores/drives';
 import { useLibrary } from '@/stores/library';
 import { LOOKING_MS, useNetwork } from '@/stores/network';
+import { useNotices } from '@/stores/notices';
 import { usePane } from '@/stores/pane';
 import { useRemoteDialog } from '@/stores/remoteDialog';
 import { useSettings } from '@/stores/settings';
@@ -27,10 +28,12 @@ let pinia: ReturnType<typeof createPinia>;
 let unmount: () => void;
 
 const sidebar = () => document.querySelector<HTMLElement>('nav[aria-label=Sidebar]');
+const fileSystem = () => sidebar()?.querySelector<HTMLElement>('[data-sidebar-item="location"][data-item-id="/"]') ?? null;
 /** The footer below the sidebar's list, which holds the workspaces menu. */
 const sidebarFooter = () => sidebar()?.parentElement?.querySelector<HTMLElement>(':scope > footer') ?? null;
 const dialog = () => document.querySelector<HTMLElement>('[role=dialog]');
 const dialogField = () => dialog()?.querySelector<HTMLInputElement>('input') ?? null;
+const editor = () => sidebar()?.querySelector<HTMLInputElement>('input[aria-label^="Rename"]') ?? null;
 const menu = () => document.querySelector<HTMLElement>('[role=menu]');
 const strip = () => document.querySelector<HTMLElement>('footer[aria-label=Jobs]');
 
@@ -121,10 +124,223 @@ afterEach(() => {
   backend.uninstall();
 });
 
+describe('collapsible sections', () => {
+  const heading = (id: string) => sidebar()?.querySelector<HTMLButtonElement>(`[data-section="${id}"] h2 button`);
+
+  it('keeps File System first and accessible even with a saved collapse for the former heading', async () => {
+    useSession().setCollapsed(['locations'], true);
+    await nextTick();
+    expect(heading('locations')).toBeNull();
+    expect(sidebar()?.firstElementChild).toBe(fileSystem());
+    const button = fileSystem()!.querySelector('button')!;
+    expect(button.hasAttribute('aria-expanded')).toBe(false);
+    openMenu(button);
+    await expect.poll(() => menuItem('Open in new tab')).not.toBeNull();
+    expect(menuItem('Collapse')).toBeNull();
+    expect(menuItem('Expand')).toBeNull();
+    menuItem('Open in new tab')?.click();
+    await expect.poll(() => usePane('left').location).toBe('/');
+    expect(usePane('left').tabList).toHaveLength(2);
+  });
+
+  it('folds groups independently, keeps the heading reachable and saves the default layout', async () => {
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    await useLibrary().load();
+    const favorites = heading('group:favorites')!;
+    favorites.focus();
+    await userEvent.keyboard('{Enter}');
+    await expect.poll(() => favorites.getAttribute('aria-expanded')).toBe('false');
+    expect(row('Favorites', 'docs')).toBeNull();
+    expect(heading('group:work')?.getAttribute('aria-expanded')).toBe('true');
+    expect(heading('remotes')?.getAttribute('aria-expanded')).toBe('true');
+    await useSession().flush();
+    expect(backend.callsOf('prefs_save').filter((c) => c.key === 'ui:session').at(-1)?.value)
+      .toMatchObject({ layout: { collapsedSections: ['group:favorites'] } });
+    await userEvent.keyboard(' ');
+    await expect.poll(() => row('Favorites', 'docs')).not.toBeNull();
+  });
+
+  it('opens a heading menu from the keyboard and restores focus without toggling on Escape', async () => {
+    backend.drives = [
+      { name: 'USB', path: '/run/media/test/USB', devicePath: '/dev/sdd1', isRemovable: true, isMounted: true, needsUnlock: false },
+    ];
+    await useDrives().refresh();
+    const devices = heading('devices')!;
+    devices.focus();
+    await userEvent.keyboard('{Shift>}{F10}{/Shift}');
+    await expect.poll(() => menuItem('Collapse')).not.toBeNull();
+    expect(menu()?.querySelectorAll('[role=menuitem]')).toHaveLength(1);
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(() => document.activeElement).toBe(devices);
+    expect(devices.getAttribute('aria-expanded')).toBe('true');
+    openMenu(devices);
+    await expect.poll(() => menuItem('Collapse')).not.toBeNull();
+    menuItem('Collapse')?.click();
+    await expect.poll(() => devices.getAttribute('aria-expanded')).toBe('false');
+    openMenu(devices);
+    await expect.poll(() => menuItem('Expand')).not.toBeNull();
+  });
+
+  it('offers section actions and general commands on the sidebar background', async () => {
+    openMenu(heading('remotes'));
+    await expect.poll(() => menuItem('Connect to server')).not.toBeNull();
+    expect(menuItem('New group')).toBeNull();
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(menu).toBeNull();
+    openMenu(heading('recent'));
+    await expect.poll(() => menuItem('Clear recent folders')).not.toBeNull();
+    menuItem('Clear recent folders')?.click();
+    await expect.poll(() => heading('recent')).toBeNull();
+    openMenu(sidebar());
+    await expect.poll(() => menuItem('Collapse all')).not.toBeNull();
+    expect(menuItem('New group')).not.toBeNull();
+    expect(menuItem('Connect to server')).not.toBeNull();
+    menuItem('Collapse all')?.click();
+    await expect.poll(() => sidebar()?.querySelectorAll('h2 button[aria-expanded=true]').length).toBe(0);
+    expect(useSession().collapsedSections).not.toContain('locations');
+    expect(fileSystem()?.querySelector('button')?.textContent).toContain('File System');
+    openMenu(sidebar());
+    await expect.poll(() => menuItem('Expand all')).not.toBeNull();
+    menuItem('Expand all')?.click();
+    await expect.poll(() => useSession().collapsedSections).toEqual([]);
+    openMenu(sidebar());
+    await expect.poll(() => menuItem('Add current folder')).not.toBeNull();
+    menuItem('Add current folder')?.click();
+    await expect.poll(() => useLibrary().favoriteAt(HOME, HOME)).not.toBeNull();
+  });
+
+  it('adds the captured folder to a closed group and validates names without losing identity', async () => {
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    await useLibrary().load();
+    const work = heading('group:work')!;
+    work.click();
+    await nextTick();
+    openMenu(work);
+    await expect.poll(() => menuItem('Add current folder')).not.toBeNull();
+    await usePane('left').open(HOME + '/docs');
+    menuItem('Add current folder')?.click();
+    await expect.poll(() => useLibrary().shortcutAt('work', HOME, HOME)).not.toBeNull();
+    expect(work.getAttribute('aria-expanded')).toBe('false');
+    expect(useLibrary().favoriteAt(HOME, HOME)).toBeNull();
+    openMenu(work);
+    await expect.poll(() => menuItem('Rename group')).not.toBeNull();
+    menuItem('Rename group')?.click();
+    await expect.poll(editor).not.toBeNull();
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(editor());
+    expect([editor()?.selectionStart, editor()?.selectionEnd]).toEqual([0, 4]);
+    await userEvent.keyboard(' favorites {Enter}');
+    await expect.poll(() => editor()?.getAttribute('aria-invalid')).toBe('true');
+    expect(backend.callsOf('group_rename')).toHaveLength(0);
+    await userEvent.keyboard('{Control>}a{/Control} WORK ');
+    expect(editor()?.value).toBe(' WORK ');
+    await userEvent.keyboard('{Enter}');
+    await expect.poll(() => heading('group:work')?.textContent).toBe('WORK');
+    expect(heading('group:work')?.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(heading('group:work'));
+    expect(backend.callsOf('group_rename')).toHaveLength(1);
+    openMenu(heading('group:favorites'));
+    await expect.poll(() => menuItem('New group')).not.toBeNull();
+    expect(menuItem('Rename group')).toBeNull();
+    expect(menuItem('Remove group')).toBeNull();
+    menuItem('New group')?.click();
+    await expect.poll(dialogField).not.toBeNull();
+    await userEvent.keyboard('{Control>}a{/Control}work{Enter}');
+    await expect.poll(() => dialogField()?.getAttribute('aria-invalid')).toBe('true');
+    await userEvent.keyboard('{Control>}a{/Control} {Enter}');
+    await expect.poll(() => dialog()?.textContent).toContain('Enter a group name');
+    await userEvent.keyboard('{Escape}');
+    expect(backend.callsOf('group_add')).toHaveLength(0);
+    expect(backend.groups.map((group) => group.name)).toEqual(['Favorites', 'WORK']);
+  });
+
+  it('edits only custom headers with F2 and leaves a click on another row in control', async () => {
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    await useLibrary().load();
+    heading('group:favorites')!.focus();
+    await userEvent.keyboard('{F2}');
+    expect(editor()).toBeNull();
+    heading('group:work')!.focus();
+    await userEvent.keyboard('{Alt>}{F2}{/Alt}');
+    expect(editor()).toBeNull();
+    await userEvent.keyboard('{F2}');
+    await expect.poll(editor).not.toBeNull();
+    await userEvent.keyboard('Other{Escape}');
+    expect(editor()).toBeNull();
+    expect(document.activeElement).toBe(heading('group:work'));
+    await userEvent.keyboard('{F2}');
+    await expect.poll(editor).not.toBeNull();
+    await userEvent.keyboard('  ');
+    const destination = heading('group:favorites')!;
+    destination.focus();
+    await expect.poll(editor).toBeNull();
+    expect(useNotices().current?.text).toContain('Enter a group name');
+    expect(heading('group:work')?.textContent).toContain('Work');
+    expect(backend.callsOf('group_rename')).toHaveLength(0);
+    heading('group:work')!.focus();
+    await userEvent.keyboard('{F2}');
+    await expect.poll(editor).not.toBeNull();
+    await userEvent.keyboard(' Projects ');
+    editor()!.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    await nextTick();
+    expect(editor()?.value).toBe(' Projects ');
+    await userEvent.click(destination);
+    await expect.poll(() => heading('group:work')?.textContent).toContain('Projects');
+    expect(destination.getAttribute('aria-expanded')).toBe('false');
+    expect(backend.callsOf('group_rename')).toEqual([{ id: 'work', name: 'Projects' }]);
+  });
+
+  it('keeps the rename controls inside the edit until the user saves or cancels', async () => {
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    await useLibrary().load();
+    heading('group:work')!.focus();
+    for (const label of ['Cancel rename', 'Save name']) {
+      await userEvent.keyboard('{F2}');
+      await expect.poll(editor).not.toBeNull();
+      await userEvent.keyboard('Projects');
+      await userEvent.click(sidebar()!.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!);
+      await expect.poll(editor).toBeNull();
+      expect(document.activeElement).toBe(heading('group:work'));
+      if (label === 'Cancel rename') {
+        expect(backend.callsOf('group_rename')).toHaveLength(0);
+      }
+    }
+    await expect.poll(() => heading('group:work')?.textContent).toBe('Projects');
+    expect(backend.callsOf('group_rename')).toHaveLength(1);
+  });
+
+  it('keeps temporary pane changes separate from the last workspace and the default sidebar', async () => {
+    const session = useSession();
+    useSettings().update({ features: { ...useSettings().settings.features, workspaces: true } });
+    heading('group:favorites')?.click();
+    const create = session.saveWorkspace();
+    await expect.poll(dialogField).not.toBeNull();
+    await userEvent.keyboard('{Enter}');
+    await create;
+    const id = session.lastWorkspace!;
+    const saved = session.workspaces[0]?.panes;
+    await usePane('left').open(HOME + '/music');
+    await expect.poll(() => session.activeWorkspace).toBeNull();
+    heading('remotes')?.click();
+    await nextTick();
+    await session.flush();
+    expect(session.workspaces[0]?.panes).toEqual(saved);
+    const state = backend.callsOf('prefs_save').filter((c) => c.key === 'ui:session').at(-1)?.value;
+    expect(state).toMatchObject({ lastWorkspace: id, activeWorkspace: null,
+      layout: { collapsedSections: ['group:favorites'] },
+      workspaces: [{ id, collapsedSections: ['group:favorites', 'remotes'] }] });
+    useSettings().update({ features: { ...useSettings().settings.features, workspaces: false } });
+    expect(session.collapsedSections).toEqual(['group:favorites']);
+    useSettings().update({ features: { ...useSettings().settings.features, workspaces: true } });
+    session.applyWorkspace(id);
+    expect(session.collapsedSections).toEqual(['group:favorites', 'remotes']);
+  });
+});
+
 describe('icons and actions', () => {
   it('marks each place with an icon by where it is, tinted by its tag, and the current one in the accent', async () => {
     await expect.poll(() => rowIcon('Favorites', 'docs')).not.toBeNull();
-    expect(rowIcon('Locations', 'File System')?.getAttribute('data-icon')).toBe('hard-drive');
+    expect(fileSystem()?.querySelector('[data-icon]')?.getAttribute('data-icon')).toBe('hard-drive');
     expect(rowIcon('Favorites', 'docs')?.getAttribute('data-icon')).toBe('folder');
     expect(rowIcon('Favorites', 'docs')?.classList).toContain('text-fg-muted');
     expect(rowIcon('Recent', 'music')?.getAttribute('data-icon')).toBe('folder');
@@ -205,7 +421,85 @@ describe('favourites', () => {
     await expect.poll(() => backend.favoriteNames()).toEqual(['music', 'docs', 'notes']);
   });
 
-  it('moves a saved folder dropped on another group there, and lists it once', async () => {
+  it('moves a shortcut on a quick drop and checks Ctrl at release after a temporary expansion', async () => {
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    backend.favorite(HOME + '/notes', 'work');
+    await useLibrary().load();
+    const header = sidebar()!.querySelector<HTMLButtonElement>('[data-favorite-group=work] h2 button')!;
+    header.click();
+    await nextTick();
+    await userEvent.dragAndDrop(rowButton('Favorites', 'music')!, header);
+    await expect.poll(() => backend.favoriteNames('work')).toEqual(['notes', 'music']);
+    expect(backend.favoriteNames()).toEqual(['docs', 'notes']);
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+
+    // Synthetic pointer events let Ctrl change between the last move and release.
+    const source = rowButton('Favorites', 'docs')!;
+    const list = header.closest<HTMLElement>('[data-favorite-group]')!.parentElement!;
+    list.setPointerCapture = () => {};
+    const fire = (event: string, to: HTMLElement, ctrlKey = false) => {
+      const box = to.getBoundingClientRect();
+      source.dispatchEvent(new PointerEvent(event, {
+        pointerId: 8, bubbles: true, clientX: box.left + 20, clientY: box.top + 3, ctrlKey,
+      }));
+    };
+    fire('pointerdown', source);
+    fire('pointermove', header);
+    await expect.poll(() => header.getAttribute('aria-expanded')).toBe('true');
+    expect(useSession().collapsedSections).toContain('group:work');
+    const music = row('Work', 'music')!;
+    fire('pointermove', music);
+    await nextTick();
+    expect(list.textContent).toContain('Move shortcut');
+    fire('pointerup', music, true);
+    await expect.poll(() => backend.favoriteNames('work')).toEqual(['notes', 'docs', 'music']);
+    expect(backend.favoriteNames()).toEqual(['docs', 'notes']);
+    await expect.poll(() => header.getAttribute('aria-expanded')).toBe('false');
+    fire('pointerdown', source);
+    fire('pointermove', header);
+    fire('pointerup', header);
+    await expect.poll(() => backend.callsOf('favorite_move')).toHaveLength(2);
+    expect(backend.favoriteNames()).toEqual(['docs', 'notes']);
+    expect(backend.favoriteNames('work')).toEqual(['notes', 'docs', 'music']);
+  });
+
+  it('keeps a temporary group open over its children and clears hover on leave and Escape', async () => {
+    const button = sidebar()!.querySelector<HTMLButtonElement>('[data-favorite-group=favorites] h2 button')!;
+    button.click();
+    await nextTick();
+    const hover = (element: HTMLElement, source: 'outside' | 'left', edge = false) => {
+      const box = element.getBoundingClientRect();
+      const x = box.left + 12;
+      const y = box.top + (edge ? 2 : box.height / 2);
+      const paths = [HOME + '/todo.txt'];
+      const group = groupTargetAt(x, y);
+      activeDrag.value = { paths, source, x, y, target: group ? null : dropTargetAt(x, y, paths, () => HOME), group, mode: 'copy' };
+      return group;
+    };
+    hover(button, 'outside');
+    await expect.poll(() => button.getAttribute('aria-expanded')).toBe('true');
+    expect(hover(row('Favorites', 'music')!, 'outside')).toBeNull();
+    await nextTick();
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    const place = hover(row('Favorites', 'music')!, 'outside', true)!;
+    expect(place.index).toBe(1);
+    activeDrag.value = null;
+    await useLibrary().dropExternalFavorites([HOME + '/todo.txt'], place.id, place.index);
+    expect(backend.favoriteNames()).toEqual(['docs', 'todo.txt', 'music', 'notes']);
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    hover(button, 'left');
+    await expect.poll(() => button.getAttribute('aria-expanded')).toBe('true');
+    hover(fileSystem()!, 'left');
+    await expect.poll(() => button.getAttribute('aria-expanded')).toBe('false');
+    hover(button, 'outside');
+    await expect.poll(() => button.getAttribute('aria-expanded')).toBe('true');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await expect.poll(() => button.getAttribute('aria-expanded')).toBe('false');
+    expect(useSession().collapsedSections).toContain('group:favorites');
+    expect(activeDrag.value).toBeNull();
+  });
+
+  it('keeps a saved folder in Favorites when adding it to another group from a pane', async () => {
     backend.groups.push({ id: 'group-work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
     await useLibrary().load();
     await expect.poll(() => sidebar()?.querySelector('[data-favorite-group=group-work]')).not.toBeNull();
@@ -216,15 +510,14 @@ describe('favourites', () => {
     }
     await userEvent.dragAndDrop(folderRow, work, { targetPosition: { x: 20, y: 10 } });
     await expect.poll(() => backend.favoriteNames('group-work')).toEqual(['docs']);
-    expect(backend.favoriteNames()).toEqual(['music', 'notes']);
-    await expect.poll(() => sidebar()?.querySelectorAll('[data-favorite-id]').length).toBe(3);
+    expect(backend.favoriteNames()).toEqual(['docs', 'music', 'notes']);
+    await expect.poll(() => sidebar()?.querySelectorAll('[data-favorite-id]').length).toBe(4);
   });
 
   it('adds a folder dragged onto a group from a pane', async () => {
     usePane('left').focusPath(`${HOME}/todo.txt`);
     const folderRow = document.querySelector<HTMLElement>(`[data-pane=left] [data-path="${HOME}/docs"]`);
     const group = sidebar()?.querySelector<HTMLElement>('[data-favorite-group=favorites]');
-    // Only folders can be added, so a file isn't; drag the docs folder twice to see the duplicate refused.
     backend.favorites = backend.favorites.filter((each) => each.name !== 'docs');
     await useLibrary().load();
     if (!folderRow || !group) {
@@ -273,6 +566,11 @@ describe('favourites', () => {
     const x = box.left + 40;
     expect(groupTargetAt(x, box.top + 2)?.id).toBe('favorites');
     expect(groupTargetAt(x, box.bottom - 2)?.id).toBe('favorites');
+    const docs = row('Favorites', 'docs')!;
+    const notes = row('Favorites', 'notes')!;
+    const gap = (docs.getBoundingClientRect().bottom + box.top) / 2;
+    expect(groupTargetAt(x, gap, notes.dataset.favoriteId)).toMatchObject({ index: 1, beforeId: music?.dataset.favoriteId });
+    expect(groupTargetAt(x, gap)).toMatchObject({ index: 1, beforeId: music?.dataset.favoriteId });
     expect(groupTargetAt(x, box.top + box.height / 2)).toBeNull();
     expect(dropTargetAt(x, box.top + box.height / 2, [`${HOME}/docs`], () => HOME)?.folder).toBe(`${HOME}/music`);
   });
@@ -282,7 +580,7 @@ describe('favourites', () => {
       const box = element?.getBoundingClientRect();
       return [(box?.left ?? 0) + 40, (box?.top ?? 0) + (box?.height ?? 0) / 2] as const;
     };
-    const [rootX, rootY] = at(row('Locations', 'File System'));
+    const [rootX, rootY] = at(fileSystem());
     expect(dropTargetAt(rootX, rootY, [`${HOME}/todo.txt`], () => HOME)?.folder).toBe('/');
     const [recentX, recentY] = at(row('Recent', 'music'));
     expect(dropTargetAt(recentX, recentY, [`${HOME}/todo.txt`], () => HOME)?.folder).toBe(`${HOME}/music`);
@@ -305,7 +603,7 @@ describe('favourites', () => {
     openMenu(header);
     await expect.poll(() => menuItem('Remove group…')).not.toBeNull();
     menuItem('Remove group…')?.click();
-    await expect.poll(() => dialog()?.textContent ?? '').toContain('Its favourite goes with it');
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('Its shortcut goes with it');
     [...(dialog()?.querySelectorAll('button') ?? [])].find((each) => each.textContent?.includes('Remove Group'))?.click();
     await expect.poll(() => backend.groups.map((each) => each.name)).toEqual(['Favorites']);
   });
@@ -363,6 +661,393 @@ describe('workspaces', () => {
     await pick('Workspace 1');
     await expect.poll(() => usePane('left').location).toBe(`${HOME}/docs`);
     expect(useSession().activeWorkspace).toEqual(expect.stringContaining('workspace-'));
+  });
+});
+
+describe('shortcut labels', () => {
+  it('resets only the selected copy of an offline remote root without contacting it', async () => {
+    const path = 'remote://nas/';
+    backend.remotes = [{ id: 'nas', name: 'Lab storage', status: 'offline' }];
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    const id = backend.favorite(path);
+    await useDrives().refresh();
+    const library = useLibrary();
+    await library.load();
+    await library.renameFavorite(id, 'Server');
+    await library.copyFavorite(id, 'work', 0);
+    const copy = library.shortcutAt('work', path, HOME)!;
+    const start = backend.calls.length;
+    rowButton('Work', 'Server')!.focus();
+    await userEvent.keyboard('{F2}');
+    await expect.poll(editor).not.toBeNull();
+    await userEvent.keyboard('Backup{Enter}');
+    await expect.poll(() => rowButton('Work', 'Backup')).not.toBeNull();
+    openMenu(rowButton('Work', 'Backup'));
+    await expect.poll(() => menuItem('Use default name')).not.toBeNull();
+    menuItem('Use default name')!.click();
+    await expect.poll(() => rowButton('Work', 'Lab storage')?.title).toBe(path);
+    expect(library.favoriteAt(path, HOME)?.name).toBe('Server');
+    expect(backend.callsOf('favorite_rename').at(-1)).toEqual({ id: copy.id, name: 'Lab storage' });
+    expect(backend.calls.slice(start).filter(({ cmd }) => /^(remote_|entry_|folder_list)/.test(cmd))).toEqual([]);
+    await library.load();
+    openMenu(rowButton('Work', 'Lab storage'));
+    await expect.poll(() => menuItem('Use default name')?.getAttribute('aria-disabled')).toBe('true');
+    await userEvent.keyboard('{Escape}');
+  });
+
+  it('restores a missing file’s extension and uses friendly names for fresh additions', async () => {
+    const library = useLibrary();
+    const path = '/mnt/unplugged/summary.pdf';
+    const id = backend.favorite(path, 'favorites', true);
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    await library.load();
+    await library.renameFavorite(id, 'Summary');
+    await library.dropFavorites([{ path, kind: 'file' }, { path: HOME, kind: 'directory' }], 'work');
+    expect(backend.favoriteNames('work')).toEqual(['summary.pdf', 'Home']);
+    await library.toggleFavorite(HOME, HOME);
+    expect(library.favoriteAt(HOME, HOME)?.name).toBe('Home');
+    openMenu(rowButton('Favorites', 'Summary'));
+    await expect.poll(() => menuItem('Use default name')).not.toBeNull();
+    menuItem('Use default name')!.click();
+    await expect.poll(() => rowButton('Favorites', 'summary.pdf')?.title).toBe(path);
+    expect(backend.callsOf('launch_default')).toHaveLength(0);
+    expect(backend.callsOf('entry_details')).toHaveLength(0);
+  });
+
+  it('renames the chosen file from its keyboard menu without changing its type or opening it', async () => {
+    const path = HOME + '/todo.txt';
+    const id = backend.favorite(path, 'favorites', true);
+    await useLibrary().load();
+    rowButton('Favorites', 'todo.txt')!.focus();
+    await userEvent.keyboard('{Shift>}{F10}{/Shift}');
+    await expect.poll(() => menuItem('Rename shortcut')).not.toBeNull();
+    menuItem('Rename shortcut')!.click();
+    await expect.poll(editor).not.toBeNull();
+    expect(editor()?.value).toBe('todo.txt');
+    await userEvent.keyboard('  Tasks  {Enter}');
+    await expect.poll(() => rowButton('Favorites', 'Tasks')?.title).toBe(path);
+    expect(rowIcon('Favorites', 'Tasks')?.dataset.icon).toBe('file-text');
+    expect(backend.callsOf('favorite_rename')).toEqual([{ id, name: 'Tasks' }]);
+    expect(backend.callsOf('launch_default')).toHaveLength(0);
+    expect(useLibrary().favoriteAt(path, HOME)?.id).toBe(id);
+    rowButton('Favorites', 'Tasks')!.click();
+    await expect.poll(() => usePane('left').selectedPaths).toEqual([path]);
+  });
+
+  it('copies and moves labels independently and allows matching names in one group', async () => {
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    const library = useLibrary();
+    await library.load();
+    const path = HOME + '/docs';
+    const id = library.favoriteAt(path, HOME)!.id;
+    openMenu(rowButton('Favorites', 'docs'));
+    await expect.poll(() => menuItem('Rename shortcut')).not.toBeNull();
+    menuItem('Rename shortcut')!.click();
+    await expect.poll(editor).not.toBeNull();
+    await userEvent.keyboard('music{Enter}');
+    await expect.poll(() => backend.favoriteNames()).toEqual(['music', 'music', 'notes']);
+    await library.copyFavorite(id, 'work', 0);
+    const copy = library.shortcutAt('work', path, HOME)!;
+    expect(copy.name).toBe('music');
+    expect(copy.id).not.toBe(id);
+    rowButton('Work', 'music')!.focus();
+    await userEvent.keyboard('{F2}');
+    await expect.poll(editor).not.toBeNull();
+    await userEvent.keyboard('Records');
+    await userEvent.click(rowButton('Favorites', 'notes')!);
+    await expect.poll(() => rowButton('Work', 'Records')?.title).toBe(path);
+    await expect.poll(() => usePane('left').location).toBe(HOME + '/notes');
+    await library.moveFavorite(id, 'work', 0);
+    expect(library.favoriteAt(path, HOME)?.name).toBe('music');
+    expect(backend.favoriteNames('work')).toEqual(['Records']);
+    await library.removeFavorite(id);
+    await library.moveFavorite(copy.id, 'favorites', 0);
+    expect(backend.favoriteNames()).toEqual(['Records', 'music', 'notes']);
+    expect(backend.favoriteNames('work')).toEqual([]);
+  });
+
+  it('does not open a sidebar menu or start a drag when editing shortcut text', async () => {
+    rowButton('Favorites', 'docs')!.focus();
+    await userEvent.keyboard('{F2}');
+    await expect.poll(editor).not.toBeNull();
+    const input = editor()!;
+    openMenu(input);
+    await nextTick();
+    expect(menu()).toBeNull();
+    input.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+    const select = new Event('selectstart', { bubbles: true, cancelable: true });
+    input.dispatchEvent(select);
+    input.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    expect(select.defaultPrevented).toBe(false);
+    await userEvent.keyboard('New name{Escape}');
+    expect(backend.callsOf('favorite_rename')).toHaveLength(0);
+    expect(document.activeElement).toBe(rowButton('Favorites', 'docs'));
+  });
+
+  it('keeps the saved name after an invalid edit or a failed write', async () => {
+    rowButton('Favorites', 'docs')!.focus();
+    await userEvent.keyboard('{F2}');
+    await expect.poll(editor).not.toBeNull();
+    await userEvent.keyboard('  {Enter}');
+    expect(editor()?.getAttribute('aria-invalid')).toBe('true');
+    rowButton('Favorites', 'notes')!.focus();
+    await expect.poll(editor).toBeNull();
+    expect(useNotices().current?.text).toContain('Enter a shortcut name');
+    expect(backend.callsOf('favorite_rename')).toHaveLength(0);
+    backend.failFavoriteChange = true;
+    rowButton('Favorites', 'docs')!.focus();
+    await userEvent.keyboard('{F2}');
+    await expect.poll(editor).not.toBeNull();
+    await userEvent.keyboard('Failed{Enter}');
+    await expect.poll(() => useNotices().current?.text).toContain('Couldn’t rename the shortcut');
+    expect(rowButton('Favorites', 'docs')).not.toBeNull();
+    expect(backend.favoriteNames()).toEqual(['docs', 'music', 'notes']);
+  });
+});
+
+describe('file and folder favourites', () => {
+  const todo = `${HOME}/todo.txt`;
+  const file = () => document.querySelector<HTMLElement>(`[data-pane=left] [data-path="${todo}"]`);
+  const star = (label: string) => menu()?.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+
+  it('adds only missing shortcuts to a closed group and disables a complete destination', async () => {
+    const docs = HOME + '/docs';
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    backend.favorite('~/docs', 'work');
+    await useLibrary().load();
+    useSession().setCollapsed(['group:work'], true);
+    usePane('left').select((sel) => ({ ...sel, picked: new Set([docs, todo]) }));
+    await nextTick();
+    const destinations = async () => {
+      openMenu(file());
+      await expect.poll(() => menuItem('Add to group')).not.toBeNull();
+      menuItem('Add to group')?.click();
+      await expect.poll(() => menuItem('Work')).not.toBeNull();
+      expect(menuItem('Favorites')).toBeNull();
+    };
+    await destinations();
+    menuItem('Work')?.click();
+    await expect.poll(() => backend.favoriteNames('work')).toEqual(['docs', 'todo.txt']);
+    expect(backend.favoriteNames()).toEqual(['docs', 'music', 'notes']);
+    expect(useSession().collapsedSections).toContain('group:work');
+    expect(useNotices().current?.text).toContain('Work');
+    await destinations();
+    expect(menuItem('Work')?.getAttribute('aria-disabled')).toBe('true');
+    expect(menuItem('Work')?.textContent).toContain('✓');
+    menuItem('New group')?.click();
+    await expect.poll(dialogField).not.toBeNull();
+    await userEvent.keyboard('{Control>}a{/Control}wOrK{Enter}');
+    await expect.poll(() => dialogField()?.getAttribute('aria-invalid')).toBe('true');
+    expect(backend.callsOf('favorites_change')).toHaveLength(1);
+    await userEvent.keyboard('{Control>}a{/Control}Personal{Enter}');
+    await expect.poll(() => backend.favoriteNames(backend.groups.at(-1)!.id)).toEqual(['docs', 'todo.txt']);
+    expect(backend.groups.at(-1)?.name).toBe('Personal');
+  });
+
+  it('copies a sidebar shortcut and removes just its custom group entry', async () => {
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    await useLibrary().load();
+    openMenu(rowButton('Favorites', 'docs'));
+    await expect.poll(() => menuItem('Add to group')).not.toBeNull();
+    expect(menuItem('Remove from Favorites')).not.toBeNull();
+    menuItem('Add to group')?.click();
+    await expect.poll(() => menuItem('Work')).not.toBeNull();
+    menuItem('Work')?.click();
+    await expect.poll(() => rowButton('Work', 'docs')).not.toBeNull();
+    openMenu(rowButton('Work', 'docs'));
+    await expect.poll(() => menuItem('Remove from group')).not.toBeNull();
+    menuItem('Remove from group')?.click();
+    await expect.poll(() => backend.favoriteNames('work')).toEqual([]);
+    expect(backend.favoriteNames()).toContain('docs');
+    expect(backend.has(HOME + '/docs')).toBe(true);
+  });
+
+  it('adds only missing items, then removes the selection from Favorites alone', async () => {
+    const pane = usePane('left');
+    const docs = `${HOME}/docs`;
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    await useLibrary().dropFavorites([{ path: docs, kind: 'directory' }], 'work');
+    await useLibrary().load();
+    pane.select((sel) => ({ ...sel, picked: new Set([docs, todo]) }));
+    await nextTick();
+    openMenu(file());
+    await expect.poll(() => star('Add to Favorites')).toBeTruthy();
+    star('Add to Favorites')?.click();
+    await expect.poll(() => backend.favoriteNames()).toEqual(['docs', 'music', 'notes', 'todo.txt']);
+    expect(backend.favoriteNames('work')).toEqual(['docs']);
+    expect(backend.callsOf('favorites_change').at(-1)?.change).toMatchObject({
+      action: 'add', items: [{ path: todo, isFile: true }],
+    });
+    openMenu(file());
+    await expect.poll(() => star('Remove from Favorites')).toBeTruthy();
+    star('Remove from Favorites')?.click();
+    await expect.poll(() => backend.favoriteNames()).toEqual(['music', 'notes']);
+    expect(backend.favoriteNames('work')).toEqual(['docs']);
+    expect(backend.has(todo)).toBe(true);
+    expect(backend.has(docs)).toBe(true);
+  });
+
+  it('toggles the star independently of two custom shortcuts and matches home aliases', async () => {
+    const library = useLibrary();
+    for (const id of ['work', 'personal']) {
+      backend.groups.push({ id, name: id, sortOrder: 1, createdAt: 0, updatedAt: 0 });
+      backend.favorite('~/Projects', id);
+    }
+    await library.load();
+    const path = HOME + '/Projects';
+    expect(library.favoriteAt(path, HOME)).toBeNull();
+    await library.toggleFavorite(path, HOME);
+    expect(library.favoriteAt('~/Projects/', HOME)?.groupId).toBe('favorites');
+    await library.toggleFavorite(path, HOME);
+    expect(library.favoriteAt(path, HOME)).toBeNull();
+    expect(backend.favoriteNames('work')).toEqual(['Projects']);
+    expect(backend.favoriteNames('personal')).toEqual(['Projects']);
+  });
+
+  it('targets the pane under the background menu even with a selection elsewhere', async () => {
+    const right = usePane('right');
+    await right.open(`${HOME}/docs`);
+    usePane('left').focusPath(todo);
+    const area = document.querySelector('[role=listbox][data-pane=right]');
+    openMenu(area);
+    await expect.poll(() => menuItem('Remove from Favorites')).toBeTruthy();
+    menuItem('Remove from Favorites')?.click();
+    await expect.poll(() => backend.favoriteNames()).toEqual(['music', 'notes']);
+    openMenu(area);
+    await expect.poll(() => menuItem('Add to Favorites')).toBeTruthy();
+    menuItem('Add to Favorites')?.click();
+    await expect.poll(() => backend.favoriteNames()).toEqual(['music', 'notes', 'docs']);
+    expect(usePane('left').selectedPaths).toEqual([todo]);
+  });
+
+  it('reveals the file in a filtered pane, supports both actions and hides only the label', async () => {
+    backend.favorite(todo, 'favorites', true);
+    await useLibrary().load();
+    const button = () => rowButton('Favorites', 'todo.txt');
+    await expect.poll(() => button()?.textContent).toContain('File');
+    expect(rowIcon('Favorites', 'todo.txt')?.dataset.icon).toBe('file-text');
+    const pane = usePane('left');
+    pane.setQuery('music');
+    button()?.click();
+    await expect.poll(() => pane.selectedPaths).toEqual([todo]);
+    expect(pane.query).toBe('');
+    expect(backend.callsOf('launch_default')).toHaveLength(0);
+    useSettings().update({ favoriteFileAction: 'open', showFavoriteFileLabel: false });
+    await expect.poll(() => button()?.textContent?.trim()).toBe('todo.txt');
+    expect(button()?.getAttribute('aria-description')).toBe('File');
+    button()?.click();
+    await expect.poll(() => backend.callsOf('launch_default')).toEqual([{ path: todo }]);
+    await pane.open(`${HOME}/music`);
+    openMenu(button());
+    await expect.poll(() => menuItem('Show in containing folder')).not.toBeNull();
+    expect(menuItem('Open in default application')).not.toBeNull();
+    menuItem('Show in containing folder')?.click();
+    await expect.poll(() => pane.selectedPaths).toEqual([todo]);
+    expect(backend.callsOf('launch_default')).toHaveLength(1);
+  });
+
+  it('keeps the exact remote target through sign-in and a streamed listing', async () => {
+    const folder = 'remote://nas/docs';
+    const path = `${folder}/z.md`;
+    backend.remotes = [{ id: 'nas', name: 'NAS', status: 'authRequired', code: '123456' }];
+    backend.add(folder, { kind: 'directory' });
+    backend.add(`${folder}/a.md`);
+    backend.add(path);
+    backend.listingBatch = 1;
+    await useDrives().refresh();
+    await useLibrary().dropFavorites([{ path, kind: 'file' }], 'favorites');
+    await nextTick();
+    const pane = usePane('left');
+    rowButton('Favorites', 'z.md')?.click();
+    await expect.poll(() => pane.signInNeeded).toBe(true);
+    const login = pane.signIn();
+    await expect.poll(() => dialog()?.querySelector('[data-sign-in-question] input')).toBeTruthy();
+    await userEvent.keyboard('123456{Enter}');
+    await login;
+    await expect.poll(() => pane.selectedPaths).toEqual([path]);
+    expect(backend.callsOf('launch_default')).toHaveLength(0);
+  });
+
+  it('reports a missing or hidden favourite instead of selecting the first row', async () => {
+    backend.add(`${HOME}/.hidden`);
+    for (const name of ['gone.txt', '.hidden']) {
+      backend.favorite(`${HOME}/${name}`, 'favorites', true);
+      await useLibrary().load();
+      await nextTick();
+      rowButton('Favorites', name)?.click();
+      await expect.poll(() => useNotices().current?.text).toContain(name);
+      expect(usePane('left').selectedPaths).toEqual([]);
+      expect(rowButton('Favorites', name)).not.toBeNull();
+    }
+  });
+
+  it('adds a file by dragging, but the centre of its row accepts no drop', async () => {
+    const group = sidebar()?.querySelector<HTMLElement>('[data-favorite-group=favorites]');
+    const item = file();
+    if (!group || !item) {
+      throw new Error('missing elements');
+    }
+    await userEvent.dragAndDrop(item, group, { targetPosition: { x: 20, y: 10 } });
+    await expect.poll(() => rowButton('Favorites', 'todo.txt')).toBeTruthy();
+    const box = row('Favorites', 'todo.txt')?.getBoundingClientRect();
+    if (!box) {
+      throw new Error('missing file row');
+    }
+    const x = box.left + 16;
+    const y = box.top + box.height / 2;
+    expect(groupTargetAt(x, y)).toBeNull();
+    expect(dropTargetAt(x, y, [`${HOME}/docs`], () => HOME)).toBeNull();
+    expect(groupTargetAt(x, box.top + 2)?.id).toBe('favorites');
+  });
+
+  it('keeps a mixed selection intact after a failed change and lets the user retry', async () => {
+    const pane = usePane('left');
+    const docs = `${HOME}/docs`;
+    pane.select((sel) => ({ ...sel, picked: new Set([docs, todo]) }));
+    backend.failFavoriteChange = true;
+    await nextTick();
+    openMenu(file());
+    await expect.poll(() => star('Add to Favorites')).toBeTruthy();
+    star('Add to Favorites')?.click();
+    await expect.poll(() => useNotices().current?.tone).toBe('error');
+    expect(rowButton('Favorites', 'todo.txt')).toBeNull();
+    expect(pane.selectedPaths).toEqual([docs, todo]);
+    backend.failFavoriteChange = false;
+    openMenu(file());
+    await expect.poll(() => star('Add to Favorites')).toBeTruthy();
+    star('Add to Favorites')?.click();
+    await expect.poll(() => rowButton('Favorites', 'todo.txt')).toBeTruthy();
+  });
+
+  it('adds a mixed selection to an empty group from a pane without touching either original', async () => {
+    const pane = usePane('left');
+    const docs = `${HOME}/docs`;
+    backend.groups.push({ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 });
+    await useLibrary().load();
+    pane.select((sel) => ({ ...sel, picked: new Set([docs, todo]) }));
+    await nextTick();
+    const group = sidebar()?.querySelector<HTMLElement>('[data-favorite-group=work]');
+    const item = file();
+    if (!group || !item) {
+      throw new Error('missing elements');
+    }
+    await userEvent.dragAndDrop(item, group, { targetPosition: { x: 25, y: 12 } });
+    await expect.poll(() => backend.favoriteNames('work')).toEqual(['docs', 'todo.txt']);
+    expect(backend.favoriteNames()).toEqual(['docs', 'music', 'notes']);
+    expect(backend.has(todo) && backend.has(docs)).toBe(true);
+    expect(backend.callsOf('favorites_change')).toHaveLength(1);
+  });
+
+  it('checks every external item before adding a mixed drop once', async () => {
+    const library = useLibrary();
+    backend.add(`${HOME}/photos`, { kind: 'directory' });
+    await library.dropExternalFavorites([todo, '/missing'], 'favorites');
+    expect(useNotices().current?.tone).toBe('error');
+    expect(backend.callsOf('favorites_change')).toHaveLength(0);
+    await library.dropExternalFavorites([todo, `${HOME}/photos`], 'favorites');
+    expect(backend.callsOf('favorites_change')).toHaveLength(1);
+    expect(backend.favoriteNames()).toEqual(['docs', 'music', 'notes', 'todo.txt', 'photos']);
+    expect(library.menuChange([{ path: 'archive:///tmp/test.zip!/todo.txt', kind: 'file' }], HOME)).toBeNull();
   });
 });
 
@@ -610,7 +1295,7 @@ describe('remotes', () => {
     openMenu(rowButton('Remote Storage', 'NAS'));
     await expect.poll(() => menuItem('Remove remote…')).not.toBeNull();
     await userEvent.click(menuItem('Remove remote…') as HTMLElement);
-    await expect.poll(() => dialog()?.textContent ?? '').toContain('Its 1 favourite, 1 recent place and 1 tag go too.');
+    await expect.poll(() => dialog()?.textContent ?? '').toContain('Its 1 shortcut, 1 recent place and 1 tag go too.');
     await userEvent.click(buttonIn(dialog(), 'Remove Remote') as HTMLElement);
 
     await expect.poll(() => usePane('left').location).toBe(HOME);
@@ -619,10 +1304,10 @@ describe('remotes', () => {
 
   it('counts what goes with a remote in words', () => {
     expect(goingWith({ favorites: 0, recents: 0, tags: 0 })).toBe('');
-    expect(goingWith({ favorites: 1, recents: 0, tags: 0 })).toBe('Its 1 favourite goes too.');
-    expect(goingWith({ favorites: 3, recents: 0, tags: 0 })).toBe('Its 3 favourites go too.');
-    expect(goingWith({ favorites: 3, recents: 12, tags: 0 })).toBe('Its 3 favourites and 12 recent places go too.');
-    expect(goingWith({ favorites: 3, recents: 12, tags: 2 })).toBe('Its 3 favourites, 12 recent places and 2 tags go too.');
+    expect(goingWith({ favorites: 1, recents: 0, tags: 0 })).toBe('Its 1 shortcut goes too.');
+    expect(goingWith({ favorites: 3, recents: 0, tags: 0 })).toBe('Its 3 shortcuts go too.');
+    expect(goingWith({ favorites: 3, recents: 12, tags: 0 })).toBe('Its 3 shortcuts and 12 recent places go too.');
+    expect(goingWith({ favorites: 3, recents: 12, tags: 2 })).toBe('Its 3 shortcuts, 12 recent places and 2 tags go too.');
   });
 
   it('opens a remote at its login folder', async () => {
@@ -777,15 +1462,14 @@ describe('network', () => {
     useNetwork().start();
   });
 
-  it('sits below Locations, and stops looking when turned off', async () => {
+  it('sits below File System and stops looking when turned off', async () => {
     backend.networkServers = [NAS];
     turn(true);
     await expect.poll(() => rowButton('Network', 'truenas')?.textContent ?? '').toContain('SMB');
     expect(backend.callsOf('network_browse')).toEqual([{ on: true }]);
     expect(rowIcon('Network', 'truenas')?.getAttribute('data-icon')).toBe('server');
     expect(rowButton('Network', 'truenas')?.title).toBe('truenas.local · 10.0.0.20 · fd07::20');
-    const titles = [...(sidebar()?.querySelectorAll<HTMLElement>('section[aria-label]') ?? [])].map((each) => each.getAttribute('aria-label'));
-    expect(titles.slice(0, 2)).toEqual(['Locations', 'Network']);
+    expect(fileSystem()?.nextElementSibling).toBe(section());
 
     turn(false);
     await expect.poll(section).toBeNull();
@@ -885,5 +1569,85 @@ describe('network', () => {
     expect(menuItem('Open in new tab')).not.toBeNull();
     expect(menuItem('Connect over SMB…')).toBeNull();
     expect(menuItem('Connect over SFTP…')).not.toBeNull();
+  });
+});
+
+describe('creating from sidebar folders', () => {
+  async function choose(section: string, label: string, command: string) {
+    await expect.poll(() => rowButton(section, label)).not.toBeNull();
+    openMenu(rowButton(section, label));
+    await expect.poll(() => menuItem(command)).not.toBeNull();
+    await userEvent.click(menuItem(command)!);
+  }
+
+  it('creates inside a folder favourite and reveals in the pane that was active', async () => {
+    useWorkspace().focusPane('right');
+    await choose('Favorites', 'docs', 'New folder…');
+    await expect.poll(() => dialog()?.textContent).toContain('New folder in docs');
+    await expect.poll(() => document.activeElement).toBe(dialogField());
+    await userEvent.keyboard('plans{Enter}');
+    const path = `${HOME}/docs/plans`;
+    await expect.poll(() => backend.has(path)).toBe(true);
+    expect(usePane('right').location).toBe(HOME);
+    useWorkspace().focusPane('left');
+    const reveal = () => [...strip()!.querySelectorAll('button')].find((button) => button.textContent?.includes('Show in Folder'));
+    await expect.poll(reveal).toBeDefined();
+    await userEvent.click(reveal()!);
+    await expect.poll(() => usePane('right').focused?.path).toBe(path);
+    expect(usePane('left').location).toBe(HOME);
+  });
+
+  it('omits creation on a file favourite and on the top of an SMB server', async () => {
+    backend.favorite(`${HOME}/todo.txt`, 'favorites', true);
+    await useLibrary().load();
+    backend.remotes = [{ id: 'nas', name: 'NAS', status: 'connected', rootListsShares: true }];
+    await useDrives().refresh();
+    for (const [section, label] of [['Favorites', 'todo.txt'], ['Remote Storage', 'NAS']] as const) {
+      await expect.poll(() => rowButton(section, label)).not.toBeNull();
+      openMenu(rowButton(section, label));
+      await expect.poll(menu).not.toBeNull();
+      expect(menuItem('New folder…')).toBeNull();
+      expect(menuItem('New file…')).toBeNull();
+      await userEvent.keyboard('{Escape}');
+      await expect.poll(menu).toBeNull();
+    }
+    backend.favorite('remote://nas/media');
+    await useLibrary().load();
+    await choose('Favorites', 'media', 'New file…');
+    await expect.poll(() => dialog()?.textContent).toContain('New file in media');
+    await userEvent.keyboard('{Escape}');
+    expect(backend.callsOf('file_create')).toHaveLength(0);
+  });
+
+  it('authenticates before naming, then writes in the SFTP login folder', async () => {
+    backend.remotes = [{ id: 'box', name: 'Box', scheme: 'sftp', home: 'home/lee', status: 'authRequired', code: '123456' }];
+    await useDrives().refresh();
+    await choose('Remote Storage', 'Box', 'New file…');
+    await expect.poll(() => dialog()?.textContent).toContain('Sign in to Box');
+    expect(backend.callsOf('entry_exists')).toHaveLength(0);
+    await userEvent.keyboard('123456{Enter}');
+    await expect.poll(() => dialog()?.textContent).toContain('New file in lee');
+    await expect.poll(() => document.activeElement).toBe(dialogField());
+    await userEvent.keyboard('readme{Enter}');
+    await expect.poll(() => backend.has('remote://box/home/lee/readme')).toBe(true);
+    expect(backend.has('remote://box/readme')).toBe(false);
+  });
+
+  it('stops on cancelled sign-in and on a failed home lookup', async () => {
+    backend.remotes = [{ id: 'box', name: 'Box', scheme: 'sftp', status: 'authRequired', code: '123456' }];
+    await useDrives().refresh();
+    await choose('Remote Storage', 'Box', 'New folder…');
+    await expect.poll(() => dialog()?.textContent).toContain('Sign in to Box');
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(() => strip()?.textContent).toContain('cancelled');
+    expect(backend.callsOf('remote_home')).toHaveLength(0);
+    backend.remotes = [{ id: 'box', name: 'Box', scheme: 'sftp', status: 'connected' }];
+    await useDrives().refresh();
+    // The connection disappears before the destination can be resolved.
+    backend.remotes = [];
+    await choose('Remote Storage', 'Box', 'New folder…');
+    await expect.poll(() => strip()?.textContent).toContain('No such remote');
+    expect(dialog()).toBeNull();
+    expect(backend.callsOf('folder_create')).toHaveLength(0);
   });
 });

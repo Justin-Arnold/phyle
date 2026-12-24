@@ -374,6 +374,9 @@ impl RemoteConfig {
         RemoteCaps {
             can_read: true,
             can_write: true,
+            root_lists_shares: is_smb
+                && crate::provider::smb::target::Target::of(self)
+                    .is_ok_and(|target| target.share.is_none()),
             can_create_folders: !is_object_store || matches!(scheme.as_str(), "memory" | "s3"),
             can_rename: !is_object_store,
             can_delete: true,
@@ -868,6 +871,12 @@ mod tests {
         };
         let caps = config.capabilities();
 
+        assert!(caps.root_lists_shares);
+        let mut share = config.clone();
+        share
+            .options
+            .insert("endpoint".into(), "smb://nas/share".into());
+        assert!(!share.capabilities().root_lists_shares);
         assert!(caps.can_server_side_copy && caps.can_stream_media && caps.can_rename);
         assert!(!caps.has_posix_permissions && !caps.has_owner_group && !caps.has_symlinks);
         assert!(!caps.is_mount_backed);
@@ -1505,6 +1514,19 @@ mod tests {
         let materialized =
             tauri::async_runtime::block_on(at(&state, "remote://test/preview.txt").materialize())
                 .expect("remote file should materialize");
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&materialized).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::metadata(materialized.parent().unwrap())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
         assert_eq!(
             fs::read(&materialized).expect("materialized file should be readable"),
             b"hello remote"

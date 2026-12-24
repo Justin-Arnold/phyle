@@ -2,17 +2,27 @@
 // Install page and the docs can't drift apart. All of it comes from Phyle's facts.
 // Typed with plain ASCII: a code block refuses curly quotes and dashes at build time.
 
-export const FLAKE = 'github:Justin-Arnold/phyle';
+const REPO = 'github:Justin-Arnold/phyle';
+export const FLAKE = `${REPO}/main`;
+const PREVIEW_FLAKE = 'git+https://github.com/Justin-Arnold/phyle?ref=dev';
+export const previewGuide = '/docs/preview/install/#try-preview';
+export const previewInstallGuide = '/docs/preview/install/#install-preview';
 
 export const cmd = {
 	install: `nix profile add ${FLAKE}`,
 	installOlderNix: `nix profile install ${FLAKE}`,
 	upgrade: 'nix profile upgrade phyle',
 	remove: 'nix profile remove phyle',
-	tryIt: `nix run ${FLAKE}`,
+	tryIt: `nix run ${REPO}`,
 	installFlakesOff: `nix --extra-experimental-features 'nix-command flakes' profile add ${FLAKE}`,
 	flakeUpdate: 'nix flake update phyle',
 	run: 'phyle',
+	tryPreview: `XDG_DATA_HOME="$HOME/.local/share/phyle-preview" nix run --refresh '${PREVIEW_FLAKE}'`,
+	installPreview: `nix profile add --refresh '${PREVIEW_FLAKE}'`,
+	upgradePreview: 'nix profile upgrade --refresh phyle',
+	flakeUpdatePreview: 'nix flake update --refresh phyle',
+	folderDefault: 'xdg-mime query default inode/directory',
+	setFolderDefault: 'xdg-mime default Phyle.desktop inode/directory',
 	devShell: 'nix develop',
 	devBuild: 'npm ci\nnpm run tauri dev',
 };
@@ -20,8 +30,10 @@ export const cmd = {
 export const snippet = {
 	nixConf: 'experimental-features = nix-command flakes',
 
+	previewInputUrl: `url = "${PREVIEW_FLAKE}";`,
+
 	flakeInput: `inputs.phyle = {
-  url = "github:Justin-Arnold/phyle";
+  url = "${FLAKE}";
   inputs.nixpkgs.follows = "nixpkgs";
 };`,
 

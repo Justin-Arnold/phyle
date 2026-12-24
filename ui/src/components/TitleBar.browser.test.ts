@@ -5,6 +5,7 @@ import { createVaporApp } from 'vue';
 import { emit } from '@tauri-apps/api/event';
 import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { useLayout } from '@/stores/layout';
+import { useLibrary } from '@/stores/library';
 import { useSettings } from '@/stores/settings';
 import { useSettingsWindow } from '@/stores/settingsWindow';
 import { useWindowButtons } from '@/stores/windowButtons';
@@ -24,21 +25,23 @@ const side = () => (start().firstElementChild === group() ? 'left' : header().la
 const isDivider = (element: Element | null | undefined) => element?.hasAttribute('data-bar-divider') ?? false;
 
 /** Mounts the bar on a desktop whose button layout is `desktopLayout`. */
-function mount(desktopLayout: string | null): void {
+function mount(desktopLayout: string | null, maximized = false): void {
   calls = [];
   mockWindows('main');
-  // The desktop's layout is asked for, the window isn't maximized and the lists Places shows are empty;
-  // every other call succeeds quietly.
+  // The lists Places shows are empty. Other commands succeed quietly.
   mockIPC(
-    (cmd) => {
+    (cmd, args) => {
       calls.push(cmd);
+      if (cmd === 'group_rename') {
+        return { ...args, sortOrder: 1, createdAt: 0, updatedAt: 0 };
+      }
       if (cmd === 'button_layout') {
         return desktopLayout;
       }
       if (cmd.endsWith('_list')) {
         return [];
       }
-      return cmd === 'plugin:window|is_maximized' ? false : null;
+      return cmd === 'plugin:window|is_maximized' ? maximized : null;
     },
     { shouldMockEvents: true },
   );
@@ -90,8 +93,42 @@ describe('TitleBar’s window buttons', () => {
     await expect.poll(group).toBeNull();
   });
 
-  it('minimize, maximize and close the window', async () => {
-    useSettings().update({ windowButtons: 'all' });
+  it('restyle the same buttons live and keep following the desktop', async () => {
+    await expect.poll(labels).toEqual(['Close']);
+    const close = page.getByRole('button', { name: 'Close' });
+    const width = () => close.element().getBoundingClientRect().width;
+    expect(width()).toBe(20);
+    // Windows uses the same palette red on hover as the macOS Close light.
+    const closeRed = getComputedStyle(close.element().querySelector('svg')!.parentElement!).backgroundColor;
+    useSettings().update({ windowButtonStyle: 'gnome' });
+    await expect.poll(width).toBe(24);
+    expect(side()).toBe('right');
+    useSettings().update({ windowButtonStyle: 'windows' });
+    await expect.poll(width).toBe(46);
+    const face = close.element().firstElementChild!;
+    await userEvent.hover(page.getByRole('button', { name: 'Open settings' }));
+    expect(getComputedStyle(face).backgroundColor).not.toBe(closeRed);
+    await userEvent.hover(close);
+    expect(getComputedStyle(face).backgroundColor).toBe(closeRed);
+    await emit('button-layout:changed', { layout: 'close:minimize,maximize' });
+    await expect.poll(side).toBe('left');
+    expect(width()).toBe(46);
+    expect(header().querySelectorAll('[data-button]')).toHaveLength(3);
+  });
+
+  it('restore a maximized window without changing the layout', async () => {
+    unmount();
+    mount('close:maximize', true);
+    useSettings().update({ windowButtonStyle: 'windows' });
+    const restore = page.getByRole('button', { name: 'Restore' });
+    await restore.click();
+    expect(calls).toContain('plugin:window|toggle_maximize');
+    expect(labels()).toEqual(['Close']);
+    expect(side()).toBe('left');
+  });
+
+  it.each(['macos', 'gnome', 'windows'] as const)('minimize, maximize and close the window with %s buttons', async (windowButtonStyle) => {
+    useSettings().update({ windowButtonStyle, windowButtons: 'all' });
     await page.getByRole('button', { name: 'Minimize' }).click();
     await page.getByRole('button', { name: 'Maximize' }).click();
     await page.getByRole('button', { name: 'Close' }).click();
@@ -188,6 +225,8 @@ describe('TitleBar’s icon buttons', () => {
     await expect.element(page.getByRole('button', { name: 'Workspaces' })).not.toBeInTheDocument();
     await page.getByRole('button', { name: 'Places' }).click();
     await expect.element(page.getByRole('dialog')).toBeInTheDocument();
+    await expect.element(page.getByRole('button', { name: 'File System' })).toBeInTheDocument();
+    await expect.element(page.getByRole('button', { name: 'Locations' })).not.toBeInTheDocument();
     await userEvent.keyboard('{Escape}');
     useSettings().update({ features: { ...useSettings().settings.features, workspaces: true } });
     await expect.element(page.getByRole('button', { name: 'Workspaces' })).toBeInTheDocument();
@@ -198,6 +237,39 @@ describe('TitleBar’s icon buttons', () => {
     await expect.element(settings).not.toHaveAttribute('aria-pressed');
     await settings.click();
     expect(useSettingsWindow().shown).toBe(true);
+  });
+
+  it('cancels an inline rename in Places without closing the popover', async () => {
+    useLibrary().groups = [{ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 }];
+    useLayout().toggleSidebar();
+    await page.getByRole('button', { name: 'Places' }).click();
+    const heading = page.getByRole('button', { name: 'Work', exact: true });
+    await expect.element(heading).toBeInTheDocument();
+    (heading.element() as HTMLElement).focus();
+    await userEvent.keyboard('{F2}');
+    const field = page.getByRole('textbox', { name: 'Rename group' });
+    await expect.element(field).toHaveFocus();
+    await userEvent.keyboard('Personal{Escape}');
+    await expect.element(heading).toHaveFocus();
+    expect(calls).not.toContain('group_rename');
+    await userEvent.keyboard('{Escape}');
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('saves when a click outside Places dismisses the popover', async () => {
+    useLibrary().groups = [{ id: 'work', name: 'Work', sortOrder: 1, createdAt: 0, updatedAt: 0 }];
+    useLayout().toggleSidebar();
+    await page.getByRole('button', { name: 'Places' }).click();
+    const heading = page.getByRole('button', { name: 'Work', exact: true });
+    await expect.element(heading).toBeInTheDocument();
+    (heading.element() as HTMLElement).focus();
+    await userEvent.keyboard('{F2}');
+    await expect.element(page.getByRole('textbox', { name: 'Rename group' })).toHaveFocus();
+    await userEvent.keyboard('Projects');
+    await page.getByRole('button', { name: 'Show the sidebar' }).click();
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+    await expect.poll(() => useLibrary().groups[0]?.name).toBe('Projects');
+    expect(calls.filter((cmd) => cmd === 'group_rename')).toHaveLength(1);
   });
 
   it('include Places, an icon with a tip like the others', async () => {

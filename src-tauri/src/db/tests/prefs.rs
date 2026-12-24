@@ -178,7 +178,25 @@ fn a_null_pref_reads_back_as_some_null() {
     );
 }
 
-const PREF_KEYS: [(PrefKey, &str); 2] = [
+#[test]
+fn the_changelog_baseline_is_only_seeded_on_a_new_store() {
+    let scratch = Scratch::new("changelog");
+    {
+        let store = fresh(&scratch);
+        assert_eq!(
+            store.pref(PrefKey::UiChangelog).unwrap(),
+            Some(serde_json::json!({ "highest": env!("CARGO_PKG_VERSION"), "since": null }))
+        );
+        // Simulate the profile a version before the changelog left behind.
+        super::raw(&store)
+            .execute("DELETE FROM meta WHERE key = 'ui:changelog'", [])
+            .unwrap();
+    }
+    assert_eq!(fresh(&scratch).pref(PrefKey::UiChangelog).unwrap(), None);
+}
+
+const PREF_KEYS: [(PrefKey, &str); 3] = [
+    (PrefKey::UiChangelog, "ui:changelog"),
     (PrefKey::UiSettings, "ui:settings"),
     (PrefKey::UiSession, "ui:session"),
 ];
@@ -190,7 +208,9 @@ fn each_pref_key_round_trips_and_is_replaced_whole() {
     {
         let store = fresh(&scratch);
         for (key, _) in PREF_KEYS {
-            assert_eq!(store.pref(key).expect("read pref"), None);
+            if key != PrefKey::UiChangelog {
+                assert_eq!(store.pref(key).expect("read pref"), None);
+            }
             store
                 .save_pref(key, serde_json::json!({ "first": true }))
                 .expect("save pref");

@@ -41,14 +41,25 @@ pub(crate) fn single_operations(
     root: &Path,
     path: impl Fn(&str) -> String,
 ) {
-    run(provider.create_folder(&path("Folder"))).expect("create a folder");
+    run(provider.create_new_folder(&path("Folder"))).expect("create a folder");
+    if provider.uri(&path("Folder")).starts_with("remote://") {
+        run(provider.create_folder(&path("Folder"))).expect("a copy can reuse the folder");
+    }
     run(provider.create_file(&path("Folder/a.txt"))).expect("create a file");
     assert!(root.join("Folder/a.txt").is_file());
 
-    assert!(
-        run(provider.create_file(&path("Folder/a.txt"))).is_err(),
-        "a new file never replaces one"
-    );
+    for name in ["Folder", "Folder/a.txt"] {
+        let item = path(name);
+        assert_eq!(
+            run(provider.create_file(&item)).unwrap_err().kind,
+            ErrorKind::Exists
+        );
+        assert_eq!(
+            run(provider.create_new_folder(&item)).unwrap_err().kind,
+            ErrorKind::Exists
+        );
+    }
+    assert!(root.join("Folder/a.txt").is_file());
 
     let listed: Vec<Entry> = run(async {
         provider
@@ -124,6 +135,26 @@ pub(crate) fn renames_only_onto_free_names(
 }
 
 #[test]
+fn a_name_check_sees_files_folders_and_dangling_local_links() {
+    let root = Scratch::new("create-probe");
+    let remotes = crate::remote::Remotes::default();
+    let exists = |name| {
+        run(crate::transfer::entry_exists(
+            &remotes,
+            Scratch::text(&root.join(name)),
+        ))
+        .unwrap()
+    };
+    assert!(!exists("New File"));
+    fs::write(root.join("New File"), b"keep").unwrap();
+    fs::create_dir(root.join("New Folder")).unwrap();
+    std::os::unix::fs::symlink("absent", root.join("link")).unwrap();
+    for name in ["New File", "New Folder", "link"] {
+        assert!(exists(name));
+    }
+}
+
+#[test]
 fn the_disk_does_the_single_operations() {
     let root = Scratch::new("contract-disk");
     let disk = Disk::new(None);
@@ -157,6 +188,15 @@ pub(crate) fn reads_walks_and_lookups(provider: &dyn Provider, root: &Path) {
     assert_eq!(walked, ["a/b", "a/b/file.txt"]);
 
     assert_eq!(run(provider.lookup("missing")).unwrap(), None);
+    let list_error = run(async { provider.list("missing").await?.try_concat().await })
+        .expect_err("a missing folder must not look like an empty one");
+    assert_eq!(list_error.kind, ErrorKind::Missing);
+    fs::create_dir(root.join("empty")).unwrap();
+    assert!(
+        run(async { provider.list("empty").await?.try_concat().await })
+            .expect("an existing empty folder")
+            .is_empty()
+    );
     let missing = run(provider.stat("missing")).expect_err("nothing is there");
     assert_eq!(missing.kind, ErrorKind::RemoteStatFailed);
     assert_eq!(missing.path, Some(provider.uri("missing")));

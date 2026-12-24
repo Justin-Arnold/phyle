@@ -1,12 +1,26 @@
 import { defineStore } from 'pinia';
 import { computed, shallowRef } from 'vue';
-import { commands, events, type Bookmark_Serialize, type BookmarkGroup, type Recent } from '@/api/bindings';
-import { call } from '@/api/call';
+import { commands, events, type Bookmark_Serialize, type BookmarkGroup, type FavoriteChange, type FavoriteItem, type Recent } from '@/api/bindings';
+import { call, PhyleError } from '@/api/call';
 import { inDesktopApp } from '@/api/window';
-import { fullLocation, nameOf, parentOf } from '@/model/paths';
+import type { Entry } from '@/model/entry';
+import { fullLocation, parentOf, parseLocation, shortcutName } from '@/model/paths';
+import { useSession } from './session';
 import { useDialogs } from './dialogs';
 import { useNotices } from './notices';
-import { useOperations } from './operations';
+import { useWorkspace } from './workspace';
+import { canChange, useOperations } from './operations';
+
+export type ListedItem = Pick<Entry, 'path' | 'kind'>;
+
+function canFavorite(item: ListedItem): boolean {
+  return canChange(item.path) && (item.kind === 'directory'
+    || (item.kind === 'file' && parseLocation(item.path)?.kind !== 'archive'));
+}
+
+function favoriteItem(item: ListedItem, home: string): FavoriteItem {
+  return { path: item.path, name: shortcutName(item.path, home), isFile: item.kind === 'file' };
+}
 
 /** The group every favourite goes to unless another is picked; it can't be removed. */
 export const DEFAULT_GROUP_ID = 'favorites';
@@ -78,52 +92,94 @@ export const useLibrary = defineStore('library', () => {
     );
   }
 
-  /**
-   * Adds `path` to a group, at `index` when given, else at its end. Names it after the folder.
-   * A folder already saved in another group moves to this one: a folder is saved once.
-   */
-  async function addFavorite(path: string, groupId: string = DEFAULT_GROUP_ID, index?: number): Promise<void> {
-    if (favorites.value.some((favorite) => favorite.path === path && favorite.groupId === groupId)) {
-      notices.show(`${quoted(nameOf(path) || path)} is already in that group.`);
-      return;
+  /** Freeze the action as well as the targets while the menu closes. */
+  function menuChange(entries: readonly ListedItem[], home: string): Extract<FavoriteChange, { action: 'add' | 'remove' }> | null {
+    if (!entries.length || !entries.every(canFavorite)) {
+      return null;
     }
+    const selected = new Set(entries.map(({ path }) => fullLocation(path, home)));
+    const missing = new Set(selected);
+    const ids: string[] = [];
+    for (const saved of favorites.value) {
+      if (saved.groupId !== DEFAULT_GROUP_ID) {
+        continue;
+      }
+      const path = fullLocation(saved.path, home);
+      if (selected.has(path)) {
+        missing.delete(path);
+        ids.push(saved.id);
+      }
+    }
+    return missing.size === 0
+      ? { action: 'remove', ids }
+      : { action: 'add', items: entries.filter(({ path }) => missing.has(fullLocation(path, home))).map((item) => favoriteItem(item, home)) };
+  }
+
+  async function changeFavorites(change: FavoriteChange): Promise<void> {
     try {
-      const added = await call(commands.favoriteAdd({ groupId, path, name: nameOf(path) || path }));
-      favorites.value = [...favorites.value.filter((favorite) => favorite.id !== added.id), added];
-      if (index !== undefined || added.groupId !== groupId) {
-        const end = favorites.value.filter((favorite) => favorite.groupId === groupId && favorite.id !== added.id).length;
-        favorites.value = await call(commands.favoriteMove(added.id, groupId, index ?? end));
+      const before = favorites.value.length;
+      favorites.value = await call(commands.favoritesChange(change));
+      if ((change.action === 'drop' || change.action === 'copy') && favorites.value.length > before
+        && useSession().collapsedSections.includes('group:' + change.group)) {
+        const destination = groups.value.find((group) => group.id === change.group);
+        if (destination) {
+          notices.show('Added to ' + destination.name);
+        }
       }
     } catch (failure) {
-      notices.failed('Couldn’t add the favourite', failure);
+      notices.failed('Couldn’t update favourites', failure);
     }
   }
 
-  /** Adds each folder of `paths` to a group, in order. */
-  async function addFavorites(paths: readonly string[], groupId: string = DEFAULT_GROUP_ID): Promise<void> {
-    for (const path of paths) {
-      await addFavorite(path, groupId);
+  async function dropFavorites(entries: readonly ListedItem[], group: string, index: number | null = null): Promise<void> {
+    if (!entries.length || !entries.every(canFavorite)) {
+      notices.show('Only files and folders can be added as shortcuts. Extract files from archives first.', 'error');
+      return;
     }
+    const home = useWorkspace().home;
+    await changeFavorites({ action: 'drop', group, index, items: entries.map((item) => favoriteItem(item, home)) });
   }
 
-  async function removeFavorite(id: string): Promise<void> {
+  /** Tauri supplies paths only. Check every item before submitting the group drop. */
+  async function dropExternalFavorites(paths: readonly string[], group: string, index: number | null = null): Promise<void> {
     try {
-      await call(commands.favoriteRemove(id));
-      favorites.value = favorites.value.filter((favorite) => favorite.id !== id);
+      const entries = await Promise.all(paths.map((path) => call(commands.entryDetails(path, null))));
+      await dropFavorites(entries, group, index);
     } catch (failure) {
-      notices.failed('Couldn’t remove the favourite', failure);
+      notices.failed('Couldn’t add the dropped shortcuts', failure);
     }
   }
 
-  /** The favourite that opens `path`, in any group; one saved as `~/…` counts. */
-  function favoriteAt(path: string, home: string): Bookmark_Serialize | null {
-    return favorites.value.find((favorite) => fullLocation(favorite.path, home) === path) ?? null;
+  function removeFavorite(id: string): Promise<void> {
+    return changeFavorites({ action: 'remove', ids: [id] });
   }
 
-  /** Adds `path` to Favorites, or removes the favourite that opens it. */
+  async function renameFavorite(id: string, name: string): Promise<void> {
+    try {
+      const saved = await call(commands.favoriteRename(id, name));
+      favorites.value = favorites.value.map((item) =>
+        item.id === id ? { ...item, name: saved.name, updatedAt: saved.updatedAt } : item,
+      );
+    } catch (failure) {
+      notices.failed('Couldn’t rename the shortcut', failure);
+    }
+  }
+
+  /** The star reflects only the built-in Favorites group. */
+  function favoriteAt(path: string, home: string): Bookmark_Serialize | null {
+    return shortcutAt(DEFAULT_GROUP_ID, path, home);
+  }
+
+  function shortcutAt(group: string, path: string, home: string): Bookmark_Serialize | null {
+    const target = fullLocation(path, home);
+    return favorites.value.find((row) => row.groupId === group && fullLocation(row.path, home) === target) ?? null;
+  }
+
   async function toggleFavorite(path: string, home: string): Promise<void> {
-    const found = favoriteAt(path, home);
-    await (found ? removeFavorite(found.id) : addFavorite(path));
+    const change = menuChange([{ path, kind: 'directory' }], home);
+    if (change) {
+      await changeFavorites(change);
+    }
   }
 
   /** Moves a favourite to `index` in a group, its own or another. */
@@ -135,23 +191,56 @@ export const useLibrary = defineStore('library', () => {
     }
   }
 
-  /** Asks for a name and makes a group; its id, or null if cancelled or refused. */
-  async function addGroup(): Promise<string | null> {
-    const name = await dialogs.prompt({ title: 'New group', confirmLabel: 'Create', value: 'New Group' });
-    if (name === null) {
-      return null;
+  function groupNameProblem(name: string, except?: string): string | undefined {
+    const key = name.trim().toLowerCase();
+    if (!key) {
+      return 'Enter a group name.';
     }
-    try {
-      const group = await call(commands.groupAdd(name.trim()));
-      groups.value = [...groups.value, group];
-      return group.id;
-    } catch (failure) {
-      notices.failed('Couldn’t make the group', failure);
-      return null;
+    if (groups.value.some((other) => other.id !== except && other.name.trim().toLowerCase() === key)) {
+      return 'A group with this name already exists.';
+    }
+    return undefined;
+  }
+
+  async function addGroup(): Promise<string | null> {
+    let value = 'New Group';
+    let problem: string | undefined;
+    for (;;) {
+      const name = await dialogs.prompt({
+        title: 'New group',
+        confirmLabel: 'Create',
+        value,
+        problem,
+        validate: groupNameProblem,
+      });
+      if (name === null) {
+        return null;
+      }
+      value = name.trim();
+      try {
+        const group = await call(commands.groupAdd(value));
+        groups.value = [...groups.value, group];
+        return group.id;
+      } catch (failure) {
+        if (failure instanceof PhyleError && failure.code === 'invalid_input') {
+          problem = failure.message;
+          continue;
+        }
+        notices.failed('Couldn’t save the group', failure);
+        return null;
+      }
     }
   }
 
-  /** Removes a group and its favourites, after asking when it has any. */
+  async function renameGroup(id: string, name: string): Promise<void> {
+    try {
+      const group = await call(commands.groupRename(id, name));
+      groups.value = groups.value.map((other) => other.id === id ? group : other);
+    } catch (failure) {
+      notices.failed('Couldn’t rename the group', failure);
+    }
+  }
+
   async function removeGroup(id: string): Promise<void> {
     const group = groups.value.find((each) => each.id === id);
     if (!group || id === DEFAULT_GROUP_ID) {
@@ -161,7 +250,7 @@ export const useLibrary = defineStore('library', () => {
     if (count > 0) {
       const ok = await dialogs.confirm({
         title: `Remove the group ${quoted(group.name)}?`,
-        description: `${count === 1 ? 'Its favourite goes' : `Its ${count} favourites go`} with it. The folders themselves stay where they are.`,
+        description: `${count === 1 ? 'Its shortcut goes' : `Its ${count} shortcuts go`} with it. Files, folders and shortcuts in other groups stay where they are.`,
         confirmLabel: 'Remove Group',
         danger: true,
       });
@@ -230,13 +319,20 @@ export const useLibrary = defineStore('library', () => {
     load,
     loadRecents,
     loadTags,
-    addFavorite,
-    addFavorites,
+    menuChange,
+    changeFavorites,
+    dropFavorites,
+    dropExternalFavorites,
     removeFavorite,
+    renameFavorite,
     favoriteAt,
+    shortcutAt,
     toggleFavorite,
     moveFavorite,
+    copyFavorite: (id: string, group: string, index: number) => changeFavorites({ action: 'copy', id, group, index }),
     addGroup,
+    groupNameProblem,
+    renameGroup,
     removeGroup,
     removeRecent,
     clearRecents,

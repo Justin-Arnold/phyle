@@ -1,7 +1,9 @@
 ---
+import { latest } from '../data/changelog';
+import { SOURCE_URL } from '../data/nav';
 import Base from '../layouts/Base.astro';
 import CodeBlock from '../components/CodeBlock.astro';
-import { cmd, snippet, comingPackages } from '../data/install';
+import { cmd, snippet, comingPackages, previewGuide, previewInstallGuide } from '../data/install';
 import { href } from '../lib/url';
 import '../styles/install.css';
 ---
@@ -16,7 +18,8 @@ import '../styles/install.css';
 			<p class="eyebrow" data-enter>Install</p>
 			<h1 class="h-xl" data-enter style="--i:1">Install Phyle</h1>
 			<p class="lede" data-enter style="--i:2">
-				Version 0.1.2 runs on Linux and installs with Nix today. The first time, Nix builds it from source, which
+				The latest stable release, <a href={SOURCE_URL + '/releases/tag/v' + latest.version}>Phyle {latest.version}</a>,
+				runs on Linux and installs with Nix. The first time, Nix builds it from source, which
 				takes several minutes. Later runs are instant.
 			</p>
 		</div>
@@ -60,21 +63,22 @@ import '../styles/install.css';
 		<section class="try" id="try" aria-labelledby="try-title" data-reveal>
 			<div>
 				<h2 id="try-title" class="h-s">Only want a look?</h2>
-				<p>This runs Phyle once and installs nothing.</p>
+				<p>Run Stable once, or <a href={href(previewGuide)}>try Preview</a>.</p>
 			</div>
-			<CodeBlock code={cmd.tryIt} title="Try it" variant="try" />
+			<CodeBlock code={cmd.tryIt} title="Try Stable" variant="try" />
 		</section>
 
 		<p class="install-more" data-reveal>
-			Flakes not turned on, updating, removing, and what your system needs:{" "}
-			<a href={href('/docs/install/')}>Install, in full <span aria-hidden="true">→</span></a>
+			<a href={href('/docs/install/')}>Full install guide</a>{" "}
+			<span aria-hidden="true">·</span>{" "}
+			<a href={href(previewInstallGuide)}>Install Preview</a>
 		</p>
 
 		<section class="coming" id="coming" aria-labelledby="coming-title" data-reveal>
 			<h2 id="coming-title" class="h-m">Packages planned for 1.0</h2>
 			<p>
-				Until then Phyle is Nix only. These start with <a href={href('/roadmap/#v1-0')}>the 1.0 release</a>, along with
-				GitHub Releases. None of them can be installed yet.
+				Phyle installs with Nix today. You can read the <a href={href('/changelog/')}>release notes</a> now.
+				These packages are planned for <a href={href('/roadmap/#v1-0')}>1.0</a>.
 			</p>
 			<ul class="coming-list" role="list">
 				{

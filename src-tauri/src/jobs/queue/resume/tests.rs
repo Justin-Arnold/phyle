@@ -563,7 +563,7 @@ mod crash {
     }
 
     fn queue_on(store: &Db) -> Queue {
-        let journal = DbJournal::start(store.journal_writer().expect("the writer"), || {});
+        let journal = DbJournal::start(store.journal_writer().expect("the writer"), || {}, || {});
         Queue::new(
             Arc::new(Local),
             Arc::new(Quiet),

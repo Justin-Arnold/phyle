@@ -1,0 +1,1 @@
+ALTER TABLE bookmarks ADD COLUMN is_file INTEGER NOT NULL DEFAULT 0 CHECK (is_file IN (0, 1));

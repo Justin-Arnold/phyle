@@ -92,6 +92,22 @@ pub async fn details(
         .await
 }
 
+/// Probe a suggested name without listing the whole folder. A broken
+/// symlink occupies its name, too. The create itself still decides.
+pub async fn entry_exists(remotes: &Remotes, path: String) -> Result<bool> {
+    if matches!(Location::parse(&path), Location::Local(_)) {
+        let path = paths::expand(&path)?;
+        return backend::run(None, move |_| match path.symlink_metadata() {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(Error::io("Unable to check the name", &path, error)),
+        })
+        .await;
+    }
+    let at = provider::open(remotes, &path, None, Role::Browse).await?;
+    Ok(at.provider().lookup(at.inner()).await?.is_some())
+}
+
 pub async fn create_folder(
     remotes: &Remotes,
     path: String,

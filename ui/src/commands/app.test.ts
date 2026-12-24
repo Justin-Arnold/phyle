@@ -15,6 +15,13 @@ describe('app commands', () => {
     expect(commandAvailable(palette, { workspaces: false, network: false })).toBe(true);
   });
 
+  it('keeps pane focus in the palette without taking desktop shortcuts', () => {
+    for (const [side, chord] of [['left', 'Alt+F1'], ['right', 'Alt+F2']] as const) {
+      expect(appCommandById.get(`pane.${side}`)?.keys).toEqual([]);
+      expect(resolve(appKeymap, parseChord(chord), new Set())).toBeNull();
+    }
+  });
+
   it('have unique ids', () => {
     expect(new Set(appCommands.map((command) => command.id)).size).toBe(appCommands.length);
   });

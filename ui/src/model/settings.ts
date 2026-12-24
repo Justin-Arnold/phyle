@@ -29,10 +29,13 @@ export interface Settings {
   readonly defaultView: 'list' | 'grid' | 'columns';
   readonly dateFormat: 'system' | 'iso' | 'european' | 'us' | 'long';
   readonly showHidden: boolean;
+  readonly showFavoriteFileLabel: boolean;
+  readonly favoriteFileAction: 'show' | 'open';
   readonly alternateRows: boolean;
   readonly restoreSession: boolean;
   readonly confirmDelete: boolean;
   readonly deleteMode: 'trash' | 'permanent';
+  readonly windowButtonStyle: 'macos' | 'gnome' | 'windows';
   /** The window buttons: the desktop's layout, close alone, all three, or none. */
   readonly windowButtons: 'desktop' | 'close' | 'all' | 'none';
   /** The side the chosen window buttons sit on, unless they follow the desktop. */
@@ -44,14 +47,37 @@ export interface Settings {
   readonly terminalCommand: string;
   readonly customTools: readonly CustomTool[];
   readonly features: Features;
-  readonly columnWidths: { readonly name: number; readonly size: number; readonly modified: number };
+  readonly columnWidths: { readonly left: ColumnWidths; readonly right: ColumnWidths };
+}
+
+export interface ColumnWidths {
+  readonly size: number;
+  readonly modified: number;
 }
 
 export const COLUMN_LIMITS = {
-  name: { min: 160, max: 900, initial: 180 },
   size: { min: 72, max: 180, initial: 88 },
   modified: { min: 104, max: 280, initial: 126 },
 } as const;
+
+/** The space beside Name includes the chevron, icon, tag, padding and gaps.
+ * Keep 132px for the name. Hiding each column removes its 8px gap too. */
+export function fitColumns(width: number, preferred: ColumnWidths): ColumnWidths {
+  const available = width - 108 - 132;
+  const { size, modified } = COLUMN_LIMITS;
+  const minimum = size.min + modified.min;
+  if (available < minimum) {
+    return { size: available + 8 >= size.min ? Math.min(available + 8, preferred.size) : 0, modified: 0 };
+  }
+  const wanted = preferred.size + preferred.modified;
+  if (available >= wanted) {
+    return preferred;
+  }
+  // Share spare pixels in proportion to the extra width each column wants.
+  const ratio = (available - minimum) / (wanted - minimum);
+  const fitted = size.min + Math.round((preferred.size - size.min) * ratio);
+  return { size: fitted, modified: available - fitted };
+}
 
 export const MAX_CUSTOM_TOOLS = 24;
 
@@ -62,11 +88,14 @@ export const defaultSettings: Settings = {
   defaultView: 'list',
   dateFormat: 'system',
   showHidden: false,
+  showFavoriteFileLabel: true,
+  favoriteFileAction: 'show',
   // Off: the list reads cleaner without stripes; Settings > Files turns them on.
   alternateRows: false,
   restoreSession: true,
   confirmDelete: true,
   deleteMode: 'trash',
+  windowButtonStyle: 'macos',
   windowButtons: 'desktop',
   windowControls: 'left',
   parallelTransfers: 'auto',
@@ -74,11 +103,7 @@ export const defaultSettings: Settings = {
   terminalCommand: '',
   customTools: [],
   features: { workspaces: false, network: true },
-  columnWidths: {
-    name: COLUMN_LIMITS.name.initial,
-    size: COLUMN_LIMITS.size.initial,
-    modified: COLUMN_LIMITS.modified.initial,
-  },
+  columnWidths: { left: readWidths({}), right: readWidths({}) },
 };
 
 type Fields = Record<string, unknown>;
@@ -98,6 +123,13 @@ function text(value: unknown, limit: number): string {
 function width(value: unknown, limits: { min: number; max: number; initial: number }): number {
   const number = typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : limits.initial;
   return Math.min(limits.max, Math.max(limits.min, number));
+}
+
+function readWidths(fields: Fields): ColumnWidths {
+  return {
+    size: width(fields.size, COLUMN_LIMITS.size),
+    modified: width(fields.modified, COLUMN_LIMITS.modified),
+  };
 }
 
 function accent(value: unknown): string {
@@ -149,10 +181,13 @@ export function readSettings(saved: unknown): Settings {
     defaultView: oneOf(fields.defaultView, ['list', 'grid', 'columns'], defaultSettings.defaultView),
     dateFormat: oneOf(fields.dateFormat, ['system', 'iso', 'european', 'us', 'long'], defaultSettings.dateFormat),
     showHidden: flag(fields.showHidden, defaultSettings.showHidden),
+    showFavoriteFileLabel: flag(fields.showFavoriteFileLabel, defaultSettings.showFavoriteFileLabel),
+    favoriteFileAction: oneOf(fields.favoriteFileAction, ['show', 'open'], defaultSettings.favoriteFileAction),
     alternateRows: flag(fields.alternateRows, defaultSettings.alternateRows),
     restoreSession: flag(fields.restoreSession, defaultSettings.restoreSession),
     confirmDelete: flag(fields.confirmDelete, defaultSettings.confirmDelete),
     deleteMode: oneOf(fields.deleteMode, ['trash', 'permanent'], defaultSettings.deleteMode),
+    windowButtonStyle: oneOf(fields.windowButtonStyle, ['macos', 'gnome', 'windows'], defaultSettings.windowButtonStyle),
     windowButtons: oneOf(fields.windowButtons, ['desktop', 'close', 'all', 'none'], defaultSettings.windowButtons),
     windowControls: oneOf(fields.windowControls, ['left', 'right'], defaultSettings.windowControls),
     parallelTransfers: oneOf(fields.parallelTransfers, ['auto', 'off'], defaultSettings.parallelTransfers),
@@ -164,9 +199,9 @@ export function readSettings(saved: unknown): Settings {
       network: flag(features.network, defaultSettings.features.network),
     },
     columnWidths: {
-      name: width(widths.name, COLUMN_LIMITS.name),
-      size: width(widths.size, COLUMN_LIMITS.size),
-      modified: width(widths.modified, COLUMN_LIMITS.modified),
+      // Older versions saved a single flat pair shared by the two panes.
+      left: readWidths(isFields(widths.left) ? widths.left : widths),
+      right: readWidths(isFields(widths.right) ? widths.right : widths),
     },
   };
 }

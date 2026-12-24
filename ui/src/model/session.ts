@@ -27,6 +27,7 @@ export interface PaneSession {
 export type PaneArrangement = 'side-by-side' | 'stacked';
 
 export interface LayoutSession {
+  readonly collapsedSections: readonly string[];
   readonly sidebarVisible: boolean;
   readonly sidebarWidth: number;
   readonly previewVisible: boolean;
@@ -39,6 +40,7 @@ export interface LayoutSession {
 }
 
 export interface Workspace {
+  readonly collapsedSections: readonly string[];
   readonly id: string;
   readonly name: string;
   readonly panes: readonly PaneSession[];
@@ -57,6 +59,8 @@ export interface Session {
   readonly layout: LayoutSession;
   readonly workspaces: readonly Workspace[];
   readonly activeWorkspace: string | null;
+  /** Remains selected for the sidebar even after the tabs change. */
+  readonly lastWorkspace: string | null;
 }
 
 /** The most tabs a pane keeps, the most workspaces, and the longest workspace name. */
@@ -80,6 +84,7 @@ export const LAYOUT_LIMITS = {
 } as const;
 
 export const defaultLayout: LayoutSession = {
+  collapsedSections: [],
   sidebarVisible: true,
   sidebarWidth: LAYOUT_LIMITS.sidebarWidth.initial,
   previewVisible: true,
@@ -103,6 +108,7 @@ export function defaultSession(home: string): Session {
     layout: defaultLayout,
     workspaces: [],
     activeWorkspace: null,
+    lastWorkspace: null,
   };
 }
 
@@ -123,6 +129,7 @@ export function readSession(saved: unknown, home: string): Session {
     layout,
     workspaces,
     activeWorkspace: readActiveWorkspace(fields.activeWorkspace, workspaces),
+    lastWorkspace: readActiveWorkspace(fields.lastWorkspace ?? fields.activeWorkspace, workspaces),
   };
 }
 
@@ -256,10 +263,15 @@ function readActivePane(value: unknown, count: number): number {
   return Number.isInteger(value) && (value as number) >= 0 && (value as number) < count ? (value as number) : 0;
 }
 
+function readSections(value: unknown): string[] {
+  return [...new Set(listOf(value).filter((id): id is string => typeof id === 'string' && id !== ''))];
+}
+
 /** The layout of a session with `paneCount` panes; at most that many are shown. */
 function readLayout(value: unknown, paneCount: number): LayoutSession {
   const fields = asFields(value);
   return {
+    collapsedSections: readSections(fields.collapsedSections),
     sidebarVisible: typeof fields.sidebarVisible === 'boolean' ? fields.sidebarVisible : defaultLayout.sidebarVisible,
     sidebarWidth: within(fields.sidebarWidth, LAYOUT_LIMITS.sidebarWidth),
     previewVisible: typeof fields.previewVisible === 'boolean' ? fields.previewVisible : defaultLayout.previewVisible,
@@ -298,6 +310,7 @@ function readWorkspace(value: unknown, position: number, home: string): Workspac
   const panes = readPanes(fields.panes, home);
   const createdAt = readTimestamp(fields.createdAt, 0);
   return {
+    collapsedSections: readSections(fields.collapsedSections),
     id: typeof fields.id === 'string' && fields.id !== '' ? fields.id : `workspace-${position + 1}`,
     name,
     panes,

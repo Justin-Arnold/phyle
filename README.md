@@ -46,7 +46,7 @@ npm ci
 npm run tauri dev
 ```
 
-Without Nix you need Node 22, Rust 1.85+, and the WebKitGTK 4.1 and GTK 3
+Without Nix you need Node 22, Rust 1.95+, and the WebKitGTK 4.1 and GTK 3
 development packages.
 
 ## Checks
@@ -59,6 +59,22 @@ cd src-tauri && cargo fmt --check && cargo clippy -- -D warnings && cargo test -
 nix flake check
 ```
 
+## Database changes
+
+The SQLite schema version is independent of the app version. V1 through V3 are
+upgrade-only. V3 is the oldest rollback target. For each later version, add
+matching `NNN_name.up.sql` and `NNN_name.down.sql` files in
+[`src-tauri/src/db/migrations`](src-tauri/src/db/migrations). Register both with
+`include_str!` in `PAIRS` in [migrate.rs](src-tauri/src/db/migrate.rs).
+Leave transactions and `user_version` to the runner. Never edit a shipped step.
+
+If the down step can discard data, supply a `losses` function that checks the
+copy before that step and explains any loss. Add a test with affected rows.
+Keep the two paths in sync by running `npm run db:generate` in the development
+shell and committing [schema.sql](src-tauri/src/db/schema.sql) with the pair.
+The Rust tests check registration, replay the upgrades and compare the result
+with a fresh installation. They also check every supported rollback target.
+
 ## Where it keeps things
 
 - Settings, favorites, tags and saved connections: an SQLite database in
@@ -68,4 +84,13 @@ nix flake check
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Copyright © 2026 Justin Arnold.
+
+Phyle is free and open source under the [GNU General Public License, version 3 only](LICENSE)
+(`GPL-3.0-only`). You can use, modify and share Phyle, including commercially.
+If you distribute a modified version, keep the copyright and license notices,
+identify your changes and their dates, and license the fork under GPLv3.
+When distributing binaries, make the corresponding source available to
+recipients under the terms of the GPL. Private changes can stay private.
+
+See [NOTICE](NOTICE) for attribution and license notices.

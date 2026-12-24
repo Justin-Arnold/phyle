@@ -3,6 +3,8 @@ title: Transfers, compare and tools
 description: The transfer queue, compare and sync, archives, previews, search, tags, tools and settings.
 ---
 
+import PreviewTag from '../../../components/PreviewTag.astro';
+
 Everything Phyle does with files once you've found them.
 
 ## Copying and moving
@@ -43,7 +45,7 @@ There's an option to do the same for the rest, and the dialog can compare the tw
 
 Deleting moves to the Trash by default, or deletes for good if you choose. Phyle asks first unless you turn that off.
 
-Remote items have no Trash: [deleting one is permanent](/docs/remotes/#deleting-is-permanent).
+Remote items have no Trash: [deleting one is permanent](../remotes/#deleting-is-permanent).
 
 There's no Trash browser in Phyle yet; the system Trash is used. A Trash view is planned for 0.4.
 
@@ -55,7 +57,15 @@ When access is denied on a local folder or file, Phyle offers to run that one op
 
 The Log tab lists what Phyle did: jobs, and quick actions such as renames.
 
+<PreviewTag version="0.2.0" />
+
+Open the preview panel with <kbd>F3</kbd>, select **Log** and choose **Clear Log** beside the tabs. This immediately clears saved history, including older entries beyond the 120 shown. Your files and [Undo history](#undo) stay untouched.
+
+Phyle keeps active jobs, interrupted jobs you haven’t dismissed, failures you can retry and cancelled jobs that still need cleanup. The same protections apply when Phyle automatically removes old entries. If there’s nothing to clear, the button is disabled.
+
 ## Compare and sync folders
+
+To navigate two folder trees together, including folders on a server, see [Browse in step](../panes-and-navigation/#browse-in-step).
 
 <kbd>F9</kbd> compares two local folders, such as a project and its copy on a USB drive.
 
@@ -123,12 +133,21 @@ Custom tools work on remote files too: Phyle downloads them first and sends chan
 
 ### Open With and Edit
 
-- **Open With** lists the apps installed for a file's type, with "always use this app".
-- **Edit** (<kbd>F4</kbd>) opens the file in the default app, or in one of Phyle's editor presets, chosen in Settings › Tools.
+Right-click a file and choose **Open with** to pick an application. **Edit** (<kbd>F4</kbd>) opens the file in the default app or in one of Phyle's editor presets, chosen in Settings › Tools.
+
+<PreviewTag version="0.2.0" /> The **Open with** submenu suggests up to five apps for the file type, with your default first. Pick one to open the file once. Phyle leaves your saved choice alone.
+
+Select **Choose application…** to see every recommendation. **Show other apps** reveals the rest of your installed apps. You can also search all apps by name straight away, even when there are no recommendations.
+
+Tick **Always use this app** to save a default in Phyle. It starts ticked only when neither Phyle nor your desktop has a default. **Reset to system default** clears Phyle’s choice without opening the file or changing your desktop settings.
+
+You can open several files together if Phyle recognises them as the same format. For example, `.jpg` and `.jpeg` share a default and can open together. Select PNGs separately. If the app needs ten or more separate launches, Phyle asks before opening any files.
 
 ### A terminal here
 
 <kbd>Ctrl</kbd>+<kbd>{'`'}</kbd> opens a terminal in the folder shown. Phyle uses your terminal setting. Without one it tries `xdg-terminal-exec`, then `$TERMINAL`, then the first common terminal it finds installed.
+
+<PreviewTag version="0.2.0" /> Phyle also recognises Ptyxis, GNOME Console (`kgx`), Xfce Terminal and Tilix before falling back to xterm.
 
 ## In the desktop
 
@@ -143,16 +162,59 @@ Custom tools work on remote files too: Phyle downloads them first and sends chan
 
 | Section | What's there |
 |---|---|
-| Appearance | Theme, accent colour, and window buttons: follow the desktop, close only, close, minimize and maximize, or none; on the left or the right. |
+| Appearance | Theme, accent colour, layout and [window button style](#window-button-style). <PreviewTag version="0.2.0" /> |
 | Files | The view for new tabs, date format, hidden files, striped rows. |
 | Startup | Reopen last session's tabs. |
-| Safety | Trash or delete permanently, ask before deleting, copy several files at once. |
+| Safety | Trash or delete permanently, ask before deleting, copy several files at once, [database backups](#database-backups-and-recovery). <PreviewTag version="0.2.0" /> |
 | Tools | Editor and custom tools. |
 | Terminal | Your terminal command. |
 | Features | Network discovery, Workspaces. |
-| About | |
+| About | Installed version and the offline [changelog](#changelog). <PreviewTag version="0.2.0" /> |
 
 The light theme still shows dark. A light theme is planned for 0.3.
+
+### Changelog
+
+<PreviewTag version="0.2.0" /> Open **Settings → About** to read the [changelog](/changelog/) offline. After a major or minor upgrade, **What’s new** appears at the right end of the bottom bar. Open it to see all the changes since your previous version, or dismiss it with **×**.
+
+### Window button style
+
+<PreviewTag version="0.2.0" /> Open **Settings → Appearance → Window button style** and choose **macOS** (the default), **GNOME** or **Windows**. Each preview shows all three buttons so you can compare the styles even if you only use Close.
+
+The style changes immediately and keeps your layout. Under **Window buttons**, follow the desktop or choose which buttons to show. If you choose **Close only** or **Close, minimize and maximize**, you can also choose the left or right side of the title bar.
+
+## Database backups and recovery
+
+<PreviewTag version="0.2.0" /> Before Phyle changes the format of an existing database, it saves and verifies a backup. This covers your settings, favourites, tags, connections, session and transfer history. Back up the files you manage in Phyle separately.
+
+**Settings → Safety** lets you choose a backup folder and how many backups to keep. By default, Phyle keeps the last three in `backups/` inside [its data folder](#where-phyle-keeps-things). Phyle removes older backups after the changed database reopens successfully. Choosing a different drive leaves previous backups in place.
+
+If a chosen drive is missing during an upgrade or downgrade, reconnect it and choose **Retry**, choose **Use local backup this time**, or **Cancel** to leave the database unchanged. Ordinary launches work with the drive disconnected.
+
+### Restore a backup
+
+Quit Phyle and run `phyle db recover` to open the recovery window. If Phyle cannot open your database, choose **Open recovery…** in the error window. Pick a backup by date and version, or **Browse…** to a previous folder. Keep the original backup filename so Phyle can check its contents. Review the destination and confirm the restore.
+
+You can also restore from a terminal, even if the database is damaged.
+
+```sh
+phyle db backups
+phyle db restore
+```
+
+Enter the number or path of the backup, then type `restore` to confirm. You can give the choice directly with `phyle db restore 1` or `phyle db restore /path/to/backup.db`. Use the actual filename shown by `phyle db backups`.
+
+Phyle preserves the previous database and its SQLite journals in a private `before-restore-…` folder beside `phyle.db`. It brings a copy of the backup up to this build’s database version. Reopen Phyle when recovery finishes. Old transfers appear in [the Log](#the-log) and never resume. Passwords stay in your keyring, so some connections may need a fresh sign-in.
+
+### Returning to an earlier build
+
+Rolling back a Nix generation leaves your data folder in place. Before 1.0, automatic rollback is best effort. V3, the version that added file favourites, is the earliest target. For Stable 0.1.1, follow [Switch back to Stable](../install/#switch-back-to-stable).
+
+After an upgrade from V3 or later, Phyle prepares one separate copy on clean exit for the database version you upgraded from. It includes later changes that the earlier version can store. This copy is separate from your backup limit. Fresh installs have no rollback copy until a qualifying upgrade.
+
+When returning from V4 to V3, the copy can keep only one shortcut per path. Phyle keeps the shortcut in Favorites, or the first custom group in sidebar order if there is no favourite. The warning shows how many extra shortcuts would be lost. The files themselves stay in place.
+
+If an older build finds a matching copy, it backs up the newer database and asks before discarding any data. Cancelling keeps the newer database. If the copy is missing, stale or for another version, reopen the newer build and quit cleanly, or restore a compatible backup.
 
 ## Where Phyle keeps things
 

@@ -3,6 +3,7 @@ import { shallowRef } from 'vue';
 
 export interface Notice {
   readonly text: string;
+  readonly action?: { label: string; run: () => void };
   /** An error shows in the danger colour, and stays longer. */
   readonly tone: 'info' | 'error';
 }
@@ -15,18 +16,23 @@ export const useNotices = defineStore('notices', () => {
   const current = shallowRef<Notice | null>(null);
   let timer: ReturnType<typeof setTimeout> | null = null;
 
-  function show(text: string, tone: Notice['tone'] = 'info'): void {
+  function pause(): void {
     if (timer !== null) {
       clearTimeout(timer);
+      timer = null;
     }
-    current.value = { text, tone };
-    timer = setTimeout(
-      () => {
-        timer = null;
-        current.value = null;
-      },
-      tone === 'error' ? ERROR_MS : INFO_MS,
-    );
+  }
+
+  function resume(): void {
+    pause();
+    if (current.value) {
+      timer = setTimeout(clear, current.value.tone === 'error' ? ERROR_MS : INFO_MS);
+    }
+  }
+
+  function show(text: string, tone: Notice['tone'] = 'info', action?: Notice['action']): void {
+    current.value = { text, tone, action };
+    resume();
   }
 
   /** Shows why something failed: "Couldn't rename: …". */
@@ -36,12 +42,9 @@ export const useNotices = defineStore('notices', () => {
   }
 
   function clear(): void {
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
+    pause();
     current.value = null;
   }
 
-  return { current, show, failed, clear };
+  return { current, show, failed, clear, pause, resume };
 });

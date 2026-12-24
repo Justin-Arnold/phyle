@@ -267,12 +267,17 @@ describe('list view', () => {
     await expect.poll(() => button('▲ Size')).not.toBeNull();
 
     const handle = document.querySelector<HTMLElement>('[role=separator][aria-label="Size column width"]');
-    const before = useSettings().settings.columnWidths.size;
+    const before = useSettings().settings.columnWidths.left.size;
     handle?.focus();
     await userEvent.keyboard('{ArrowLeft}');
-    expect(useSettings().settings.columnWidths.size).toBe(before + 12);
+    expect(useSettings().settings.columnWidths.left.size).toBe(before + 12);
+    await userEvent.keyboard('{Home}');
+    expect(useSettings().settings.columnWidths.left.size).toBe(72);
+    await userEvent.keyboard('{End}');
+    expect(useSettings().settings.columnWidths.left.size).toBe(180);
+    expect(useSettings().settings.columnWidths.right.size).toBe(88);
     await userEvent.keyboard('{Enter}');
-    expect(useSettings().settings.columnWidths.size).toBe(88);
+    expect(useSettings().settings.columnWidths.left.size).toBe(88);
   });
 
   it('opens the parent folder from the ".." row', async () => {

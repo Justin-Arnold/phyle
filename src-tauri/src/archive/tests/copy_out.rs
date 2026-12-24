@@ -231,9 +231,14 @@ fn materialize_copies_one_entry_into_a_fresh_temp_folder() {
         assert_eq!(copy.file_name(), Some(OsStr::new("report.txt")));
         let parent = copy.parent().expect("materialized parent");
         let own = parent.parent().expect("this Phyle's folder");
+        assert!(own.parent().unwrap().ends_with("phyle-archive-open"));
         assert_eq!(
-            own.parent(),
-            Some(std::env::temp_dir().join("phyle-archive-open").as_path())
+            fs::metadata(parent).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            fs::metadata(copy).unwrap().permissions().mode() & 0o777,
+            0o600
         );
         let own_name = own.file_name().unwrap().to_string_lossy().into_owned();
         let (pid, start) = own_name.split_once('-').expect("named pid-start");

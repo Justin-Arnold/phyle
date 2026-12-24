@@ -153,7 +153,11 @@ fn a_row_another_version_wrote_never_resumes() {
 /// A store in its own folder, and a journal writing to it.
 fn journal_in(scratch: &Scratch) -> (Db, DbJournal) {
     let store = Db::open_scratch(scratch.join("phyle.db")).expect("open the store");
-    let journal = DbJournal::start(store.journal_writer().expect("open the writer"), || {});
+    let journal = DbJournal::start(
+        store.journal_writer().expect("open the writer"),
+        || {},
+        || {},
+    );
     (store, journal)
 }
 
@@ -172,13 +176,65 @@ fn a_row_written_is_in_the_store_when_the_write_returns() {
 
     assert!(journal.write(Note::Begin(copy_row("copy-1", "remote://srv/a?token=1"))));
 
-    let log = store.journal_summaries(5).expect("list");
+    let log = store.journal_list(5).expect("list").entries;
     assert_eq!(log[0].id, "copy-1");
     assert_eq!(log[0].status, "queued");
 }
 
 #[test]
-fn notes_are_written_by_a_flush_and_a_finished_job_keeps_its_last_progress() {
+fn clearing_sees_earlier_completions_and_keeps_a_requeued_job_until_it_finishes() {
+    let scratch = Scratch::new("journal-order");
+    let (store, journal) = journal_in(&scratch);
+    let retry = copy_row("retry", "/a");
+    let items = retry.items.clone();
+    assert!(journal.write(Note::Begin(retry)));
+    assert!(journal.write(Note::Begin(copy_row("done", "/b"))));
+    let complete = |id: &str| Note::Status {
+        id: id.into(),
+        status: JobStatus::Completed,
+        error: None,
+        follow_up: JobFollowUp::None,
+    };
+
+    journal.note(Note::Status {
+        id: "retry".into(),
+        status: JobStatus::Failed,
+        error: Some("Access denied".into()),
+        follow_up: JobFollowUp::Retry,
+    });
+    journal.note(Note::Requeued {
+        id: "retry".into(),
+        items,
+    });
+    journal.note(complete("done"));
+    assert!(journal.flush());
+    let page = store.journal_clear(120).unwrap();
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(page.entries[0].id, "retry");
+    assert_eq!(page.entries[0].status, "queued");
+    assert!(!page.can_clear);
+
+    journal.note(complete("retry"));
+    assert!(journal.flush());
+    assert!(store.journal_list(120).unwrap().can_clear);
+    assert!(store.journal_clear(120).unwrap().entries.is_empty());
+    assert!(journal.finish(Duration::from_secs(5)));
+}
+
+#[test]
+fn shutdown_reports_a_failed_journal_write() {
+    let scratch = Scratch::new("journal-failed");
+    let (_store, journal) = journal_in(&scratch);
+    rusqlite::Connection::open(scratch.join("phyle.db"))
+        .unwrap()
+        .execute_batch("DROP TABLE journal_items;")
+        .unwrap();
+    assert!(!journal.write(Note::Begin(copy_row("copy-1", "/a"))));
+    assert!(!journal.finish(Duration::from_secs(5)));
+}
+
+#[test]
+fn shutdown_writes_notes_and_a_finished_job_keeps_its_last_progress() {
     let scratch = Scratch::new("journal-notes");
     let (store, journal) = journal_in(&scratch);
     assert!(journal.write(Note::Begin(copy_row("copy-1", "/a"))));
@@ -187,6 +243,7 @@ fn notes_are_written_by_a_flush_and_a_finished_job_keeps_its_last_progress() {
         id: "copy-1".into(),
         status: JobStatus::Running,
         error: None,
+        follow_up: JobFollowUp::None,
     });
     for done in 1..=50_u64 {
         journal.note(Note::Progress {
@@ -198,10 +255,11 @@ fn notes_are_written_by_a_flush_and_a_finished_job_keeps_its_last_progress() {
         id: "copy-1".into(),
         status: JobStatus::Completed,
         error: None,
+        follow_up: JobFollowUp::None,
     });
-    journal.flush(Duration::from_secs(5));
+    assert!(journal.finish(Duration::from_secs(5)));
 
-    let entry = &store.journal_summaries(1).expect("list")[0];
+    let entry = &store.journal_list(1).expect("list").entries[0];
     assert_eq!(entry.status, "completed");
     assert_eq!(entry.progress["processedBytes"], 50);
     assert!(entry.finished_at.is_some());
@@ -217,11 +275,12 @@ fn a_note_that_cant_wait_is_written_within_a_moment_without_a_flush() {
         id: "copy-1".into(),
         status: JobStatus::Paused,
         error: None,
+        follow_up: JobFollowUp::None,
     });
 
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
-        if store.journal_summaries(1).expect("list")[0].status == "paused" {
+        if store.journal_list(1).expect("list").entries[0].status == "paused" {
             break;
         }
         assert!(std::time::Instant::now() < deadline, "never written");

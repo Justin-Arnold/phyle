@@ -18,6 +18,14 @@ use crate::db::query::{Context, Sql};
 use crate::db::{configure, tags, Db};
 use crate::error::{Error, ErrorKind, Result};
 
+/// What the queue still needs after a failure or cancellation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobFollowUp {
+    None,
+    Retry,
+    Cleanup,
+}
+
 /// A job as it's first written, before it can start.
 #[derive(Debug, Clone, PartialEq)]
 pub struct JobRow {
@@ -188,16 +196,20 @@ impl Batch<'_> {
                     ],
                 )
                 .ctx(WRITING)?;
-            insert_items(self.conn, &job.id, &job.items)?;
-            prune(self.conn)
+            insert_items(self.conn, &job.id, &job.items)
         })())
     }
 
-    /// Sets a job's status, with its error when it failed. A finished job
-    /// gets its finish time and loses its items, but for an interrupted
-    /// one, which may resume; one queued again, as a retry is, loses its
-    /// finish time.
-    pub fn set_status(&self, id: &str, status: &str, error: Option<&str>, at: i64) -> Result<()> {
+    /// A retry needs the job ID. Resuming and cleaning up also need the items.
+    /// Requeueing resets both the finish time and the dismissal marker.
+    pub fn set_status(
+        &self,
+        id: &str,
+        status: &str,
+        error: Option<&str>,
+        follow_up: JobFollowUp,
+        at: i64,
+    ) -> Result<()> {
         let parsed = Status::parse(status).ok_or_else(|| {
             Error::new(
                 ErrorKind::InvalidInput,
@@ -212,13 +224,24 @@ impl Batch<'_> {
                      SET status = ?2,
                          error = ?3,
                          updated_at = MAX(updated_at, ?4),
-                         finished_at = CASE WHEN ?5 THEN MAX(updated_at, ?4) END
+                         finished_at = CASE WHEN ?5 THEN MAX(updated_at, ?4) END,
+                         dismissed_at = CASE WHEN ?2 = 'failed' AND NOT ?6 THEN ?4 END
                      WHERE id = ?1",
-                    params![id, status, error, at, finished],
+                    params![
+                        id,
+                        status,
+                        error,
+                        at,
+                        finished,
+                        follow_up == JobFollowUp::Retry
+                    ],
                 )
                 .ctx(WRITING)?;
-            if finished && parsed != Status::Interrupted {
+            if finished && parsed != Status::Interrupted && follow_up != JobFollowUp::Cleanup {
                 forget_items(self.conn, id)?;
+                if follow_up == JobFollowUp::None {
+                    prune(self.conn)?;
+                }
             }
             Ok(())
         })())
@@ -297,16 +320,22 @@ impl Batch<'_> {
         self.done(insert_items(self.conn, id, items))
     }
 
-    /// Marks a finished job dismissed, and forgets its items.
+    /// A dismissal releases an interruption or a retry. A cancellation's
+    /// items belong to the cleanup task even after the job leaves Work.
     pub fn dismiss(&self, id: &str, at: i64) -> Result<()> {
         self.done((|| {
-            self.conn
+            let changed = self.conn
                 .execute(
-                    "UPDATE journal SET dismissed_at = ?2 WHERE id = ?1",
+                    "UPDATE journal SET dismissed_at = ?2
+                     WHERE id = ?1 AND status IN ('interrupted', 'failed') AND dismissed_at IS NULL",
                     params![id, at],
                 )
                 .ctx(WRITING)?;
-            forget_items(self.conn, id)
+            if changed > 0 {
+                forget_items(self.conn, id)?;
+                prune(self.conn)?;
+            }
+            Ok(())
         })())
     }
 
@@ -322,7 +351,7 @@ impl Batch<'_> {
 
     /// Forgets a job's items, once nothing needs them.
     pub fn forget_items(&self, id: &str) -> Result<()> {
-        self.done(forget_items(self.conn, id))
+        self.done(forget_items(self.conn, id).and_then(|()| prune(self.conn)))
     }
 
     /// Moves the tag of each item that moved, from its old path to its new

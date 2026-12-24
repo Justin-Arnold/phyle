@@ -14,17 +14,21 @@ import type { Entry } from '@/model/entry';
 import type { SortKey } from '@/model/sorting';
 import { chordFromEvent, resolve } from '@/model/keymap';
 import { clickRow, moveCursor, type ClickOptions } from '@/model/selection';
+import { isHistoryButton } from '@/interaction/history';
+import { fitColumns } from '@/model/settings';
 import { isTypeAheadKey } from '@/model/typeAhead';
 import { gridLayout, gridScrollToReveal, gridWindow, listWindow, scrollToReveal } from '@/model/virtualWindow';
 import { parentOf } from '@/model/paths';
 import { SYNTHETIC_ROOT } from '@/sources';
 import { useNotices } from '@/stores/notices';
-import { useLaunching } from '@/stores/launching';
-import { useLibrary } from '@/stores/library';
+import { type OpenWithPick, useLaunching } from '@/stores/launching';
+import type { FavoriteChange } from '@/api/bindings';
+import { useLibrary, type ListedItem } from '@/stores/library';
 import { useArchives } from '@/stores/archives';
 import { useBatchRename } from '@/stores/batchRename';
 import { usePermissions } from '@/stores/permissions';
 import { useLayout } from '@/stores/layout';
+import { creationKinds } from '@/stores/creation';
 import { useOperations } from '@/stores/operations';
 import { useQuickLook } from '@/stores/quickLook';
 import { useTransfers } from '@/stores/transfers';
@@ -62,6 +66,7 @@ const scrollTop = ref(0);
 const viewportHeight = ref(0);
 const viewportWidth = ref(0);
 const settings = useSettings();
+const widths = computed(() => fitColumns(viewportWidth.value, settings.settings.columnWidths[props.paneId]));
 
 const isGrid = computed(() => pane.view === 'grid');
 const isColumns = computed(() => pane.view === 'columns');
@@ -309,7 +314,7 @@ const commandContext: PaneCommandContext = {
       void navigator.clipboard?.writeText(text).catch(() => {});
     }
   },
-  openWith: () => focusedEntry(launching.openWith),
+  openWith: () => void launching.openWith(selectedEntries.value),
   edit: () => focusedEntry(launching.edit),
   reveal: () => focusedEntry(launching.reveal),
   openEntry,
@@ -397,6 +402,9 @@ let press: Press | null = null;
 const onDisclosure = (target: EventTarget | null) => target instanceof Element && target.closest('[data-disclosure]') !== null;
 
 function onPointerDown(event: PointerEvent): void {
+  if (isHistoryButton(event)) {
+    return;
+  }
   workspace.activate(props.paneId);
   scroller.value?.focus({ preventScroll: true });
   const index = rowIndexAt(event.target);
@@ -491,9 +499,7 @@ function onPointerMove(event: PointerEvent): void {
     dragOutOfWindow(paths);
     return;
   }
-  // Folders dropped on a favourites group are added to it.
-  const folders = new Set(pane.visible.filter((entry) => entry.kind === 'directory').map((entry) => entry.path));
-  const group = paths.every((path) => folders.has(path)) ? groupTargetAt(event.clientX, event.clientY) : null;
+  const group = groupTargetAt(event.clientX, event.clientY);
   const target = group ? null : dropTargetAt(event.clientX, event.clientY, paths, folderOf);
   activeDrag.value = {
     paths,
@@ -516,7 +522,12 @@ function onPointerUp(event: PointerEvent): void {
   if (drag) {
     // A drop happens only on a release over a folder that takes it.
     if (drag.group) {
-      void library.addFavorites(drag.paths, drag.group.id);
+      const items = selectedEntries.value;
+      if (items.length === drag.paths.length && items.every((entry, index) => entry.path === drag.paths[index])) {
+        void library.dropFavorites(items, drag.group.id, drag.group.index);
+      } else {
+        notices.show('The selection changed. Drag the items again.', 'error');
+      }
     } else if (drag.target) {
       void transfers.drop(drag.paths, drag.target.folder, modifiersOf(event), pane.visible);
     } else {
@@ -544,18 +555,58 @@ function onDoubleClick(event: MouseEvent): void {
 }
 
 /** Which menu a right click opens: an item's, or the folder's for its empty space. */
-const menuKind = ref<'entry' | 'background'>('entry');
+const menuKind = ref<'entry' | 'background' | 'column'>('entry');
+// Capture the row itself. Focus can be elsewhere by the time the menu closes.
+const menuFolder = ref<string | null>(null);
+const newItems = computed(() => menuFolder.value ? creationKinds(menuFolder.value) : []);
 /** The command picked in the menu, run once the menu has closed. */
-let afterMenu: string | null = null;
+const shortcutEntries = computed<readonly ListedItem[]>(() => menuKind.value === 'entry'
+  ? selectedEntries.value
+  : [{ path: menuFolder.value ?? pane.location, kind: 'directory' }]);
+const favoriteChange = computed(() => library.menuChange(shortcutEntries.value, workspace.home));
+let afterMenu: string | FavoriteChange | (() => Promise<void>) | null = null;
+
+function pickApp(pick: OpenWithPick): void {
+  const entries = selectedEntries.value;
+  afterMenu = () => launching.openWith(entries, { pick });
+}
+
+function pickCommand(id: string): void {
+  if (id.startsWith('add-to:')) {
+    const items = shortcutEntries.value;
+    afterMenu = async () => {
+      const group = id.slice('add-to:'.length) || await library.addGroup();
+      if (group) {
+        await library.dropFavorites(items, group);
+      }
+    };
+    return;
+  }
+  afterMenu = id === 'favorite' ? favoriteChange.value : id;
+}
 
 function onContextMenu(event: MouseEvent): void {
-  // The child columns of column view have no menu of their own yet.
-  if (event.target instanceof Element && event.target.closest('[data-child-columns]')) {
-    event.preventDefault();
-    event.stopPropagation();
+  const target = event.target instanceof Element ? event.target : null;
+  const folder = target?.closest<HTMLElement>('[data-folder]')?.dataset.path;
+  menuFolder.value = null;
+  if (target?.closest('[data-child-columns]')) {
+    // Child columns have independent selections and no pane commands.
+    const multiple = target.closest('[data-multiple] [aria-selected=true]');
+    if (!folder || multiple || !creationKinds(folder).length) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    menuKind.value = 'column';
+    menuFolder.value = folder;
     return;
   }
   menuKind.value = rowIndexAt(event.target) === null ? 'background' : 'entry';
+  if (menuKind.value === 'background') {
+    menuFolder.value = pane.location;
+  } else if (folder && pane.selectedPaths.length <= 1) {
+    menuFolder.value = folder;
+  }
 }
 
 // The menu holds focus while it's open, so focus returns to the list, and the
@@ -563,9 +614,22 @@ function onContextMenu(event: MouseEvent): void {
 function onMenuCloseAutoFocus(event: Event): void {
   event.preventDefault();
   const id = afterMenu;
+  const folder = menuKind.value === 'background' ? null : menuFolder.value;
   afterMenu = null;
   requestAnimationFrame(() => {
     scroller.value?.focus({ preventScroll: true });
+    if (typeof id === 'function') {
+      void id();
+      return;
+    }
+    if (id && typeof id !== 'string') {
+      void library.changeFavorites(id);
+      return;
+    }
+    if (folder && (id === 'entry.new-folder' || id === 'entry.new-file')) {
+      void operations.create(pane, id === 'entry.new-folder' ? 'folder' : 'file', { folder });
+      return;
+    }
     if (id?.startsWith('tool:')) {
       const tool = settings.settings.customTools.find((each) => each.id === id.slice('tool:'.length));
       if (tool) {
@@ -621,13 +685,16 @@ onBeforeUnmount(() => {
       as="div"
       class="relative flex min-h-0 flex-1 flex-col"
       :style="{
-        '--col-size': `${settings.settings.columnWidths.size}px`,
-        '--col-modified': `${settings.settings.columnWidths.modified}px`,
+        '--col-size': `${widths.size}px`,
+        '--col-modified': `${widths.modified}px`,
       }"
       @contextmenu.capture="onContextMenu"
     >
       <ListHeader
         v-if="pane.view === 'list'"
+        :pane-id="paneId"
+        :widths="widths"
+        :style="{ width: `${viewportWidth}px` }"
         :sort-key="pane.sortKey"
         :sort-direction="pane.sortDirection"
         @sort="(key: SortKey) => pane.setSort(key)"
@@ -716,6 +783,7 @@ onBeforeUnmount(() => {
                 :active="isActive"
                 :striped="row.striped"
                 :compact="isColumns"
+                :widths="widths"
                 :outline="pane.view === 'list'"
                 :level="row.level"
                 :expanded="row.expanded"
@@ -786,9 +854,13 @@ onBeforeUnmount(() => {
     </ContextMenuTrigger>
     <FileMenu
       :kind="menuKind"
+      :new-items="newItems"
       :entry="menuKind === 'entry' ? pane.focused : null"
       :entries="menuKind === 'entry' ? selectedEntries : []"
-      @run="(id: string) => (afterMenu = id)"
+      :favorite-action="favoriteChange?.action"
+      :shortcut-paths="shortcutEntries.map((each) => each.path)"
+      @run="pickCommand"
+      @open-with="pickApp"
       @close-auto-focus="onMenuCloseAutoFocus"
     />
   </ContextMenuRoot>

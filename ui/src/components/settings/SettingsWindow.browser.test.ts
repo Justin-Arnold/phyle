@@ -17,9 +17,22 @@ const dialog = () => page.getByRole('dialog', { name: 'Settings' });
 
 beforeEach(() => {
   calls = [];
-  // Only the app's name and version are asked for; saving the settings succeeds quietly.
-  mockIPC((cmd) => {
+  let saved: unknown = null;
+  let backups = { folder: null as string | null, keep: 3, localFolder: '/private/backups' };
+  mockIPC((cmd, payload) => {
     calls.push(cmd);
+    if (cmd === 'backup_settings') return backups;
+    if (cmd === 'backup_folder_choose') return '/mnt/drive';
+    if (cmd === 'backup_settings_save') {
+      backups = { ...backups, ...payload };
+      return backups;
+    }
+    if (cmd === 'prefs_save' && payload && 'value' in payload) {
+      saved = payload.value;
+    }
+    if (cmd === 'prefs_load') {
+      return saved;
+    }
     if (cmd === 'plugin:app|name') {
       return 'Phyle';
     }
@@ -59,6 +72,53 @@ describe('the settings window', () => {
     await expect.element(dialog()).not.toBeInTheDocument();
   });
 
+  it('changes the backup destination and retention independently of the database', async () => {
+    useSettingsWindow().open('safety');
+    await expect.element(page.getByText('/private/backups')).toBeVisible();
+    await page.getByRole('button', { name: 'Database backup folder' }).click();
+    await expect.element(page.getByText('/mnt/drive')).toBeVisible();
+    const limit = page.getByRole('combobox', { name: 'Migration backups to keep' });
+    await expect.poll(() => limit.element().textContent).toContain('Last 3');
+    await limit.click();
+    await page.getByRole('option', { name: 'Keep all' }).click();
+    await page.getByRole('button', { name: 'Use default' }).click();
+    await expect.element(page.getByText('/private/backups')).toBeVisible();
+    await expect.poll(() => limit.element().textContent).toContain('Keep all');
+    expect(calls.filter((cmd) => cmd === 'backup_settings_save')).toHaveLength(3);
+  });
+
+  it('keeps all three previews static and saves the style selected by click or keyboard', async () => {
+    useSettings().update({ windowButtons: 'none', windowControls: 'right' });
+    useSettingsWindow().open();
+    const styles = page.getByRole('radiogroup', { name: 'Window button style' });
+    const mac = styles.getByRole('radio', { name: 'macOS' });
+    const gnome = styles.getByRole('radio', { name: 'GNOME' });
+    const windows = styles.getByRole('radio', { name: 'Windows' });
+    await expect.element(mac).toHaveAttribute('aria-checked', 'true');
+    for (const option of [mac, gnome, windows]) {
+      expect(option.element().querySelectorAll('svg')).toHaveLength(3);
+      expect(option.element().querySelector('button')).toBeNull();
+    }
+    await userEvent.hover(mac);
+    expect(getComputedStyle(mac.element().querySelector('svg')!).opacity).toBe('0');
+
+    // Click the sample Close symbol itself. It selects a style without calling the window.
+    await userEvent.click(page.elementLocator(windows.element().querySelectorAll('svg')[2]!));
+    await expect.element(windows).toHaveAttribute('aria-checked', 'true');
+    expect(current().windowButtonStyle).toBe('windows');
+    expect(calls.some((cmd) => cmd.startsWith('plugin:window|'))).toBe(false);
+    windows.element().focus();
+    await userEvent.keyboard('{ArrowLeft}');
+    await expect.element(gnome).toHaveAttribute('aria-checked', 'true');
+    expect(current()).toMatchObject({ windowButtonStyle: 'gnome', windowButtons: 'none', windowControls: 'right' });
+
+    const reopened = useSettings(createPinia());
+    await expect.poll(async () => {
+      await reopened.load();
+      return reopened.settings.windowButtonStyle;
+    }).toBe('gnome');
+  });
+
   it('changes settings in each section, and saves them', async () => {
     useSettingsWindow().open();
     await page.getByRole('radio', { name: 'Light' }).click();
@@ -79,6 +139,11 @@ describe('the settings window', () => {
     await page.getByRole('tab', { name: 'Files' }).click();
     await page.getByRole('switch', { name: 'Show hidden files' }).click();
     expect(current().showHidden).toBe(true);
+    await page.getByRole('radio', { name: 'Open in default application' }).click();
+    expect(current().favoriteFileAction).toBe('open');
+    await page.getByRole('switch', { name: 'Show “File” label on favourites' }).click();
+    expect(current().showFavoriteFileLabel).toBe(false);
+    expect(current().favoriteFileAction).toBe('open');
     const iso = page.getByRole('radio', { name: /^ISO/ });
     await expect.element(iso).toMatchTextContent(formatModified(Math.floor(Date.now() / 1000), 'iso').slice(0, 10));
     await iso.click();

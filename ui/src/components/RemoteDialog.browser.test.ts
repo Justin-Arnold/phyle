@@ -20,6 +20,7 @@ const CAPS: RemoteCaps = {
   canRead: true,
   canWrite: true,
   canCreateFolders: true,
+  rootListsShares: false,
   canRename: true,
   canDelete: true,
   canRecursiveDelete: true,

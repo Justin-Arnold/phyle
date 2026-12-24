@@ -4,7 +4,7 @@ use tauri::{AppHandle, State};
 
 use crate::db::Db;
 use crate::error::Result;
-use crate::launch::{open, terminal, tools, AppChoices, EditSync};
+use crate::launch::{icons, open, terminal, tools, AppChoices, EditSync};
 use crate::remote::Remotes;
 
 #[tauri::command]
@@ -21,22 +21,32 @@ pub async fn launch_default(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn launch_choices(path: String, store: State<'_, Db>) -> Result<AppChoices> {
-    open::choices(&store, path).await
+pub async fn launch_choices(paths: Vec<String>, store: State<'_, Db>) -> Result<AppChoices> {
+    open::choices(&store, paths).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn launch_icon(app: AppHandle, app_id: String) -> Result<Option<String>> {
+    Ok(icons::for_app(app, app_id).await)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn launch_reset_default(key: String, store: State<'_, Db>) -> Result<()> {
+    store.clear_default_app(&key)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn launch_with(
     app: AppHandle,
-    path: String,
-    app_id: String,
-    remember: bool,
+    request: open::LaunchRequest,
     store: State<'_, Db>,
     remotes: State<'_, Remotes>,
     edit_sync: State<'_, EditSync>,
-) -> Result<()> {
-    open::with_app(app, &store, &remotes, &edit_sync, path, app_id, remember).await
+) -> Result<Option<open::LaunchConfirmation>> {
+    open::with_app(app, &store, &remotes, &edit_sync, request).await
 }
 
 #[tauri::command]

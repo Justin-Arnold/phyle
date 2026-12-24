@@ -173,6 +173,15 @@ export function nameOf(path: string): string {
   }
 }
 
+/** The initial and reset label of a shortcut, without opening its target. */
+export function shortcutName(path: string, home: string): string {
+  const location = fullLocation(path, home);
+  if (path === '~' || (location !== ROOT && home && location === home)) {
+    return HOME_LABEL;
+  }
+  return nameOf(location) || path;
+}
+
 /**
  * True when `path` is `folder` or lies somewhere inside it, comparing whole
  * names, so `/a/bc` is not inside `/a/b`. An archive entry lies inside every
@@ -358,18 +367,17 @@ function parseRemote(rest: string): Location | null {
   return { kind: 'remote', remoteId, path: trimRemotePath(path) };
 }
 
-/** Trims whitespace, then leading and trailing slashes, as the backend does. */
+/** Trim only slashes, as RemoteRef does. Spaces can be part of the filename. */
 function trimRemotePath(path: string): string {
-  const trimmed = path.trim();
   let start = 0;
-  let end = trimmed.length;
-  while (start < end && trimmed[start] === '/') {
+  let end = path.length;
+  while (start < end && path[start] === '/') {
     start += 1;
   }
-  while (end > start && trimmed[end - 1] === '/') {
+  while (end > start && path[end - 1] === '/') {
     end -= 1;
   }
-  return trimmed.slice(start, end);
+  return path.slice(start, end);
 }
 
 /** Escapes every UTF-8 byte except `A–Z a–z 0–9 - _ . ~ /` as `%XX`. */
@@ -422,6 +430,27 @@ function isHexDigit(code: number): boolean {
 /** True for a single name that can sit inside a folder. */
 function isPlainName(name: string): boolean {
   return name !== '' && name !== '.' && name !== '..' && !name.includes('/') && !name.includes('\0');
+}
+
+/** The same relative folder under a second root. Archive contents never follow. */
+export function matchingFolder(path: string, from: string, to: string): string | null {
+  const source = parseLocation(path);
+  const root = parseLocation(from);
+  const target = parseLocation(to);
+  if (!source || !root || !target || source.kind === 'archive' || root.kind === 'archive' || target.kind === 'archive'
+    || !isSameOrInside(path, from)) {
+    return null;
+  }
+  const relative = source.path.slice(root.path.length).replace(/^\//, '');
+  if (!relative) {
+    return formatLocation(target);
+  }
+  // Remote paths are less restrictive than local ones. Never let a remote
+  // component such as ".." climb out of the other pane's root.
+  if (!relative.split('/').every(isPlainName)) {
+    return null;
+  }
+  return formatLocation({ ...target, path: `${target.path}/${relative}` });
 }
 
 /** The last non-empty `/`-separated part of a path. */

@@ -33,6 +33,7 @@ import WorkspaceMenu from './WorkspaceMenu.vue';
 const windowButtons = useWindowButtons();
 const layout = useLayout();
 const settings = useSettings();
+const buttonStyle = computed(() => settings.settings.windowButtonStyle);
 const desktop = inDesktopApp();
 const drag = windowDragHandlers();
 const maximized = ref(false);
@@ -80,7 +81,8 @@ onBeforeUnmount(() => stopWatching?.());
   <TooltipProvider :delay-duration="TOOLTIP_DELAY_MS">
     <!-- Dragging the bar's own space moves the window, and a double click maximizes it. -->
     <header
-      class="flex h-11 shrink-0 items-center bg-surface pr-2 select-none"
+      class="flex h-11 shrink-0 items-center bg-surface select-none"
+      :class="{ 'pr-2': buttonStyle !== 'windows' || !buttonsRight.length }"
       @pointerdown="drag.onPointerdown"
       @pointermove="drag.onPointermove"
       @pointerup="drag.onPointerup"
@@ -89,21 +91,22 @@ onBeforeUnmount(() => stopWatching?.());
     >
       <!--
         The left part: the window's buttons and what acts on the whole window.
-        With the sidebar open it sits above the sidebar, so the pane's
-        controls start where the panes do.
+        The pane's controls start at the sidebar edge, even in compact mode.
       -->
       <div
-        class="flex shrink-0 items-center self-stretch pl-2"
+        class="flex shrink-0 items-center self-stretch"
+        :class="{ 'pl-2': buttonStyle !== 'windows' || !buttonsLeft.length }"
         data-bar-start
         :style="startStyle"
       >
         <WindowControls
           v-if="buttonsLeft.length > 0"
           :buttons="buttonsLeft"
+          :variant="buttonStyle"
           :maximized="maximized"
         />
         <BarDivider v-if="buttonsLeft.length > 0" />
-        <div class="flex shrink-0 items-center gap-1">
+        <div class="flex min-w-0 items-center gap-1">
           <IconButton
             :icon="PanelLeft"
             :label="layout.sidebarVisible ? 'Hide the sidebar' : 'Show the sidebar'"
@@ -157,7 +160,6 @@ onBeforeUnmount(() => stopWatching?.());
           data-window-drag
           class="min-w-0 flex-1 self-stretch"
         />
-        <!-- With the sidebar open, this one sits on the sidebar's edge. -->
         <BarDivider />
       </div>
       <PaneToolbar />
@@ -182,6 +184,7 @@ onBeforeUnmount(() => stopWatching?.());
       <WindowControls
         v-if="buttonsRight.length > 0"
         :buttons="buttonsRight"
+        :variant="buttonStyle"
         :maximized="maximized"
       />
     </header>

@@ -13,10 +13,6 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::model::{Entry, EntryDetails, EntryKind};
 use crate::paths;
 
-/// Creates an empty file at `$1`, failing when anything is already there.
-/// The path is an argument, never part of the script.
-const CREATE_FILE: &str = "if [ -e \"$1\" ]; then exit 1; fi; : > \"$1\"";
-
 /// A recursive chmod of `$1`: folders below it take `$2`, files below it
 /// with no execute `$3`, then those with some `$4`, and the item itself
 /// `$5` last, so a mode without search on a folder can't block the descent.
@@ -55,21 +51,34 @@ impl Sudo {
         Ok(shown.details(&path, is_symlink))
     }
 
-    pub fn create_folder(&self, path: &str) -> Result<()> {
-        let path = paths::expand(path)?;
-        self.exec(&Call::new("mkdir").arg(&path).about(&path))
-            .map(drop)
+    fn create(&self, path: &Path, call: Call<'_>) -> Result<()> {
+        let output = self.run(&call)?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            let error = call.failure(&output);
+            if error.kind == ErrorKind::SudoFailed && self.exists(path).unwrap_or(false) {
+                return Err(paths::occupied(path));
+            }
+            Err(error)
+        }
     }
 
-    /// Creates an empty file, refusing to touch anything already there.
+    pub fn create_folder(&self, path: &str) -> Result<()> {
+        let path = paths::expand(path)?;
+        self.create(&path, Call::new("mkdir").arg(&path).about(&path))
+    }
+
+    /// GNU dd opens the output with O_EXCL even for a zero-byte file.
     pub fn create_file(&self, path: &str) -> Result<()> {
         let path = paths::expand(path)?;
-        let call = Call::new("sh")
-            .args(["-c", CREATE_FILE, "sh"])
-            .arg(&path)
+        let mut output = std::ffi::OsString::from("of=");
+        output.push(&path);
+        let call = Call::new("dd")
+            .args(["if=/dev/null", "conv=excl", "status=none"])
+            .arg(output)
             .about(&path);
-
-        self.exec(&call).map(drop)
+        self.create(&path, call)
     }
 
     /// Sets `mode` on `path`, as the local backend does: with `recursive`,

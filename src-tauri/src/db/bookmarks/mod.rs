@@ -1,11 +1,12 @@
-//! Bookmarks: the folders pinned in the sidebar, each in a group and at a
+//! Bookmarks: the files and folders pinned in the sidebar, each in a group and at a
 //! position within it. Positions in a group always run 0, 1, 2, … after a
 //! change.
 
+mod batch;
 mod groups;
 mod seed;
 
-use rusqlite::{params, Connection, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use super::query::{with_tx, Context, Record, Sql};
@@ -13,6 +14,7 @@ use super::{now_secs, Db};
 use crate::error::{Error, ErrorKind, Result};
 use crate::paths;
 
+pub use batch::FavoriteChange;
 pub use groups::BookmarkGroup;
 #[cfg(test)]
 pub(super) use seed::SEEDED;
@@ -30,6 +32,7 @@ pub struct Bookmark {
     pub group_id: String,
     pub name: String,
     pub path: String,
+    pub is_file: bool,
     pub icon: String,
     pub color: Option<String>,
     #[serde(rename = "sortOrder")]
@@ -54,7 +57,7 @@ pub struct NewBookmark {
 impl Record for Bookmark {
     const TABLE: &'static str = "bookmarks";
     const COLUMNS: &'static str =
-        "id, group_id, name, path, icon, color, position, created_at, updated_at";
+        "id, group_id, name, path, icon, color, position, created_at, updated_at, is_file";
 
     fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
@@ -67,6 +70,7 @@ impl Record for Bookmark {
             position: row.get(6)?,
             created_at: row.get(7)?,
             updated_at: row.get(8)?,
+            is_file: row.get(9)?,
         })
     }
 }
@@ -98,10 +102,6 @@ impl Bookmark {
         Self::select_one(conn, "WHERE id = ?1", [id]).ctx("Unable to read favorite")
     }
 
-    fn with_path(conn: &Connection, path: &str) -> Sql<Option<Self>> {
-        Self::select_one(conn, "WHERE path = ?1", [path]).ctx("Unable to read favorite")
-    }
-
     /// The position just past the last one in the group.
     fn next_position(conn: &Connection, group_id: &str) -> Sql<i64> {
         conn.query_row(
@@ -127,7 +127,8 @@ impl Bookmark {
                 self.color,
                 self.position,
                 self.created_at,
-                self.updated_at
+                self.updated_at,
+                self.is_file
             ],
         )
     }
@@ -143,21 +144,28 @@ impl Db {
     /// position the bookmark goes last.
     pub fn add_bookmark(&self, new: NewBookmark) -> Result<Bookmark> {
         self.run(|conn| {
-            let path = clean_path(&new.path)?;
+            let mut path = clean_path(&new.path)?;
+            let home = paths::home()?;
             let now = now_secs();
-
-            if let Some(saved) = Bookmark::with_path(conn, &path)? {
-                return Ok(saved);
-            }
 
             let group_id = BookmarkGroup::known(conn, new.group_id.as_deref())?
                 .unwrap_or_else(|| DEFAULT_GROUP.to_string());
+            let key = batch::key(&path, &home);
+            for saved in Bookmark::all(conn)? {
+                if batch::key(&saved.path, &home) == key {
+                    if saved.group_id == group_id {
+                        return Ok(saved);
+                    }
+                    path = saved.path;
+                }
+            }
             let last = Bookmark::next_position(conn, &group_id)?;
 
             let bookmark = Bookmark {
                 id: fresh_id::<Bookmark>(conn, "bookmark")?,
                 group_id,
                 name: filled(new.name).unwrap_or_else(|| name_for(&path)),
+                is_file: false,
                 icon: filled(new.icon).unwrap_or_else(|| DEFAULT_ICON.to_string()),
                 color: filled(new.color),
                 path,
@@ -175,6 +183,30 @@ impl Db {
                     .at(bookmark.path)
                     .into()
             })
+        })
+    }
+
+    /// A label belongs to one shortcut, even when other groups save the same path.
+    pub fn rename_bookmark(&self, id: String, name: String) -> Result<Bookmark> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Enter a shortcut name.",
+            ));
+        }
+        self.run(|conn| {
+            conn.query_row(
+                &format!(
+                    "UPDATE bookmarks SET name = ?1, updated_at = ?2 WHERE id = ?3 RETURNING {}",
+                    Bookmark::COLUMNS
+                ),
+                params![name, now_secs(), id],
+                Bookmark::from_row,
+            )
+            .optional()
+            .ctx("Unable to rename shortcut")?
+            .ok_or_else(|| Error::new(ErrorKind::Missing, "The shortcut no longer exists.").into())
         })
     }
 
@@ -203,7 +235,9 @@ impl Db {
             if let Some(moving) = Bookmark::with_id(conn, &id)? {
                 let target = BookmarkGroup::known(conn, target_group.as_deref())?
                     .unwrap_or_else(|| moving.group_id.clone());
-                relocate(conn, &id, &moving.group_id, &target, index)?;
+                with_tx(conn, "Unable to move shortcut", |tx| {
+                    relocate(tx, moving, &target, index, false)
+                })?;
             }
 
             Bookmark::all(conn)
@@ -211,38 +245,46 @@ impl Db {
     }
 }
 
-/// Takes bookmark `id` out of `source` and drops it at `index` in `target`,
-/// then renumbers both groups.
-fn relocate(conn: &Connection, id: &str, source: &str, target: &str, index: i64) -> Sql<()> {
-    let mut left = Bookmark::in_group(conn, source)?;
-    let Some(from) = left.iter().position(|bookmark| bookmark.id == id) else {
-        return Ok(());
-    };
-    let moving = left.remove(from);
-
-    let same_group = source == target;
-    let mut arrived = if same_group {
-        left.clone()
+/// Place one shortcut in the target group. The caller owns the transaction.
+fn relocate(
+    conn: &Connection,
+    mut moving: Bookmark,
+    target: &str,
+    index: i64,
+    copy: bool,
+) -> Sql<()> {
+    if BookmarkGroup::known(conn, Some(target))?.is_none() {
+        return Err(Error::new(ErrorKind::Missing, "The group no longer exists.").into());
+    }
+    let mut arrived = Bookmark::in_group(conn, target)?;
+    let now = now_secs();
+    if moving.group_id == target && !copy {
+        arrived.retain(|row| row.id != moving.id);
     } else {
-        Bookmark::in_group(conn, target)?
-    };
+        let home = paths::home()?;
+        let path = batch::key(&moving.path, &home);
+        if arrived
+            .iter()
+            .any(|row| batch::key(&row.path, &home) == path)
+        {
+            return Ok(());
+        }
+        if copy {
+            moving.id = fresh_id::<Bookmark>(conn, "bookmark")?;
+            moving.group_id = target.to_owned();
+            moving.created_at = now;
+            moving
+                .insert(conn, "INSERT")
+                .ctx("Unable to copy shortcut")?;
+        } else {
+            let mut left = Bookmark::in_group(conn, &moving.group_id)?;
+            left.retain(|row| row.id != moving.id);
+            place(conn, &moving.group_id, &left, now)?;
+        }
+    }
     let at = index.clamp(0, arrived.len() as i64) as usize;
     arrived.insert(at, moving);
-
-    let now = now_secs();
-    with_tx(
-        conn,
-        (
-            "Unable to reorder favorites",
-            "Unable to save favorite order",
-        ),
-        |tx| {
-            if !same_group {
-                place(tx, source, &left, now)?;
-            }
-            place(tx, target, &arrived, now)
-        },
-    )
+    place(conn, target, &arrived, now)
 }
 
 /// Renumbers one group's bookmarks in their current order.

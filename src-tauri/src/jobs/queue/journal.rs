@@ -24,7 +24,9 @@ use super::request::{
 };
 use super::JobStatus;
 use crate::copier::Symlinks;
-use crate::db::{Batch, ItemPhase, ItemRow, JobRow, JournalWriter, StoredItem, StoredJob};
+use crate::db::{
+    Batch, ItemPhase, ItemRow, JobFollowUp, JobRow, JournalWriter, StoredItem, StoredJob,
+};
 use crate::error::Result;
 use crate::jobs::Positions;
 use crate::transfer::{BatchItem, Disposal};
@@ -46,6 +48,7 @@ pub enum Note {
         id: String,
         status: JobStatus,
         error: Option<String>,
+        follow_up: JobFollowUp,
     },
     /// A job got further.
     Progress { id: String, progress: Value },
@@ -94,8 +97,13 @@ pub trait Journal: Send + Sync + 'static {
     /// it couldn't be. Blocks, so the queue calls it off the async threads.
     fn write(&self, note: Note) -> bool;
 
-    /// Waits up to `within` for every note sent so far to be written.
-    fn flush(&self, within: Duration);
+    /// Wait for earlier notes. Only the database journal buffers writes.
+    fn flush(&self) -> bool {
+        true
+    }
+
+    /// Drain and close the writer on exit. Never publish a copy after a failed write.
+    fn finish(&self, within: Duration) -> bool;
 }
 
 /// A journal that writes nothing, for a store whose writer couldn't open.
@@ -108,13 +116,16 @@ impl Journal for NoJournal {
         false
     }
 
-    fn flush(&self, _within: Duration) {}
+    fn finish(&self, _within: Duration) -> bool {
+        false
+    }
 }
 
 enum Message {
     Note(Note),
     Write(Note, SyncSender<bool>),
-    Flush(SyncSender<()>),
+    Flush(SyncSender<bool>),
+    Finish(SyncSender<bool>),
 }
 
 /// The payload of [`crate::events::TAGS_MOVED`]: tags moved with items a
@@ -122,19 +133,27 @@ enum Message {
 #[derive(Debug, Clone, Serialize, specta::Type)]
 pub struct TagsMoved;
 
+/// A committed change to the Log's entries or their eligibility for clearing.
+#[derive(Debug, Clone, Serialize, specta::Type)]
+pub struct JournalChanged;
+
 /// The journal in the database, written on a thread of its own.
 pub struct DbJournal {
     sender: Sender<Message>,
 }
 
 impl DbJournal {
-    /// Starts writing to `writer` on a thread of its own. `tags_moved` is
-    /// called after each commit that moved tags.
-    pub fn start(writer: JournalWriter, tags_moved: impl Fn() + Send + 'static) -> Self {
+    /// Starts the writer thread. Notify the UI of tag moves and Log changes
+    /// only after a successful commit, when it can read the new values.
+    pub fn start(
+        writer: JournalWriter,
+        tags_moved: impl Fn() + Send + 'static,
+        journal_changed: impl Fn() + Send + 'static,
+    ) -> Self {
         let (sender, receiver) = mpsc::channel();
         let spawned = thread::Builder::new()
             .name("phyle-journal".into())
-            .spawn(move || serve(writer, receiver, tags_moved));
+            .spawn(move || serve(writer, receiver, tags_moved, journal_changed));
         if let Err(error) = spawned {
             eprintln!("phyle: the job journal couldn't start: {error}");
         }
@@ -155,11 +174,15 @@ impl Journal for DbJournal {
         written.recv().unwrap_or(false)
     }
 
-    fn flush(&self, within: Duration) {
+    fn flush(&self) -> bool {
         let (done, flushed) = mpsc::sync_channel(1);
-        if self.sender.send(Message::Flush(done)).is_ok() {
-            let _ = flushed.recv_timeout(within);
-        }
+        self.sender.send(Message::Flush(done)).is_ok() && flushed.recv().unwrap_or(false)
+    }
+
+    fn finish(&self, within: Duration) -> bool {
+        let (done, flushed) = mpsc::sync_channel(1);
+        self.sender.send(Message::Finish(done)).is_ok()
+            && flushed.recv_timeout(within).unwrap_or(false)
     }
 }
 
@@ -170,7 +193,8 @@ struct Waiting {
     notes: Vec<Note>,
     /// Whose writes wait on the next commit.
     acks: Vec<SyncSender<bool>>,
-    flushes: Vec<SyncSender<()>>,
+    finish: Option<SyncSender<bool>>,
+    failed: bool,
     /// Each job's latest progress not yet written.
     progress: HashMap<String, Value>,
     /// When the first note that can wait came.
@@ -196,7 +220,8 @@ impl Waiting {
                 self.notes.push(note);
                 self.acks.push(ack);
             }
-            Message::Flush(done) => self.flushes.push(done),
+            Message::Flush(ack) => self.acks.push(ack),
+            Message::Finish(done) => self.finish = Some(done),
         }
     }
 
@@ -204,12 +229,17 @@ impl Waiting {
     /// long enough.
     fn due(&self) -> bool {
         !self.acks.is_empty()
-            || !self.flushes.is_empty()
+            || self.finish.is_some()
             || self.since.is_some_and(|since| since.elapsed() >= GROUP_FOR)
     }
 }
 
-fn serve(mut writer: JournalWriter, receiver: Receiver<Message>, tags_moved: impl Fn()) {
+fn serve(
+    mut writer: JournalWriter,
+    receiver: Receiver<Message>,
+    tags_moved: impl Fn(),
+    journal_changed: impl Fn(),
+) {
     let mut waiting = Waiting::default();
     let mut progress_written: HashMap<String, Instant> = HashMap::new();
     let mut checkpointed = Instant::now();
@@ -227,7 +257,7 @@ fn serve(mut writer: JournalWriter, receiver: Receiver<Message>, tags_moved: imp
             waiting.take(message);
         }
 
-        let flushing = !waiting.flushes.is_empty() || !open;
+        let flushing = waiting.finish.is_some() || !open;
         let progress_due = waiting.progress.keys().any(|id| {
             progress_written
                 .get(id)
@@ -235,13 +265,18 @@ fn serve(mut writer: JournalWriter, receiver: Receiver<Message>, tags_moved: imp
         });
         if waiting.due() || flushing || progress_due {
             let moves = writer.tag_moves();
-            commit(&mut writer, &mut waiting, &mut progress_written, flushing);
+            if commit(&mut writer, &mut waiting, &mut progress_written, flushing) {
+                journal_changed();
+            }
             if writer.tag_moves() != moves {
                 tags_moved();
             }
         }
-        if !open {
-            let _ = writer.checkpoint();
+        if flushing {
+            drop(writer);
+            if let Some(done) = waiting.finish.take() {
+                let _ = done.send(!waiting.failed);
+            }
             return;
         }
         if checkpointed.elapsed() >= CHECKPOINT_EVERY {
@@ -253,12 +288,13 @@ fn serve(mut writer: JournalWriter, receiver: Receiver<Message>, tags_moved: imp
 
 /// Writes what's waiting in one commit. Progress is written when it's due,
 /// when its job's status changes, and when `flushing`.
+/// Returns whether the Log needs refreshing. Progress alone doesn't change it.
 fn commit(
     writer: &mut JournalWriter,
     waiting: &mut Waiting,
     progress_written: &mut HashMap<String, Instant>,
     flushing: bool,
-) {
+) -> bool {
     let notes = std::mem::take(&mut waiting.notes);
     let mut progress = std::mem::take(&mut waiting.progress);
     let now = Instant::now();
@@ -305,11 +341,20 @@ fn commit(
     for ack in waiting.acks.drain(..) {
         let _ = ack.send(result.is_ok());
     }
-    for done in waiting.flushes.drain(..) {
-        let _ = done.send(());
-    }
+    waiting.failed |= result.is_err();
     // A finished job's progress is never written again.
     progress_written.retain(|id, _| !notes.iter().any(|note| finishes(note, id)));
+    result.is_ok()
+        && notes.iter().any(|note| {
+            matches!(
+                note,
+                Note::Begin(_)
+                    | Note::Status { .. }
+                    | Note::Requeued { .. }
+                    | Note::Dismissed { .. }
+                    | Note::Forget { .. }
+            )
+        })
 }
 
 fn finishes(note: &Note, job: &str) -> bool {
@@ -319,12 +364,15 @@ fn finishes(note: &Note, job: &str) -> bool {
 fn write_note(batch: &Batch<'_>, note: &Note, at: i64) -> Result<()> {
     match note {
         Note::Begin(row) => batch.insert_job(row),
-        Note::Status { id, status, error } => {
-            batch.set_status(id, status.word(), error.as_deref(), at)
-        }
+        Note::Status {
+            id,
+            status,
+            error,
+            follow_up,
+        } => batch.set_status(id, status.word(), error.as_deref(), *follow_up, at),
         Note::Progress { id, progress } => batch.set_progress(id, progress, at),
         Note::Requeued { id, items } => {
-            batch.set_status(id, JobStatus::Queued.word(), None, at)?;
+            batch.set_status(id, JobStatus::Queued.word(), None, JobFollowUp::None, at)?;
             batch.add_items(id, items)
         }
         Note::Dismissed { id } => batch.dismiss(id, at),

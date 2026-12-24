@@ -44,6 +44,29 @@ export const useSession = defineStore('session', () => {
   // The parts the interface doesn't change yet, such as panes past the first two, are kept as loaded.
   let loaded: Session | null = null;
   let pendingSave: ReturnType<typeof setTimeout> | null = null;
+  let writes = Promise.resolve();
+
+  const sidebarWorkspace = computed(() => settings.settings.features.workspaces
+    ? workspaces.value.find((each) => each.id === lastWorkspace.value)
+    : undefined);
+  const collapsedSections = computed(() => sidebarWorkspace.value?.collapsedSections ?? layout.layout.collapsedSections);
+
+  function setCollapsed(ids: readonly string[], collapsed: boolean): void {
+    const next = new Set(collapsedSections.value);
+    for (const id of ids) {
+      if (collapsed) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
+    }
+    const owner = sidebarWorkspace.value;
+    if (owner) {
+      workspaces.value = workspaces.value.map((item) => item.id === owner.id ? { ...item, collapsedSections: [...next] } : item);
+    } else {
+      layout.set({ collapsedSections: [...next] });
+    }
+  }
 
   function paneSession(pane: PaneStore): PaneSession {
     const tabs: TabSession[] = [];
@@ -75,6 +98,7 @@ export const useSession = defineStore('session', () => {
       layout: layout.layout,
       workspaces: workspaces.value,
       activeWorkspace: activeWorkspace.value,
+      lastWorkspace: lastWorkspace.value,
     };
   });
 
@@ -130,6 +154,7 @@ export const useSession = defineStore('session', () => {
       name,
       panes: [paneSession(left), paneSession(right)],
       activePane: workspace.activePane === 'right' ? 1 : 0,
+      collapsedSections: collapsedSections.value,
       createdAt: now,
       updatedAt: now,
     };
@@ -213,6 +238,21 @@ export const useSession = defineStore('session', () => {
     }
   }
 
+  // Serialize writes of the whole session. A slower tab save must never overwrite a newer fold.
+  function flush(): Promise<void> {
+    if (pendingSave !== null) {
+      clearTimeout(pendingSave);
+      pendingSave = null;
+      const next = snapshot.value;
+      if (next) {
+        writes = writes.then(() => save(next)).catch((error: unknown) => {
+          notices.failed('Couldn’t save the session', error);
+        });
+      }
+    }
+    return writes;
+  }
+
   function apply(pane: PaneStore, saved: PaneSession): void {
     pane.replaceTabs(
       saved.tabs.map((tab) => ({
@@ -246,7 +286,7 @@ export const useSession = defineStore('session', () => {
     layout.set(session.layout);
     workspaces.value = session.workspaces;
     activeWorkspace.value = session.activeWorkspace;
-    lastWorkspace.value = session.activeWorkspace;
+    lastWorkspace.value = session.lastWorkspace;
     const restoring = settings.settings.restoreSession;
     // Reading a session always gives at least two panes.
     const [first, second] = restoring ? session.panes : defaultSession(home).panes;
@@ -258,22 +298,27 @@ export const useSession = defineStore('session', () => {
     }
     workspace.focusPane(restoring && session.activePane === 1 ? 'right' : 'left');
 
-    watch(snapshot, (next) => {
+    watch(snapshot, (next, previous) => {
       if (!next) {
         return;
       }
       if (pendingSave !== null) {
         clearTimeout(pendingSave);
       }
-      pendingSave = setTimeout(() => {
-        pendingSave = null;
-        void save(next).catch(() => {});
-      }, SAVE_AFTER_MS);
+      pendingSave = setTimeout(() => void flush(), SAVE_AFTER_MS);
+      if (next.layout.collapsedSections !== previous?.layout.collapsedSections
+        || next.lastWorkspace !== previous?.lastWorkspace || next.workspaces !== previous.workspaces) {
+        void flush();
+      }
     });
   }
 
   return {
     restore,
+    flush,
+    collapsedSections,
+    sidebarWorkspace,
+    setCollapsed,
     workspaces,
     activeWorkspace,
     lastWorkspace,

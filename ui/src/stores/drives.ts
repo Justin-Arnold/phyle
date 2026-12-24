@@ -34,10 +34,10 @@ export function remoteIdOf(path: string): string | null {
 
 const quoted = (text: string) => `“${text}”`;
 
-/** “Its 3 favourites, 12 recent places and 2 tags go too.”, or '' when nothing goes with a remote. */
+/** “Its 3 shortcuts, 12 recent places and 2 tags go too.”, or '' when nothing goes with a remote. */
 export function goingWith({ favorites, recents, tags }: RemoteDependents): string {
   const counted = (count: number, one: string, many: string) => (count === 0 ? null : `${count} ${count === 1 ? one : many}`);
-  const parts = [counted(favorites, 'favourite', 'favourites'), counted(recents, 'recent place', 'recent places'), counted(tags, 'tag', 'tags')].filter(
+  const parts = [counted(favorites, 'shortcut', 'shortcuts'), counted(recents, 'recent place', 'recent places'), counted(tags, 'tag', 'tags')].filter(
     (part): part is string => part !== null,
   );
   if (parts.length === 0) {

@@ -203,6 +203,26 @@ fn a_resumed_job_cancelled_clears_up_what_the_crash_left() {
 
     h.reaches("copy-1", JobStatus::Cancelled);
     h.discards("copy-1");
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let notes = h.noted.of("copy-1");
+        if matches!(notes.last(), Some(Note::Forget { .. })) {
+            assert!(notes.iter().any(|n| matches!(
+                n,
+                Note::Status {
+                    status: JobStatus::Cancelled,
+                    follow_up: JobFollowUp::Cleanup,
+                    ..
+                }
+            )));
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "cleanup never released the items"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 #[test]

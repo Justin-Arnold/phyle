@@ -1,17 +1,18 @@
 ---
+import { active, latest, roadmap } from '../data/changelog';
 import Base from '../layouts/Base.astro';
 import Shot from '../components/Shot.astro';
 import Keys from '../components/Keys.astro';
+import LicenseLink from '../components/LicenseLink.astro';
 import CodeBlock from '../components/CodeBlock.astro';
 import { tour, kinds, addresses, extras } from '../data/home';
 import { cmd } from '../data/install';
-import { releases } from '../data/roadmap';
 import { href } from '../lib/url';
 import Dusk from '../components/Dusk.astro';
 import '../styles/home.css';
 
 const arrow = 'M5 12h14M13 6l6 6-6 6';
-const everyday = releases.find((r) => r.slug === 'v0-2')!;
+const next = active ?? roadmap.find(r => r.status === 'planned');
 // Each tour step carries one of the palette's colours, as the app's tags do.
 const tourTint = ['frost', 'purple', 'green', 'yellow', 'frost'];
 ---
@@ -29,13 +30,10 @@ const tourTint = ['frost', 'purple', 'green', 'yellow', 'frost'];
 			<p class="eyebrow hero-eyebrow">A dual-pane file manager for Linux</p>
 			<h1 id="hero-title" class="hero-title">Work on your files wherever they live.</h1>
 			<div class="hero-copy">
-				<div class="hero-say">
-					<p class="lede">
-						Open a local folder in one pane and a server, NAS or S3 bucket in the other. Move files between
-						them, open a file in your editor or queue a big copy and keep working.
-					</p>
-					<p class="hero-meta">0.1 released · Wayland and X11 · Nix · MIT</p>
-				</div>
+				<p class="lede">
+					Open a local folder in one pane and a server, NAS or S3 bucket in the other. Move files between
+					them, open a file in your editor or queue a big copy and keep working.
+				</p>
 				<div class="hero-do">
 					<CodeBlock code={cmd.tryIt} title="Try Phyle without installing" />
 					<div class="hero-ctas">
@@ -186,15 +184,17 @@ const tourTint = ['frost', 'purple', 'green', 'yellow', 'frost'];
 				<p class="eyebrow">Where it stands</p>
 				<h2 id="stands-title" class="h-l">I build Phyle to use myself, every day.</h2>
 				<p class="lede">It runs well on NixOS with Hyprland. The rest of Linux is best effort.</p>
-				<p class="lede">
-					For {everyday.version}, I’m planning a sidebar you can rearrange and a way to add favourites with a right-click.
-				</p>
+				{next && <p class="lede">
+					{active ? `Phyle ${next.version} is in progress.` : `Next up is Phyle ${next.version}.`} {next.summary}
+				</p>}
 				<p class="more-link">
-					<a href={href(`/roadmap/#${everyday.slug}`)}>See what’s planned for {everyday.version} <span aria-hidden="true">→</span></a>
+					<a href={href(next ? `/roadmap/#${next.slug}` : '/roadmap/')}>
+						{active ? 'See what’s ready in Preview' : 'See the roadmap'} <span aria-hidden="true">→</span>
+					</a>
 				</p>
 			</div>
 			<dl class="facts" data-reveal>
-				<div><dt>Version</dt><dd>0.1.2, MIT</dd></div>
+				<div><dt>Version</dt><dd>{latest.version}, <LicenseLink version={latest.version} /></dd></div>
 				<div><dt>Runs on</dt><dd>Linux, on Wayland and X11 through GTK</dd></div>
 				<div><dt>Built for</dt><dd>x86_64 and aarch64 in the Nix flake. Only x86_64 has been run</dd></div>
 				<div><dt>Installs with</dt><dd>Nix today. Packages for other distributions are planned for 1.0</dd></div>

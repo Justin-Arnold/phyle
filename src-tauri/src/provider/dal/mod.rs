@@ -109,7 +109,7 @@ impl Dal {
                 let folder = object::folder(inner);
                 match self.op.stat(&folder).await {
                     Ok(metadata) => Ok((folder, metadata)),
-                    Err(_) => Err(error),
+                    Err(folder_error) => Err(folder_error),
                 }
             }
             Err(error) => Err(error),
@@ -185,15 +185,36 @@ impl Provider for Dal {
     async fn list(&self, inner: &str) -> Result<Listing<'_>> {
         let folder = object::folder(inner);
         let uri = self.uri(inner);
-        let lister = self
+        let fault = move |error: opendal::Error| {
+            let kind = match error.kind() {
+                DalErrorKind::NotFound => ErrorKind::Missing,
+                DalErrorKind::PermissionDenied => ErrorKind::Denied,
+                _ if is_unreachable(&error) => ErrorKind::RemoteUnreachable,
+                _ => ErrorKind::RemoteFailed,
+            };
+            Error::new(kind, error.to_string()).at(&uri)
+        };
+        let mut lister = self
             .op
             .lister(&folder)
             .await
-            .map_err(|error| self.fault(ErrorKind::RemoteFailed, inner, error))?;
-
-        Ok(lister
-            .map_err(move |error| Error::new(ErrorKind::RemoteFailed, error.to_string()).at(&uri))
-            .try_filter(move |entry| future::ready(!object::same(entry.path(), &folder)))
+            .map_err(&fault)?
+            .map_err(fault.clone())
+            .try_filter(move |entry| future::ready(!object::same(entry.path(), &folder)));
+        // OpenDAL can return an empty listing for an absent prefix. Check
+        // only empty subfolders so a missing match never replaces a pane.
+        let first = lister.try_next().await?;
+        if first.is_none() && !object::clean(inner).is_empty() {
+            let (_, metadata) = self.stat_either(inner).await.map_err(fault)?;
+            if !metadata.is_dir() {
+                return Err(
+                    Error::new(ErrorKind::NotAFolder, "It's a file, not a folder.")
+                        .at(self.uri(inner)),
+                );
+            }
+        }
+        Ok(stream::iter(first.map(Ok))
+            .chain(lister)
             .map_ok(|entry| entry_of(&self.remote, &entry))
             .ready_chunks(LIST_BATCH)
             .flat_map(|ready| stream::iter(batches(ready)))
@@ -294,23 +315,32 @@ impl Provider for Dal {
             .map_err(|error| self.fault(ErrorKind::RemoteFailed, inner, error))
     }
 
-    async fn create_file(&self, inner: &str) -> Result<()> {
-        let path = object::clean(inner);
-
-        // Refuse to clobber an existing object, as creating a local file does.
-        if self.op.stat(&path).await.is_ok() {
-            return Err(Error::new(
-                ErrorKind::RemoteFailed,
-                "A file with that name already exists.",
-            )
-            .at(self.uri(inner)));
+    async fn create_new_folder(&self, inner: &str) -> Result<()> {
+        if self.lookup(inner).await?.is_some() {
+            return Err(occupied(self.uri(inner)));
         }
-
         self.op
-            .write(&path, Vec::<u8>::new())
+            .create_dir(&object::folder(inner))
+            .await
+            .map_err(|error| self.write_fault(inner, error))
+    }
+
+    async fn create_file(&self, inner: &str) -> Result<()> {
+        // Check both forms: on object stores a directory can be a prefix.
+        if self.lookup(inner).await?.is_some() {
+            return Err(occupied(self.uri(inner)));
+        }
+        let path = object::clean(inner);
+        let write = self.op.write_with(&path, Vec::<u8>::new());
+        let write = if self.caps().write_if_absent {
+            write.if_not_exists(true)
+        } else {
+            write
+        };
+        write
             .await
             .map(|_| ())
-            .map_err(|error| self.fault(ErrorKind::RemoteFailed, inner, error))
+            .map_err(|error| self.write_fault(inner, error))
     }
 
     async fn rename(&self, from: &str, to: &str) -> Result<()> {

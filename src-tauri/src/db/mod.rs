@@ -6,11 +6,13 @@ mod credentials;
 mod default_apps;
 mod journal;
 mod location;
+mod migrate;
 mod prefs;
 mod query;
 mod recents;
+pub(crate) mod recovery;
 mod remotes;
-mod schema;
+pub use recovery::BackupSettings;
 mod secrets;
 mod tags;
 
@@ -20,7 +22,7 @@ mod tests;
 use std::collections::HashMap;
 use std::fs::File;
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -30,11 +32,11 @@ use crate::error::{Error, ErrorKind, Result};
 use credentials::{SecretStore, SystemKeyring};
 use query::{Context, Sql};
 
-pub use bookmarks::{Bookmark, BookmarkGroup, NewBookmark};
+pub use bookmarks::{Bookmark, BookmarkGroup, FavoriteChange, NewBookmark};
 pub use default_apps::DefaultApp;
 pub use journal::{
-    Batch, ItemPhase, ItemRow, JobRow, JournalEntry, JournalKind, JournalWriter, LogLine,
-    StoredItem, StoredJob,
+    Batch, ItemPhase, ItemRow, JobFollowUp, JobRow, JournalEntry, JournalKind, JournalPage,
+    JournalWriter, LogLine, StoredItem, StoredJob,
 };
 pub use prefs::{PrefKey, WindowSize};
 pub use recents::Recent;
@@ -57,34 +59,65 @@ pub struct Db {
     owner: Option<Arc<File>>,
 }
 
+pub(crate) enum Startup {
+    Owner(Db),
+    Handoff(PathBuf),
+}
+
 impl Db {
-    /// Opens the database in Phyle's data folder, creating or upgrading it.
-    pub fn open() -> Result<Self> {
-        Self::open_at(location::store_file()?)
+    /// A second desktop instance hands off without opening SQLite.
+    pub(crate) fn start() -> Result<Startup> {
+        let path = location::store_file()?;
+        let Some(owner) = location::claim(&path)? else {
+            return Ok(Startup::Handoff(location::handoff_socket(&path)));
+        };
+        Self::claimed(
+            path,
+            Arc::new(SystemKeyring),
+            Some(Arc::new(owner)),
+            &recovery::DESKTOP,
+        )
+        .map(Startup::Owner)
     }
 
+    #[cfg(test)]
     /// Opens the database file at `path`, with secrets in the system keyring.
     fn open_at(path: PathBuf) -> Result<Self> {
         Self::open_with(path, Arc::new(SystemKeyring))
     }
 
-    /// Opens the database file at `path`, keeping secrets in `keyring`.
-    ///
-    /// Opening brings the schema up to date and adds the starter bookmarks
-    /// once. The Phyle that owns the store also marks the jobs a restart cut
-    /// short as interrupted and retries any keyring cleanup an earlier
-    /// session left queued; another one leaves those to the owner.
+    #[cfg(test)]
     fn open_with(path: PathBuf, keyring: Arc<dyn SecretStore>) -> Result<Self> {
         let owner = location::claim(&path)?.map(Arc::new);
+        Self::claimed(path, keyring, owner, &recovery::SILENT)
+    }
+
+    fn claimed(
+        path: PathBuf,
+        keyring: Arc<dyn SecretStore>,
+        owner: Option<Arc<File>>,
+        ask: &recovery::Prompts,
+    ) -> Result<Self> {
+        let mut backup = None;
         if owner.is_some() {
-            Self::set_aside_earlier(&path)?;
+            backup = recovery::before_open(&path, ask).map_err(|f| f.at(&path))?;
+            location::prepare(&path)?;
         }
-        location::prepare(&path)?;
         let conn = Connection::open(&path)
             .ctx("Unable to open app store")
             .map_err(|fault| fault.at(&path))?;
-        let tags = Self::ready(&conn, owner.is_some()).map_err(|fault| fault.at(&path))?;
-        location::lock_down(&path)?;
+        let tags = if owner.is_some() {
+            let tags = Self::ready(&conn).map_err(|fault| fault.at(&path))?;
+            location::lock_down(&path)?;
+            if backup.is_some() {
+                let check = recovery::reopen(&path);
+                check.map_err(|f| f.at(&path))?;
+            }
+            recovery::after_open(&path, backup.as_deref());
+            tags
+        } else {
+            tags::load(&conn).map_err(|f| f.at(&path))?
+        };
 
         let db = Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -129,37 +162,21 @@ impl Db {
         location::handoff_socket(&self.path)
     }
 
-    /// Keeps a file from before Phyle's own schema as `phyle.db.old`, so a new
-    /// file starts in its place. Its tables have other names, and their rows
-    /// are not carried over.
-    fn set_aside_earlier(path: &Path) -> Result<()> {
-        if !path.is_file() {
-            return Ok(());
-        }
-
-        let earlier = Connection::open(path)
-            .ctx("Unable to open app store")
-            .and_then(|conn| schema::predates_schema(&conn))
-            .map_err(|fault| fault.at(path))?;
-        if earlier {
-            location::keep_aside(path)?;
-        }
-        Ok(())
-    }
-
     /// Readies a freshly opened connection and returns the saved tags. The
     /// store's `owner` reconciles the journal.
-    fn ready(conn: &Connection, owner: bool) -> Sql<HashMap<String, String>> {
+    fn ready(conn: &Connection) -> Sql<HashMap<String, String>> {
         configure(conn)?;
         // Checkpoints run when Phyle asks for them, off the main connection,
         // so a command never waits on one.
         conn.pragma_update(None, "wal_autocheckpoint", 0)
             .ctx("Unable to configure the app store")?;
-        schema::upgrade(conn)?;
-        bookmarks::seed_group(conn)?;
-        if owner {
-            journal::reconcile(conn)?;
+        if migrate::fresh(conn)? {
+            migrate::create(conn)?;
+        } else {
+            migrate::upgrade(conn)?;
         }
+        bookmarks::seed_group(conn)?;
+        journal::reconcile(conn)?;
         bookmarks::seed_bookmarks(conn)?;
         tags::drop_blank(conn)?;
         tags::load(conn)
@@ -230,8 +247,15 @@ fn configure(conn: &Connection) -> Sql<()> {
 /// Moves every commit in the write-ahead log into the file and truncates
 /// the log to nothing.
 fn checkpoint_truncate(conn: &Connection) -> Sql<()> {
-    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
-        .ctx("Unable to write the app store's log into it")
+    let busy: i64 = conn
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+        .ctx("Unable to write the app store's log into it")?;
+    if busy != 0 {
+        return Err(query::Fault::Store(
+            "The database still has pending writes.".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// How long it has been since the Unix epoch; zero if the clock is earlier.

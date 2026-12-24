@@ -15,6 +15,7 @@ const here = computed(() => usePane(workspace.activePane).location);
 <template>
   <SidebarSection
     v-if="library.shownRecents.length > 0"
+    section-id="recent"
     title="Recent"
     action-icon="x"
     action-label="Clear the recent folders"

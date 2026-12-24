@@ -12,13 +12,15 @@ export const commands = {
 	 *  `batches` as they arrive, unsorted and tagged, and then a last message
 	 *  marked done. It fails when the folder can't be listed, sends nothing for
 	 *  30 seconds, or is stopped with `folder_list_stop`.
+	 *  A quiet listing never prompts for a remote sign-in.
 	 */
-	folderList: (path: string, sudoPassword: string | null, listing: string, batches: Channel<ListingBatch_Deserialize>, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("folder_list", { path, sudoPassword, listing, batches }, options)),
+	folderList: (path: string, sudoPassword: string | null, listing: string, batches: Channel<ListingBatch_Deserialize>, quiet: boolean, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("folder_list", { path, sudoPassword, listing, batches, quiet }, options)),
 	/**  Stops the listing `listing`, even one that hasn't started yet. */
 	folderListStop: (listing: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("folder_list_stop", { listing }, options)),
 	folderHome: (options?: InvokeOptions) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("folder_home", undefined, options)),
 	folderCreate: (path: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("folder_create", { path, sudoPassword }, options)),
 	fileCreate: (path: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("file_create", { path, sudoPassword }, options)),
+	entryExists: (path: string, options?: InvokeOptions) => typedError<boolean, CommandError_Serialize>(__TAURI_INVOKE("entry_exists", { path }, options)),
 	entryDetails: (path: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<EntryDetails_Serialize, CommandError_Serialize>(__TAURI_INVOKE("entry_details", { path, sudoPassword }, options)),
 	entryRename: (from: string, to: string, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("entry_rename", { from, to, sudoPassword }, options)),
 	entryChmod: (path: string, mode: number, recursive: boolean, sudoPassword: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("entry_chmod", { path, mode, recursive, sudoPassword }, options)),
@@ -53,11 +55,14 @@ export const commands = {
 	checksumFile: (path: string, options?: InvokeOptions) => typedError<Checksum, CommandError_Serialize>(__TAURI_INVOKE("checksum_file", { path }, options)),
 	checksumCompare: (leftPath: string, rightPath: string, options?: InvokeOptions) => typedError<ChecksumPair, CommandError_Serialize>(__TAURI_INVOKE("checksum_compare", { leftPath, rightPath }, options)),
 	favoritesList: (options?: InvokeOptions) => typedError<Bookmark_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("favorites_list", undefined, options)),
+	favoritesChange: (change: FavoriteChange_Deserialize, options?: InvokeOptions) => typedError<Bookmark_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("favorites_change", { change }, options)),
 	favoriteAdd: (favorite: NewBookmark_Deserialize, options?: InvokeOptions) => typedError<Bookmark_Serialize, CommandError_Serialize>(__TAURI_INVOKE("favorite_add", { favorite }, options)),
+	favoriteRename: (id: string, name: string, options?: InvokeOptions) => typedError<Bookmark_Serialize, CommandError_Serialize>(__TAURI_INVOKE("favorite_rename", { id, name }, options)),
 	favoriteRemove: (id: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("favorite_remove", { id }, options)),
 	favoriteMove: (id: string, targetGroupId: string | null, targetIndex: number, options?: InvokeOptions) => typedError<Bookmark_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("favorite_move", { id, targetGroupId, targetIndex }, options)),
 	groupsList: (options?: InvokeOptions) => typedError<BookmarkGroup[], CommandError_Serialize>(__TAURI_INVOKE("groups_list", undefined, options)),
 	groupAdd: (name: string, options?: InvokeOptions) => typedError<BookmarkGroup, CommandError_Serialize>(__TAURI_INVOKE("group_add", { name }, options)),
+	groupRename: (id: string, name: string, options?: InvokeOptions) => typedError<BookmarkGroup, CommandError_Serialize>(__TAURI_INVOKE("group_rename", { id, name }, options)),
 	groupRemove: (id: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("group_remove", { id }, options)),
 	tagsList: (options?: InvokeOptions) => typedError<{ [key in string]: string }, CommandError_Serialize>(__TAURI_INVOKE("tags_list", undefined, options)),
 	/**
@@ -72,9 +77,14 @@ export const commands = {
 	recentsRemove: (path: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("recents_remove", { path }, options)),
 	recentsClear: (options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("recents_clear", undefined, options)),
 	/**  The newest `limit` journal entries, newest first: what the Log shows. */
-	journalList: (limit: number, options?: InvokeOptions) => typedError<JournalEntry_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("journal_list", { limit }, options)),
+	journalList: (limit: number, options?: InvokeOptions) => typedError<JournalPage_Serialize, CommandError_Serialize>(__TAURI_INVOKE("journal_list", { limit }, options)),
+	/**  Clears eligible history and returns the newest surviving entries. */
+	journalClear: (limit: number, options?: InvokeOptions) => typedError<JournalPage_Serialize, CommandError_Serialize>(__TAURI_INVOKE("journal_clear", { limit }, options)),
 	/**  Logs something done at once rather than as a job, such as a rename. */
 	journalLog: (line: LogLine_Deserialize, options?: InvokeOptions) => typedError<JournalEntry_Serialize, CommandError_Serialize>(__TAURI_INVOKE("journal_log", { line }, options)),
+	backupSettings: (options?: InvokeOptions) => typedError<BackupSettings_Serialize, CommandError_Serialize>(__TAURI_INVOKE("backup_settings", undefined, options)),
+	backupSettingsSave: (folder: string | null, keep: number, options?: InvokeOptions) => typedError<BackupSettings_Serialize, CommandError_Serialize>(__TAURI_INVOKE("backup_settings_save", { folder, keep }, options)),
+	backupFolderChoose: (options?: InvokeOptions) => typedError<string | null, CommandError_Serialize>(__TAURI_INVOKE("backup_folder_choose", undefined, options)),
 	/**  The JSON saved under `key`, or `null` if nothing was saved there. */
 	prefsLoad: (key: PrefKey, options?: InvokeOptions) => typedError<Value | null, CommandError_Serialize>(__TAURI_INVOKE("prefs_load", { key }, options)),
 	/**  Replaces what is saved under `key` with `value`. */
@@ -98,8 +108,10 @@ export const commands = {
 	 */
 	networkConnectAddress: (id: string, kind: ServiceKind, port: number, options?: InvokeOptions) => typedError<string | null, CommandError_Serialize>(__TAURI_INVOKE("network_connect_address", { id, kind, port }, options)),
 	launchDefault: (path: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_default", { path }, options)),
-	launchChoices: (path: string, options?: InvokeOptions) => typedError<AppChoices_Serialize, CommandError_Serialize>(__TAURI_INVOKE("launch_choices", { path }, options)),
-	launchWith: (path: string, appId: string, remember: boolean, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_with", { path, appId, remember }, options)),
+	launchChoices: (paths: string[], options?: InvokeOptions) => typedError<AppChoices_Serialize, CommandError_Serialize>(__TAURI_INVOKE("launch_choices", { paths }, options)),
+	launchIcon: (appId: string, options?: InvokeOptions) => typedError<string | null, CommandError_Serialize>(__TAURI_INVOKE("launch_icon", { appId }, options)),
+	launchWith: (request: LaunchRequest_Deserialize, options?: InvokeOptions) => typedError<LaunchConfirmation | null, CommandError_Serialize>(__TAURI_INVOKE("launch_with", { request }, options)),
+	launchResetDefault: (key: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_reset_default", { key }, options)),
 	launchEditor: (path: string, editorCommand: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_editor", { path, editorCommand }, options)),
 	launchTool: (command: string, paths: string[], cwd: string | null, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_tool", { command, paths, cwd }, options)),
 	launchReveal: (path: string, options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("launch_reveal", { path }, options)),
@@ -181,6 +193,7 @@ export const events = {
 	editSyncDone: makeEvent<EditSyncDone_Serialize, EditSyncDone_Deserialize>("edit-sync:done"),
 	editSyncFailed: makeEvent<EditSyncFailed_Serialize, EditSyncFailed_Deserialize>("edit-sync:failed"),
 	jobChanged: makeEvent<JobChanged_Serialize, JobChanged_Deserialize>("job:changed"),
+	journalChanged: makeEvent<JournalChanged, JournalChanged>("journal:changed"),
 	networkChanged: makeEvent<NetworkChanged_Serialize, NetworkChanged_Deserialize>("network:changed"),
 	quitAsked: makeEvent<QuitAsked, QuitAsked>("quit:asked"),
 	remoteHealth: makeEvent<RemoteHealthChanged_Serialize, RemoteHealthChanged_Deserialize>("remote:health"),
@@ -205,8 +218,6 @@ export type AgentKey = {
 export type AppChoice = {
 	id: string,
 	name: string,
-	description: string,
-	desktopFile: string,
 	isSystemDefault: boolean,
 	isRememberedDefault: boolean,
 };
@@ -218,6 +229,8 @@ export type AppChoices = AppChoices_Serialize | AppChoices_Deserialize;
 export type AppChoices_Deserialize = {
 	fileType: FileType_Deserialize,
 	apps: AppChoice[],
+	otherApps: AppChoice[],
+	hasSavedDefault: boolean,
 	rememberedAppId?: string | null,
 	systemDefaultAppId?: string | null,
 };
@@ -226,6 +239,8 @@ export type AppChoices_Deserialize = {
 export type AppChoices_Serialize = {
 	fileType: FileType_Serialize,
 	apps: AppChoice[],
+	otherApps: AppChoice[],
+	hasSavedDefault: boolean,
 	rememberedAppId: string | null,
 	systemDefaultAppId: string | null,
 };
@@ -244,6 +259,22 @@ export type Archive_Serialize = {
 	destination: string,
 	options: PackOptions_Serialize | null,
 	overwrite: boolean,
+};
+
+export type BackupSettings = BackupSettings_Serialize | BackupSettings_Deserialize;
+
+export type BackupSettings_Deserialize = {
+	folder?: string | null,
+	localFolder: string,
+	/**  Zero means keep all. */
+	keep: number,
+};
+
+export type BackupSettings_Serialize = {
+	folder: string | null,
+	localFolder: string,
+	/**  Zero means keep all. */
+	keep: number,
 };
 
 /**  One item of a copy or move batch, as the UI sends it. */
@@ -295,6 +326,7 @@ export type Bookmark_Deserialize = {
 	groupId: string,
 	name: string,
 	path: string,
+	isFile: boolean,
 	icon: string,
 	color?: string | null,
 	sortOrder: number,
@@ -307,6 +339,7 @@ export type Bookmark_Serialize = {
 	groupId: string,
 	name: string,
 	path: string,
+	isFile: boolean,
 	icon: string,
 	color: string | null,
 	sortOrder: number,
@@ -795,12 +828,27 @@ export type FailedItem = {
 	reason: string,
 };
 
+/**  Adding from a file pane or another app never moves a saved shortcut. */
+export type FavoriteChange = FavoriteChange_Serialize | FavoriteChange_Deserialize;
+
+/**  Adding from a file pane or another app never moves a saved shortcut. */
+export type FavoriteChange_Deserialize = { action: "add"; items: FavoriteItem[] } | { action: "drop"; group: string; index?: number | null; items: FavoriteItem[] } | { action: "copy"; id: string; group: string; index: number } | { action: "remove"; ids: string[] };
+
+/**  Adding from a file pane or another app never moves a saved shortcut. */
+export type FavoriteChange_Serialize = { action: "add"; items: FavoriteItem[] } | { action: "drop"; group: string; index: number | null; items: FavoriteItem[] } | { action: "copy"; id: string; group: string; index: number } | { action: "remove"; ids: string[] };
+
+export type FavoriteItem = {
+	path: string,
+	name: string,
+	isFile: boolean,
+};
+
 export type FileType = FileType_Serialize | FileType_Deserialize;
 
 export type FileType_Deserialize = {
 	/**
-	 *  What a remembered app is stored under: `ext:<extension>` or
-	 *  `mime:<type>`.
+	 *  Preferences follow the format. Only unrecognised extensions need a
+	 *  name-based key. An untyped, extensionless file has no preference.
 	 */
 	key: string,
 	label: string,
@@ -810,8 +858,8 @@ export type FileType_Deserialize = {
 
 export type FileType_Serialize = {
 	/**
-	 *  What a remembered app is stored under: `ext:<extension>` or
-	 *  `mime:<type>`.
+	 *  Preferences follow the format. Only unrecognised extensions need a
+	 *  name-based key. An untyped, extensionless file has no preference.
 	 */
 	key: string,
 	label: string,
@@ -1207,6 +1255,9 @@ export type JobStatus =
 /**  Cut short when Phyle last quit or crashed. It may resume. */
 "interrupted";
 
+/**  A committed change to the Log's entries or their eligibility for clearing. */
+export type JournalChanged = null;
+
 /**  A row as the Log shows it. */
 export type JournalEntry = JournalEntry_Serialize | JournalEntry_Deserialize;
 
@@ -1252,6 +1303,21 @@ export type JournalEntry_Serialize = {
  */
 export type JournalKind = "job" | "log";
 
+/**  The newest entries, and whether there is history to clear anywhere in the journal. */
+export type JournalPage = JournalPage_Serialize | JournalPage_Deserialize;
+
+/**  The newest entries, and whether there is history to clear anywhere in the journal. */
+export type JournalPage_Deserialize = {
+	entries: JournalEntry_Deserialize[],
+	canClear: boolean,
+};
+
+/**  The newest entries, and whether there is history to clear anywhere in the journal. */
+export type JournalPage_Serialize = {
+	entries: JournalEntry_Serialize[],
+	canClear: boolean,
+};
+
 /**  One key file in `~/.ssh`. */
 export type KeyFile = KeyFile_Serialize | KeyFile_Deserialize;
 
@@ -1277,6 +1343,28 @@ export type KeyFile_Serialize = {
 	encrypted: boolean,
 	/**  A public key alone, which signs through the agent. */
 	publicOnly: boolean,
+};
+
+export type LaunchConfirmation = {
+	appId: string,
+	appName: string,
+	count: number,
+};
+
+export type LaunchRequest = LaunchRequest_Serialize | LaunchRequest_Deserialize;
+
+export type LaunchRequest_Deserialize = {
+	paths: string[],
+	appId: string,
+	remember: boolean,
+	confirmed?: LaunchConfirmation | null,
+};
+
+export type LaunchRequest_Serialize = {
+	paths: string[],
+	appId: string,
+	remember: boolean,
+	confirmed: LaunchConfirmation | null,
 };
 
 export type LeftItem = {
@@ -1550,7 +1638,9 @@ export type PrefKey =
 /**  The UI's settings. */
 "ui:settings" | 
 /**  The UI's session: its tabs, layout and workspaces. */
-"ui:session";
+"ui:session" | 
+/**  The installed version and any unread release notes. */
+"ui:changelog";
 
 /**  The start of a text file. */
 export type PreviewText = {
@@ -1620,6 +1710,8 @@ export type RemoteCaps = {
 	canRead: boolean,
 	canWrite: boolean,
 	canCreateFolders: boolean,
+	/**  A whole SMB server lists shares at its root. Only the shares hold files. */
+	rootListsShares: boolean,
 	canRename: boolean,
 	canDelete: boolean,
 	canRecursiveDelete: boolean,

@@ -16,11 +16,21 @@ use super::query::{query_all, with_tx, Context, Fault, Record, Sql};
 use super::{now_millis, Db};
 use crate::error::Result;
 
-pub use writer::{Batch, ItemPhase, ItemRow, JobRow, JournalWriter};
+pub use writer::{Batch, ItemPhase, ItemRow, JobFollowUp, JobRow, JournalWriter};
 
-/// How many finished entries are kept; older ones are pruned. Interrupted
-/// jobs not yet dismissed are kept besides.
+/// How many entries to keep in addition to those the queue still needs.
 pub(super) const KEPT_FINISHED: i64 = 200;
+
+// Only history can go. For a failed job, dismissed_at records when the
+// queue no longer offers either retry. Quick actions never have a retry.
+// A cancellation can still own stages to clean up after a crash.
+const CLEARABLE: &str = "finished_at IS NOT NULL AND (
+    kind = 'log' OR status = 'completed'
+    OR (status IN ('failed', 'interrupted') AND dismissed_at IS NOT NULL)
+    OR (status = 'cancelled' AND NOT EXISTS (
+        SELECT 1 FROM journal_items WHERE job_id = journal.id
+    ))
+)";
 
 const READING: &str = "Unable to read the operation journal";
 const WRITING: &str = "Unable to update the operation journal";
@@ -43,6 +53,14 @@ impl JournalKind {
             _ => None,
         }
     }
+}
+
+/// The newest entries, and whether there is history to clear anywhere in the journal.
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalPage {
+    pub entries: Vec<JournalEntry>,
+    pub can_clear: bool,
 }
 
 /// A row as the Log shows it.
@@ -159,17 +177,36 @@ fn kind_column(row: &Row<'_>, index: usize) -> rusqlite::Result<JournalKind> {
     })
 }
 
+fn page(conn: &Connection, limit: u32) -> Sql<JournalPage> {
+    let entries = JournalEntry::select_all(
+        conn,
+        "ORDER BY COALESCE(finished_at, updated_at) DESC, created_at DESC, id DESC LIMIT ?1",
+        [limit],
+    )
+    .ctx(READING)?;
+    let can_clear = conn
+        .query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM journal WHERE {CLEARABLE})"),
+            [],
+            |row| row.get(0),
+        )
+        .ctx(READING)?;
+    Ok(JournalPage { entries, can_clear })
+}
+
 impl Db {
-    /// The newest `limit` entries, newest first: what the Log shows.
-    pub fn journal_summaries(&self, limit: u32) -> Result<Vec<JournalEntry>> {
+    pub fn journal_list(&self, limit: u32) -> Result<JournalPage> {
+        self.run(|conn| with_tx(conn, READING, |tx| page(tx, limit)))
+    }
+
+    /// Read back the surviving entries in the same transaction as the delete.
+    /// The display limit never restricts which entries are cleared.
+    pub fn journal_clear(&self, limit: u32) -> Result<JournalPage> {
         self.run(|conn| {
-            JournalEntry::select_all(
-                conn,
-                "ORDER BY COALESCE(finished_at, updated_at) DESC, created_at DESC, id DESC \
-                 LIMIT ?1",
-                [limit],
-            )
-            .ctx(READING)
+            with_tx(conn, "Unable to clear the operation journal", |tx| {
+                trim(tx, 0).ctx("Unable to clear the operation journal")?;
+                page(tx, limit)
+            })
         })
     }
 
@@ -283,23 +320,31 @@ pub(super) fn reconcile(conn: &Connection) -> Sql<()> {
             [],
         )
         .ctx(RECONCILING)?;
+        // Failed jobs, unlike interruptions, cannot be retried after a restart.
+        tx.execute(
+            "UPDATE journal SET dismissed_at = ?1
+             WHERE kind = 'job' AND status = 'failed' AND dismissed_at IS NULL",
+            [now_millis()],
+        )
+        .ctx(RECONCILING)?;
         prune(tx)
     })
 }
 
-/// Keeps only the newest finished entries, besides interrupted jobs not yet
-/// dismissed. Unfinished ones are never pruned. A job's items go with it.
 fn prune(conn: &Connection) -> Sql<()> {
+    trim(conn, KEPT_FINISHED).ctx("Unable to prune the operation journal")
+}
+
+fn trim(conn: &Connection, keep: i64) -> rusqlite::Result<()> {
     conn.execute(
-        "DELETE FROM journal WHERE id IN (
-           SELECT id FROM journal
-           WHERE finished_at IS NOT NULL
-             AND NOT (status = 'interrupted' AND dismissed_at IS NULL)
-           ORDER BY finished_at DESC, updated_at DESC, id DESC
-           LIMIT -1 OFFSET ?1
-         )",
-        [KEPT_FINISHED],
-    )
-    .ctx("Unable to prune the operation journal")?;
+        &format!(
+            "DELETE FROM journal WHERE id IN (
+               SELECT id FROM journal WHERE {CLEARABLE}
+               ORDER BY finished_at DESC, updated_at DESC, id DESC
+               LIMIT -1 OFFSET ?1
+             )"
+        ),
+        [keep],
+    )?;
     Ok(())
 }

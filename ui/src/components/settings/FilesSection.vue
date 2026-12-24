@@ -74,6 +74,35 @@ const dateStyles = STYLES.map((style) => ({ ...style, detail: formatModified(now
       />
     </SettingRow>
     <SettingRow
+      id="settings-favorite-action"
+      label="When clicking a file favourite"
+      hint="Both actions are available by right-clicking the favourite."
+      stacked
+    >
+      <ChoiceGroup
+        id="settings-favorite-action"
+        layout="list"
+        :model-value="current.favoriteFileAction"
+        :options="[{ value: 'show', label: 'Show in containing folder' }, { value: 'open', label: 'Open in default application' }]"
+        labelledby="settings-favorite-action-label"
+        describedby="settings-favorite-action-hint"
+        @update:model-value="(value: string) => settings.update({ favoriteFileAction: value as Settings['favoriteFileAction'] })"
+      />
+    </SettingRow>
+    <SettingRow
+      id="settings-favorite-label"
+      label="Show “File” label on favourites"
+      hint="Mark files in the sidebar and Places menu."
+    >
+      <ToggleSwitch
+        id="settings-favorite-label"
+        :model-value="current.showFavoriteFileLabel"
+        aria-labelledby="settings-favorite-label-label"
+        aria-describedby="settings-favorite-label-hint"
+        @update:model-value="(value: boolean) => settings.update({ showFavoriteFileLabel: value })"
+      />
+    </SettingRow>
+    <SettingRow
       id="settings-alternate-rows"
       label="Alternate row colours"
       hint="Shades every other row of the list, to follow a row across."

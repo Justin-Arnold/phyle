@@ -15,6 +15,8 @@ use crate::transfer;
 /// `batches` as they arrive, unsorted and tagged, and then a last message
 /// marked done. It fails when the folder can't be listed, sends nothing for
 /// 30 seconds, or is stopped with `folder_list_stop`.
+/// A quiet listing never prompts for a remote sign-in.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 #[specta::specta]
 pub async fn folder_list(
@@ -22,11 +24,12 @@ pub async fn folder_list(
     sudo_password: Option<String>,
     listing: String,
     batches: Channel<ListingBatch>,
+    quiet: bool,
     remotes: State<'_, Remotes>,
     store: State<'_, Db>,
     listings: State<'_, Listings>,
 ) -> Result<()> {
-    listing::serve(
+    let work = listing::serve(
         &remotes,
         &listings,
         path,
@@ -43,8 +46,12 @@ pub async fn folder_list(
                     )
                 })
         },
-    )
-    .await
+    );
+    if quiet {
+        crate::provider::prompt::quietly(work).await
+    } else {
+        work.await
+    }
 }
 
 /// Stops the listing `listing`, even one that hasn't started yet.
@@ -79,6 +86,12 @@ pub async fn file_create(
     remotes: State<'_, Remotes>,
 ) -> Result<()> {
     transfer::create_file(&remotes, path, sudo_password).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn entry_exists(path: String, remotes: State<'_, Remotes>) -> Result<bool> {
+    crate::provider::prompt::quietly(transfer::entry_exists(&remotes, path)).await
 }
 
 #[tauri::command]

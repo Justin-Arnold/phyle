@@ -272,7 +272,9 @@ fn the_remote_edit_path_is_the_remote_uri_of_the_target() {
 #[test]
 fn an_ended_watch_removes_its_copy_unless_it_holds_changes_not_uploaded() {
     let copy_in = |name: &str| {
-        let copy = opened::new_folder(opened::Kind::Remote).unwrap().join(name);
+        let copy = opened::new_folder(opened::Kind::Remote, Some(1))
+            .unwrap()
+            .join(name);
         std::fs::write(&copy, "x").unwrap();
         copy
     };

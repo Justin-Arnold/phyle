@@ -1,5 +1,7 @@
 ---
+import { latest, releaseLink } from '../data/changelog';
 import Logo from './Logo.astro';
+import LicenseLink from './LicenseLink.astro';
 import { SOURCE_URL } from '../data/nav';
 import { href } from '../lib/url';
 ---
@@ -21,6 +23,7 @@ import { href } from '../lib/url';
 				<ul role="list">
 					<li><a href={href('/')}>Home</a></li>
 					<li><a href={href('/install/')}>Install</a></li>
+					<li><a href={href('/changelog/')}>Changelog</a></li>
 					<li><a href={href('/roadmap/')}>Roadmap</a></li>
 				</ul>
 			</div>
@@ -43,6 +46,6 @@ import { href } from '../lib/url';
 		</nav>
 	</div>
 	<div class="wrap footer-base">
-		<span>Version 0.1.2 · MIT License</span>
+		<span><a href={releaseLink(latest.version)}>Version {latest.version}</a> · <LicenseLink version={latest.version} /></span>
 	</div>
 </footer>

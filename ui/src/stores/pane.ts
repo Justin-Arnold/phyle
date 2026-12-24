@@ -21,9 +21,11 @@ import {
   canGoForward,
   historyBack,
   historyForward,
+  historyFollow,
   historyStart,
   historyVisit,
   type History,
+  type Navigation,
 } from '@/model/history';
 import { mountPointOf } from '@/model/mounts';
 import { formatLocation, nameOf, parentOf, parseLocation } from '@/model/paths';
@@ -69,11 +71,27 @@ const BIG_FOLDER = 50_000;
 const KEPT_BACKGROUND_TABS = 2;
 const KEPT_BACKGROUND_ENTRIES = 1500;
 
+/** A follow waits for a real match before taking over the tab's listing. */
+interface Follow {
+  signal: AbortSignal;
+  allow: () => boolean;
+}
+
+type NavigationStarted = (direction: Navigation) => ((path: string) => void) | undefined;
+
+interface ListingOptions extends OpenOptions {
+  history?: History;
+  arrived?: (path: string) => void;
+  follow?: Follow;
+}
+
 export interface OpenOptions {
   /** Add the folder to the back/forward history (the default). */
   record?: boolean;
   /** The path to put the cursor on, such as the folder just left. */
   focus?: string;
+  /** Reveal this exact item. Never substitute the first row if it is absent. */
+  reveal?: { path: string; kind: 'file' | 'directory' };
 }
 
 /** What a tab starts from: a new tab, one restored from the session, or one moved from the other pane. */
@@ -123,6 +141,10 @@ interface Tab {
   readonly levels: ComputedRef<readonly number[]>;
   readonly paths: ComputedRef<readonly string[]>;
   latestRequest: number;
+  /** Rapid history presses count from the last request, even before its first row. */
+  pendingHistory?: History;
+  /** The item to reveal when retrying a listing after an access prompt. */
+  retryReveal?: OpenOptions['reveal'];
   /** The latest listing asked for each open folder, so an older answer is dropped. */
   folderRequests: Map<string, number>;
   /** The listing of the tab's folder under way, stopped when the tab moves on. */
@@ -170,7 +192,7 @@ async function fullPath(path: string): Promise<string> {
 }
 
 /** Whether a folder belongs in Recents: real local and remote folders only. */
-function isRecordable(path: string): boolean {
+export function isRecordable(path: string): boolean {
   if (path === SYNTHETIC_ROOT || path.startsWith(`${SYNTHETIC_ROOT}/`)) {
     return false;
   }
@@ -189,6 +211,7 @@ function definePane(id: PaneId) {
   return defineStore(`pane:${id}`, () => {
     const settings = useSettings();
     const tabs = new Map<string, Tab>();
+    let navigationStarted: NavigationStarted | undefined;
 
     function createTab(seed: TabSeed): Tab {
       const state = shallowReactive<TabState>({
@@ -311,31 +334,41 @@ function definePane(id: PaneId) {
     async function openIn(
       tab: Tab,
       asked: string,
-      options: OpenOptions = {},
+      options: ListingOptions = {},
       sudoPassword: string | null = null,
       mountTried = false,
     ): Promise<boolean> {
-      const request = ++tab.latestRequest;
-      tab.listing?.stop();
-      tab.listing = null;
       const s = tab.state;
-      s.loading = true;
-      if (sudoPassword === null) {
-        s.error = null;
-        s.denied = false;
-        s.untrusted = false;
-        s.signInNeeded = false;
-      }
+      const { follow } = options;
+      const begin = () => {
+        const request = ++tab.latestRequest;
+        tab.pendingHistory = options.history;
+        tab.retryReveal = undefined;
+        tab.listing?.stop();
+        tab.listing = null;
+        s.loading = true;
+        if (sudoPassword === null) {
+          s.error = null;
+          s.denied = false;
+          s.untrusted = false;
+          s.signInNeeded = false;
+        }
+        return request;
+      };
+      // A speculative listing must leave even a streaming or failed folder
+      // alone until the other pane has a match it can actually show.
+      let request = follow ? null : begin();
+      const current = () => request === null ? !follow?.signal.aborted : request === tab.latestRequest;
       const path = await fullPath(asked);
-      if (request !== tab.latestRequest) {
+      if (!current()) {
         return false;
       }
-      const reload = path === s.location && s.entries.length > 0;
+      const reload = !follow && !options.reveal && path === s.location && s.entries.length > 0;
       const gathered: Entry[] = [];
       let switched = false;
       let arrived = performance.now();
       // The item the cursor goes to once it arrives, and the items picked again, for a let-go tab.
-      let want = options.focus;
+      let want = options.reveal?.path ?? options.focus;
       let repick: readonly string[] = [];
       // The selection set while placing the cursor is still ours: you haven't moved it since.
       let placed: Selection | null = null;
@@ -343,6 +376,12 @@ function definePane(id: PaneId) {
       const place = () => {
         const paths = tab.paths.value;
         const selection = createSelection(paths, want);
+        if (options.reveal) {
+          const row = tab.visible.value[selection.cursor];
+          placed = row?.path === options.reveal.path && row.kind === options.reveal.kind ? selection : createSelection([]);
+          s.selection = placed;
+          return;
+        }
         const existing = new Set(paths);
         const picked = repick.filter((each) => existing.has(each));
         placed = picked.length > 0 ? { ...selection, picked: new Set(picked) } : selection;
@@ -351,9 +390,18 @@ function definePane(id: PaneId) {
 
       // The tab moves to the folder: the first batch is here, or the folder is empty.
       const switchTo = (first: readonly Entry[]) => {
+        if (follow) {
+          if (!follow.allow()) {
+            listing.stop();
+            return;
+          }
+          follow.signal.removeEventListener('abort', cancel);
+          request = begin();
+          tab.listing = listing;
+        }
         const restore = tab.dropped;
         tab.dropped = null;
-        if (path === s.location && restore) {
+        if (path === s.location && restore && !options.reveal) {
           // A tab whose listing was let go gets its selection back.
           s.entries = first;
           want = restore.focus ?? undefined;
@@ -367,7 +415,9 @@ function definePane(id: PaneId) {
           s.entries = first;
           tab.typed = emptyTypeAhead;
           tab.scrollTop = 0;
-          if (options.record !== false) {
+          if (options.history) {
+            s.history = options.history;
+          } else if (options.record !== false) {
             s.history = s.history ? historyVisit(s.history, path) : historyStart(path);
           }
           if (isNewFolder && inDesktopApp() && isRecordable(path)) {
@@ -381,11 +431,13 @@ function definePane(id: PaneId) {
         }
         place();
         switched = true;
+        tab.pendingHistory = undefined;
         s.streaming = true;
+        options.arrived?.(path);
       };
 
       const onBatch = (batch: readonly Entry[]) => {
-        if (request !== tab.latestRequest) {
+        if (!current()) {
           return;
         }
         arrived = performance.now();
@@ -407,17 +459,28 @@ function definePane(id: PaneId) {
         }
       };
 
-      const listing = folderSource().stream(path, sudoPassword, onBatch);
-      tab.listing = listing;
+      const listing = folderSource().stream(path, sudoPassword, onBatch, follow !== undefined);
+      const cancel = () => listing.stop();
+      if (follow) {
+        follow.signal.addEventListener('abort', cancel, { once: true });
+      } else {
+        tab.listing = listing;
+      }
       try {
         await listing.done;
-        if (request !== tab.latestRequest) {
+        if (!current()) {
           return false;
         }
         if (reload) {
           changeList(tab, () => {
             s.entries = gathered;
           });
+          // Two rapid history presses can land on an earlier visit to
+          // this same folder without ever displaying the one in between.
+          if (options.history) {
+            s.history = options.history;
+            options.arrived?.(path);
+          }
           // A reload of the folder reloads the folders open inside it too.
           for (const folder of s.expanded.keys()) {
             void loadFolder(tab, folder, { quiet: true });
@@ -425,9 +488,20 @@ function definePane(id: PaneId) {
         } else {
           if (!switched) {
             switchTo([]);
+            if (!switched) {
+              return false;
+            }
           }
           // The approved limit is for a 50,000-item folder; smaller ones are recorded apart.
           void measureSpan(s.entries.length >= BIG_FOLDER ? 'open-folder' : 'open-small-folder', arrived);
+        }
+        if (options.reveal && s.selection.cursor < 0 && s.selection === placed) {
+          const { path: target, kind } = options.reveal;
+          const entry = s.entries.find((item) => item.path === target);
+          const reason = entry?.isHidden
+            ? 'is hidden. Turn on Show hidden files to see it.'
+            : `is no longer available as a ${kind === 'file' ? 'file' : 'folder'}.`;
+          useNotices().show(`“${nameOf(target)}” ${reason}`, 'error');
         }
         s.listed += 1;
         if (sudoPassword !== null) {
@@ -441,12 +515,16 @@ function definePane(id: PaneId) {
         if (sudoPassword !== null && (code === 'sudo_rejected' || code === 'sudo_needs_password')) {
           throw failure;
         }
-        if (request !== tab.latestRequest || code === 'cancelled') {
+        if (!current() || code === 'cancelled') {
           return false;
+        }
+        if (follow && !switched) {
+          // No indirect mounting, elevation, sign-in or trust prompts.
+          throw failure;
         }
         // A folder on a drive that isn't mounted: mount the drive and try once more.
         if (code === 'missing' && !switched && !mountTried && mountPointOf(path) !== null) {
-          if (await useDrives().mountFor(path)) {
+          if (await useDrives().mountFor(path) && request === tab.latestRequest) {
             return openIn(tab, path, options, null, true);
           }
         }
@@ -460,6 +538,9 @@ function definePane(id: PaneId) {
           s.denied = code === 'denied' && sudoAllowed([path]);
           s.untrusted = code === 'remote_host_key_unknown';
           s.signInNeeded = code === 'remote_sign_in_needed';
+          if (s.denied || s.untrusted || s.signInNeeded) {
+            tab.retryReveal = options.reveal;
+          }
           if (path !== s.location) {
             // A folder that wouldn't open still becomes the tab's place, so the error shows where it belongs.
             s.location = path;
@@ -471,7 +552,9 @@ function definePane(id: PaneId) {
         }
         return false;
       } finally {
+        follow?.signal.removeEventListener('abort', cancel);
         if (request === tab.latestRequest) {
+          tab.pendingHistory = undefined;
           s.loading = false;
           s.streaming = false;
           tab.listing = null;
@@ -487,7 +570,18 @@ function definePane(id: PaneId) {
       tab.folderListings.clear();
     }
 
-    const open = (path: string, options: OpenOptions = {}) => openIn(active.value, path, options);
+    function open(path: string, options: OpenOptions = {}): Promise<boolean> {
+      const arrived = path !== state.value.location ? navigationStarted?.('visit') : undefined;
+      return openIn(active.value, path, { ...options, arrived });
+    }
+
+    function followFolder(path: string, direction: Navigation, follow: Follow): Promise<boolean> {
+      const history = state.value.history;
+      return openIn(active.value, path, {
+        follow,
+        history: history ? historyFollow(history, path, direction) : historyStart(path),
+      });
+    }
 
     /** Lists the folder that refused access again, through sudo, after asking for the password. */
     async function openAsAdministrator(): Promise<boolean> {
@@ -496,7 +590,7 @@ function definePane(id: PaneId) {
       const refusal = new PhyleError('denied', tab.state.error ?? 'Access was denied.', path);
       try {
         return await withPassword(`Opening “${nameOf(path) || path}”`, refusal, (password) =>
-          openIn(tab, path, { record: false }, password),
+          openIn(tab, path, { record: false, reveal: tab.retryReveal }, password),
         );
       } catch {
         // Cancelled, or the password was refused twice: the refusal stays shown.
@@ -524,7 +618,10 @@ function definePane(id: PaneId) {
           useNotices().failed('Couldn’t trust the server’s key', failure);
           return false;
         }
-        const listed = await openIn(tab, path, { record: false });
+        if (tab.state.location !== path || tab.state.loading) {
+          return false;
+        }
+        const listed = await openIn(tab, path, { record: false, reveal: tab.retryReveal });
         if (listed || !tab.state.untrusted || tab.state.location !== path) {
           return listed;
         }
@@ -539,7 +636,10 @@ function definePane(id: PaneId) {
       if (remote?.kind !== 'remote' || !(await useDrives().signIn(remote.remoteId))) {
         return false;
       }
-      return openIn(tab, path, { record: false });
+      if (tab.state.location !== path || tab.state.loading) {
+        return false;
+      }
+      return openIn(tab, path, { record: false, reveal: tab.retryReveal });
     }
     const refresh = () => (state.value.location ? open(state.value.location) : Promise.resolve(false));
 
@@ -656,6 +756,21 @@ function definePane(id: PaneId) {
       }
     }
 
+    // Child columns own their listings for as long as column view is mounted.
+    interface ColumnListings {
+      entriesIn(folder: string): readonly Entry[] | undefined;
+      refresh(folders: readonly string[]): Promise<void>;
+    }
+    let columns: ColumnListings | undefined;
+    function registerColumns(listings: ColumnListings): () => void {
+      columns = listings;
+      return () => {
+        if (columns === listings) {
+          columns = undefined;
+        }
+      };
+    }
+
     /** Whether the active tab shows `folder`'s items: it's the tab's folder, or open in place. */
     const showsFolder = (folder: string) => state.value.location === folder || state.value.expanded.has(folder);
 
@@ -667,12 +782,12 @@ function definePane(id: PaneId) {
       return state.value.expanded.has(folder) ? loadFolder(active.value, folder, { quiet: true }) : Promise.resolve();
     }
 
-    /** The items the active tab knows in `folder`: its own folder's, or an open folder's; null otherwise. */
+    /** Items already listed in the pane, an expanded folder or a child column. */
     function entriesIn(folder: string): readonly Entry[] | null {
       if (folder === state.value.location) {
         return state.value.entries;
       }
-      return state.value.expanded.get(folder) ?? null;
+      return state.value.expanded.get(folder) ?? columns?.entriesIn(folder) ?? null;
     }
 
     function goParent(): Promise<boolean> {
@@ -680,31 +795,18 @@ function definePane(id: PaneId) {
       return parent === null ? Promise.resolve(false) : open(parent, { focus: state.value.location });
     }
 
-    async function goBack(): Promise<boolean> {
+    function moveInHistory(direction: 'back' | 'forward'): Promise<boolean> {
       const tab = active.value;
-      const back = tab.state.history ? historyBack(tab.state.history) : null;
-      if (!back) {
-        return false;
+      const history = tab.pendingHistory ?? tab.state.history;
+      const next = history && (direction === 'back' ? historyBack(history) : historyForward(history));
+      if (!next) {
+        return Promise.resolve(false);
       }
-      const previous = tab.state.location;
-      const opened = await openIn(tab, back.entries[back.index] ?? '', { record: false, focus: previous });
-      if (opened) {
-        tab.state.history = back;
-      }
-      return opened;
-    }
-
-    async function goForward(): Promise<boolean> {
-      const tab = active.value;
-      const forward = tab.state.history ? historyForward(tab.state.history) : null;
-      if (!forward) {
-        return false;
-      }
-      const opened = await openIn(tab, forward.entries[forward.index] ?? '', { record: false });
-      if (opened) {
-        tab.state.history = forward;
-      }
-      return opened;
+      return openIn(tab, next.entries[next.index] ?? '', {
+        history: next,
+        focus: direction === 'back' ? tab.state.location : undefined,
+        arrived: navigationStarted?.(direction),
+      });
     }
 
     /** Applies a selection change from the model to the active tab's list. */
@@ -834,7 +936,7 @@ function definePane(id: PaneId) {
      */
     function newTab(
       seed: Partial<TabSeed> = {},
-      options: { show?: boolean; at?: number; focus?: string } = {},
+      options: { show?: boolean; at?: number; focus?: string; reveal?: OpenOptions['reveal'] } = {},
     ): string | null {
       if (!canAddTab(order.value)) {
         return null;
@@ -855,7 +957,7 @@ function definePane(id: PaneId) {
       }
       order.value = addTab(order.value, tab.id, { activate: show, at: options.at });
       if (path) {
-        void openIn(tab, path, { record: !seed.history, focus: options.focus });
+        void openIn(tab, path, { record: !seed.history, focus: options.focus, reveal: options.reveal });
         if (seed.history) {
           tab.state.history = seed.history;
         }
@@ -994,8 +1096,12 @@ function definePane(id: PaneId) {
       signIn,
       refresh,
       goParent,
-      goBack,
-      goForward,
+      goBack: () => moveInHistory('back'),
+      goForward: () => moveInHistory('forward'),
+      onNavigation(start: NavigationStarted) {
+        navigationStarted = start;
+      },
+      followFolder,
       select,
       setSort,
       setView,
@@ -1008,6 +1114,8 @@ function definePane(id: PaneId) {
       collapseFocused,
       showsFolder,
       reloadFolder,
+      registerColumns,
+      refreshColumns: (folders: readonly string[]) => columns?.refresh(folders),
       remoteChanged,
       entriesIn,
       typeToSelect,
@@ -1044,9 +1152,10 @@ export function usePane(id: PaneId) {
 export async function reloadShowing(folders: readonly (string | null)[]): Promise<void> {
   const wanted = [...new Set(folders.filter((folder): folder is string => folder !== null))];
   await Promise.all(
-    [usePane('left'), usePane('right')].flatMap((pane) =>
-      wanted.filter((folder) => pane.showsFolder(folder)).map((folder) => pane.reloadFolder(folder)),
-    ),
+    [usePane('left'), usePane('right')].flatMap((pane) => [
+      ...wanted.filter((folder) => pane.showsFolder(folder)).map((folder) => pane.reloadFolder(folder)),
+      pane.refreshColumns(wanted),
+    ]),
   );
 }
 
