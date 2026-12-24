@@ -230,6 +230,34 @@ describe('delete', () => {
 });
 
 describe('copy and move', () => {
+  it('copies all 30 picks to the destination chosen by mouse Back over the inactive pane', async () => {
+    const names = Array.from({ length: 30 }, (_, index) => `photo-${index}.jpg`);
+    for (const name of names) {
+      backend.add(`/photos/${name}`);
+    }
+    await usePane('left').open('/photos');
+    await usePane('right').open(HOME);
+    await userEvent.keyboard('{Control>}a{/Control}');
+    const row = list('right')!.querySelector('[role=option]')!;
+    const back = () => row.dispatchEvent(new MouseEvent('mousedown', { button: 3, bubbles: true }));
+    await userEvent.keyboard('{F7}');
+    await expect.poll(dialogField).not.toBeNull();
+    back();
+    expect(usePane('right').loading).toBe(false);
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(dialog).toBeNull();
+    back();
+    await expect.poll(() => usePane('right').location).toBe(DOCS);
+    expect(document.activeElement).toBe(list('left'));
+    await userEvent.keyboard('{F5}');
+    await expect.poll(() => backend.started('copy')).toHaveLength(1);
+    const items = backend.started('copy')[0]!.items;
+    expect(items).toHaveLength(30);
+    for (const name of names) {
+      expect(items).toContainEqual(expect.objectContaining({ from: `/photos/${name}`, to: `${DOCS}/${name}` }));
+    }
+  });
+
   it('copies to the other pane with F5, asking about a clash first', async () => {
     // Pick b.txt and notes.txt, which follow the docs folder.
     await focusLeft(`${HOME}/b.txt`);

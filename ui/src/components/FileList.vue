@@ -14,6 +14,7 @@ import type { Entry } from '@/model/entry';
 import type { SortKey } from '@/model/sorting';
 import { chordFromEvent, resolve } from '@/model/keymap';
 import { clickRow, moveCursor, type ClickOptions } from '@/model/selection';
+import { isHistoryButton } from '@/interaction/history';
 import { isTypeAheadKey } from '@/model/typeAhead';
 import { gridLayout, gridScrollToReveal, gridWindow, listWindow, scrollToReveal } from '@/model/virtualWindow';
 import { parentOf } from '@/model/paths';
@@ -399,6 +400,9 @@ let press: Press | null = null;
 const onDisclosure = (target: EventTarget | null) => target instanceof Element && target.closest('[data-disclosure]') !== null;
 
 function onPointerDown(event: PointerEvent): void {
+  if (isHistoryButton(event)) {
+    return;
+  }
   workspace.activate(props.paneId);
   scroller.value?.focus({ preventScroll: true });
   const index = rowIndexAt(event.target);

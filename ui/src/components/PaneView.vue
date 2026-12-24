@@ -1,6 +1,7 @@
 <script setup vapor lang="ts">
 import { computed, ref } from 'vue';
 import { formatSize } from '@/model/format';
+import { isHistoryButton } from '@/interaction/history';
 import { usePane, type PaneId } from '@/stores/pane';
 import { useLibrary } from '@/stores/library';
 import { useWorkspace } from '@/stores/workspace';
@@ -45,6 +46,29 @@ const status = computed(() => {
 /** While a folder is still arriving, how much of it has come. */
 const loadingText = computed(() => (pane.streaming ? `Loading… ${itemCount(pane.visible.length)}` : 'Loading…'));
 
+function onPointerDown(event: PointerEvent): void {
+  if (isHistoryButton(event)) {
+    // Leave the usual mousedown in place but keep focus off the list.
+    event.stopPropagation();
+    return;
+  }
+  workspace.activate(props.paneId);
+}
+
+// Wry sends mousedown and mouseup for side buttons, without pointerdown.
+// A GTK double or triple press also sends an extra down with detail > 1.
+function onMouseDown(event: MouseEvent): void {
+  if (!isHistoryButton(event)) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  if ((!event.isTrusted && event.detail > 1) || document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) {
+    return;
+  }
+  void (event.button === 3 ? pane.goBack() : pane.goForward());
+}
+
 function openTyped(path: string): void {
   void pane.open(path);
   workspace.focusPane(props.paneId);
@@ -65,7 +89,9 @@ function onEditing(on: boolean): void {
   <section
     class="flex min-w-0 flex-1 flex-col"
     :aria-label="paneId === 'left' ? 'Left pane' : 'Right pane'"
-    @pointerdown.capture="workspace.activate(paneId)"
+    :data-history-pane="paneId"
+    @pointerdown.capture="onPointerDown"
+    @mousedown.capture="onMouseDown"
   >
     <!-- The active pane's accent bar: the top bar's controls act on this pane. -->
     <div

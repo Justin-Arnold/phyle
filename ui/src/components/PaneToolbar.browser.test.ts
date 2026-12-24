@@ -3,6 +3,7 @@ import { page, userEvent } from 'vitest/browser';
 import { createPinia, setActivePinia } from 'pinia';
 import { createVaporApp, nextTick } from 'vue';
 import { mockWindows } from '@tauri-apps/api/mocks';
+import { preventWebHistory } from '@/interaction/history';
 import { useLayout } from '@/stores/layout';
 import { useLibrary } from '@/stores/library';
 import { usePane } from '@/stores/pane';
@@ -96,6 +97,37 @@ afterEach(() => {
 });
 
 describe('the toolbar', () => {
+  it('navigates the hovered tab without changing the source selection or focus', async () => {
+    const left = usePane('left');
+    const right = usePane('right');
+    await right.open(`${HOME}/docs/inner`);
+    await right.open(HOME);
+    await userEvent.keyboard('{Control>}a{/Control}');
+    const selected = left.selectedPaths;
+    expect(selected.length).toBeGreaterThan(1);
+    const row = document.querySelector<HTMLElement>('[data-pane=right] [role=option]')!;
+    const press = new MouseEvent('mousedown', { button: 3, bubbles: true, cancelable: true });
+    row.dispatchEvent(new PointerEvent('pointerdown', { button: 3, bubbles: true }));
+    row.dispatchEvent(press);
+    row.dispatchEvent(new MouseEvent('mousedown', { button: 3, detail: 2, bubbles: true }));
+    expect(press.defaultPrevented).toBe(true);
+    await expect.poll(() => right.location).toBe(`${HOME}/docs/inner`);
+    await expect.poll(() => right.canGoForward).toBe(true);
+    const rightPane = document.querySelector('[data-history-pane=right]')!;
+    const forward = () => rightPane.dispatchEvent(new MouseEvent('mousedown', { button: 4, bubbles: true }));
+    forward();
+    await expect.poll(() => right.location).toBe(HOME);
+    await expect.poll(() => right.canGoForward).toBe(false);
+    forward();
+    const release = new MouseEvent('mouseup', { button: 3, cancelable: true });
+    preventWebHistory(release);
+    expect(release.defaultPrevented).toBe(true);
+    expect(right.loading).toBe(false);
+    expect(inPane('left')).toBe(true);
+    expect(useWorkspace().activePane).toBe('left');
+    expect(left.selectedPaths).toEqual(selected);
+  });
+
   it('acts on the active pane, and moves to the other pane when it’s activated', async () => {
     await expect.poll(folderName).toBe('test');
     expect(activeBar('left')?.classList).toContain('bg-accent');

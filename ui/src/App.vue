@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, watch } from 'vue';
 import { applyAppearance } from '@/theme/appearance';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { preventWebHistory } from '@/interaction/history';
 import { inDesktopApp } from '@/api/window';
 import { probePort, runProbe } from '@/diagnostics/probe';
 import TimingOverlay from '@/diagnostics/TimingOverlay.vue';
@@ -170,11 +171,15 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
-onMounted(() => window.addEventListener('keydown', onKeydown));
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown);
+  window.addEventListener('mouseup', preventWebHistory, true);
+});
 
 onBeforeUnmount(() => {
   stopDrops?.();
   window.removeEventListener('keydown', onKeydown);
+  window.removeEventListener('mouseup', preventWebHistory, true);
 });
 </script>
 
