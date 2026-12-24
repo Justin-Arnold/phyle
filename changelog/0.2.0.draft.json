@@ -2,6 +2,24 @@
   "title": "Everyday improvements",
   "features": [
     {
+      "title": "Browse in step",
+      "roadmap": "browse-in-step",
+      "description": "Link two local or remote folders and open a subfolder on either side to follow it on the other. If a folder is missing, Phyle waits for the next match. If a move would clear a selection, it unlinks instead.",
+      "docs": "/docs/panes-and-navigation/#browse-in-step"
+    },
+    {
+      "title": "List column widths for each pane",
+      "roadmap": "column-widths",
+      "description": "Resize Size and Modified separately on each side. Phyle makes room for names in narrow panes and restores your preferred widths when you widen them.",
+      "docs": "/docs/panes-and-navigation/#list-column-widths"
+    },
+    {
+      "title": "Mouse Back and Forward",
+      "roadmap": "mouse-navigation",
+      "description": "Use the side buttons to navigate the pane under the pointer. Change a copy destination while keeping the files selected in the other pane.",
+      "docs": "/docs/panes-and-navigation/#history"
+    },
+    {
       "title": "Clear the Log",
       "roadmap": "clear-log",
       "description": "Choose Clear Log in the preview panel’s Log tab to remove old history. Phyle keeps active jobs, failures you can retry, undismissed interruptions and cancellations that still need cleanup.",
@@ -72,6 +90,17 @@
     }
   ],
   "fixes": [
+    {
+      "title": "Desktop folders, terminals and shortcuts",
+      "roadmap": "smaller-fixes",
+      "description": "Starter favourites follow your desktop’s folder settings. Phyle recognises four more terminals and leaves Alt+F1 and Alt+F2 free for your desktop. Use Tab to switch panes.",
+      "docs": "/docs/panes-and-navigation/#panes-and-tabs"
+    },
+    {
+      "title": "Administrator passwords and build instructions",
+      "description": "Phyle recognises a rejected sudo password across system languages. The build instructions now give the required Rust version of 1.95 or newer.",
+      "docs": "/docs/building-from-source/"
+    },
     {
       "title": "Private temporary copies",
       "description": "Phyle keeps temporary copies of remote files and archive entries in folders only your user account can access. This also covers files prepared for custom tools."
