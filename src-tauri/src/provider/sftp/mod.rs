@@ -641,7 +641,17 @@ impl Provider for Sftp {
                 }
             })
             .await
-            .map_err(|failure| self.fault(ErrorKind::RemoteFailed, inner, failure))?;
+            .map_err(|failure| {
+                let kind = match &failure {
+                    Failure::Sftp(SftpError::Status(status)) => match status.status_code {
+                        StatusCode::NoSuchFile => ErrorKind::Missing,
+                        StatusCode::PermissionDenied => ErrorKind::Denied,
+                        _ => ErrorKind::RemoteFailed,
+                    },
+                    _ => ErrorKind::RemoteFailed,
+                };
+                self.fault(kind, inner, failure)
+            })?;
         let folder = object::clean(inner);
         let uri = self.uri(inner);
 

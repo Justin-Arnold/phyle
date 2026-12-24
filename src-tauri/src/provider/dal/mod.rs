@@ -185,15 +185,36 @@ impl Provider for Dal {
     async fn list(&self, inner: &str) -> Result<Listing<'_>> {
         let folder = object::folder(inner);
         let uri = self.uri(inner);
-        let lister = self
+        let fault = move |error: opendal::Error| {
+            let kind = match error.kind() {
+                DalErrorKind::NotFound => ErrorKind::Missing,
+                DalErrorKind::PermissionDenied => ErrorKind::Denied,
+                _ if is_unreachable(&error) => ErrorKind::RemoteUnreachable,
+                _ => ErrorKind::RemoteFailed,
+            };
+            Error::new(kind, error.to_string()).at(&uri)
+        };
+        let mut lister = self
             .op
             .lister(&folder)
             .await
-            .map_err(|error| self.fault(ErrorKind::RemoteFailed, inner, error))?;
-
-        Ok(lister
-            .map_err(move |error| Error::new(ErrorKind::RemoteFailed, error.to_string()).at(&uri))
-            .try_filter(move |entry| future::ready(!object::same(entry.path(), &folder)))
+            .map_err(&fault)?
+            .map_err(fault.clone())
+            .try_filter(move |entry| future::ready(!object::same(entry.path(), &folder)));
+        // OpenDAL can return an empty listing for an absent prefix. Check
+        // only empty subfolders so a missing match never replaces a pane.
+        let first = lister.try_next().await?;
+        if first.is_none() && !object::clean(inner).is_empty() {
+            let (_, metadata) = self.stat_either(inner).await.map_err(fault)?;
+            if !metadata.is_dir() {
+                return Err(
+                    Error::new(ErrorKind::NotAFolder, "It's a file, not a folder.")
+                        .at(self.uri(inner)),
+                );
+            }
+        }
+        Ok(stream::iter(first.map(Ok))
+            .chain(lister)
             .map_ok(|entry| entry_of(&self.remote, &entry))
             .ready_chunks(LIST_BATCH)
             .flat_map(|ready| stream::iter(batches(ready)))

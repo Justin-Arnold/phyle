@@ -699,7 +699,17 @@ impl Provider for Smb {
                 async move { tree.open_directory_reader(connection, &path).await }
             })
             .await
-            .map_err(|failure| self.fault(ErrorKind::RemoteFailed, inner, failure))?;
+            .map_err(|failure| {
+                let kind = match &failure {
+                    Failure::Call(error) | Failure::Share(_, error) => match error.kind() {
+                        SmbKind::NotFound => ErrorKind::Missing,
+                        SmbKind::AccessDenied => ErrorKind::Denied,
+                        _ => ErrorKind::RemoteFailed,
+                    },
+                    Failure::Connect(_) => ErrorKind::RemoteFailed,
+                };
+                self.fault(kind, inner, failure)
+            })?;
         let folder = object::clean(inner);
         let uri = self.uri(inner);
         let deleted = self.deleted_in(&folder);

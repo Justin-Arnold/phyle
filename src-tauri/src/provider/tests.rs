@@ -188,6 +188,15 @@ pub(crate) fn reads_walks_and_lookups(provider: &dyn Provider, root: &Path) {
     assert_eq!(walked, ["a/b", "a/b/file.txt"]);
 
     assert_eq!(run(provider.lookup("missing")).unwrap(), None);
+    let list_error = run(async { provider.list("missing").await?.try_concat().await })
+        .expect_err("a missing folder must not look like an empty one");
+    assert_eq!(list_error.kind, ErrorKind::Missing);
+    fs::create_dir(root.join("empty")).unwrap();
+    assert!(
+        run(async { provider.list("empty").await?.try_concat().await })
+            .expect("an existing empty folder")
+            .is_empty()
+    );
     let missing = run(provider.stat("missing")).expect_err("nothing is there");
     assert_eq!(missing.kind, ErrorKind::RemoteStatFailed);
     assert_eq!(missing.path, Some(provider.uri("missing")));
