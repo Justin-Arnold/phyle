@@ -47,11 +47,15 @@ export interface Settings {
   readonly terminalCommand: string;
   readonly customTools: readonly CustomTool[];
   readonly features: Features;
-  readonly columnWidths: { readonly name: number; readonly size: number; readonly modified: number };
+  readonly columnWidths: { readonly left: ColumnWidths; readonly right: ColumnWidths };
+}
+
+export interface ColumnWidths {
+  readonly size: number;
+  readonly modified: number;
 }
 
 export const COLUMN_LIMITS = {
-  name: { min: 160, max: 900, initial: 180 },
   size: { min: 72, max: 180, initial: 88 },
   modified: { min: 104, max: 280, initial: 126 },
 } as const;
@@ -80,11 +84,7 @@ export const defaultSettings: Settings = {
   terminalCommand: '',
   customTools: [],
   features: { workspaces: false, network: true },
-  columnWidths: {
-    name: COLUMN_LIMITS.name.initial,
-    size: COLUMN_LIMITS.size.initial,
-    modified: COLUMN_LIMITS.modified.initial,
-  },
+  columnWidths: { left: readWidths({}), right: readWidths({}) },
 };
 
 type Fields = Record<string, unknown>;
@@ -104,6 +104,13 @@ function text(value: unknown, limit: number): string {
 function width(value: unknown, limits: { min: number; max: number; initial: number }): number {
   const number = typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : limits.initial;
   return Math.min(limits.max, Math.max(limits.min, number));
+}
+
+function readWidths(fields: Fields): ColumnWidths {
+  return {
+    size: width(fields.size, COLUMN_LIMITS.size),
+    modified: width(fields.modified, COLUMN_LIMITS.modified),
+  };
 }
 
 function accent(value: unknown): string {
@@ -173,9 +180,9 @@ export function readSettings(saved: unknown): Settings {
       network: flag(features.network, defaultSettings.features.network),
     },
     columnWidths: {
-      name: width(widths.name, COLUMN_LIMITS.name),
-      size: width(widths.size, COLUMN_LIMITS.size),
-      modified: width(widths.modified, COLUMN_LIMITS.modified),
+      // Older versions saved a single flat pair shared by the two panes.
+      left: readWidths(isFields(widths.left) ? widths.left : widths),
+      right: readWidths(isFields(widths.right) ? widths.right : widths),
     },
   };
 }

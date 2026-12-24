@@ -56,13 +56,18 @@ describe('readSettings', () => {
     expect(readSettings({ features: [] }).features).toEqual({ workspaces: false, network: true });
   });
 
-  it('keeps column widths inside their limits', () => {
+  it('migrates shared widths to each side, keeping limits and unrelated preferences', () => {
     const settings = readSettings({ columnWidths: { name: 5, size: 10_000, modified: 'wide' } });
-    expect(settings.columnWidths).toEqual({
-      name: COLUMN_LIMITS.name.min,
-      size: COLUMN_LIMITS.size.max,
-      modified: COLUMN_LIMITS.modified.initial,
-    });
+    const bounded = { size: COLUMN_LIMITS.size.max, modified: COLUMN_LIMITS.modified.initial };
+    expect(settings.columnWidths).toEqual({ left: bounded, right: bounded });
+    const old = { size: 106, modified: 211 };
+    const upgraded = readSettings({ columnWidths: old, showHidden: true });
+    expect(upgraded.columnWidths).toEqual({ left: old, right: old });
+    const right = { size: 80, modified: 123 };
+    const next = { ...upgraded, columnWidths: { ...upgraded.columnWidths, right } };
+    expect(readSettings(JSON.parse(JSON.stringify(next)))).toEqual(next);
+    expect(readSettings({ columnWidths: { left: null, right: { size: -1, modified: 155 } } }).columnWidths)
+      .toEqual({ left: defaultSettings.columnWidths.left, right: { size: 72, modified: 155 } });
   });
 
   it('cleans custom tools and gives repeated ids their own', () => {

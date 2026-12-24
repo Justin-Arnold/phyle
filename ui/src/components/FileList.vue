@@ -65,6 +65,7 @@ const scrollTop = ref(0);
 const viewportHeight = ref(0);
 const viewportWidth = ref(0);
 const settings = useSettings();
+const widths = computed(() => settings.settings.columnWidths[props.paneId]);
 
 const isGrid = computed(() => pane.view === 'grid');
 const isColumns = computed(() => pane.view === 'columns');
@@ -683,13 +684,15 @@ onBeforeUnmount(() => {
       as="div"
       class="relative flex min-h-0 flex-1 flex-col"
       :style="{
-        '--col-size': `${settings.settings.columnWidths.size}px`,
-        '--col-modified': `${settings.settings.columnWidths.modified}px`,
+        '--col-size': `${widths.size}px`,
+        '--col-modified': `${widths.modified}px`,
       }"
       @contextmenu.capture="onContextMenu"
     >
       <ListHeader
         v-if="pane.view === 'list'"
+        :pane-id="paneId"
+        :widths="widths"
         :sort-key="pane.sortKey"
         :sort-direction="pane.sortDirection"
         @sort="(key: SortKey) => pane.setSort(key)"
