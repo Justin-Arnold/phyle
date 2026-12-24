@@ -18,6 +18,10 @@ const KNOWN_TERMINALS: &[&str] = &[
     "ghostty",
     "konsole",
     "gnome-terminal",
+    "ptyxis",
+    "kgx",
+    "xfce4-terminal",
+    "tilix",
     "xterm",
 ];
 
@@ -100,7 +104,19 @@ fn candidates(dir: &str, command: Option<&str>) -> Result<Vec<Vec<String>>> {
         .into_iter()
         .chain([vec!["xdg-terminal-exec".to_string()]])
         .chain(terminal.map(|terminal| vec![terminal]))
-        .chain(KNOWN_TERMINALS.iter().map(|name| vec![name.to_string()]))
+        .chain(KNOWN_TERMINALS.iter().map(|&name| match name {
+            // A running terminal server may have a different working directory.
+            // Ptyxis only applies --working-directory to an explicit action.
+            "ptyxis" => vec![
+                name.to_string(),
+                "--new-window".to_string(),
+                format!("--working-directory={dir}"),
+            ],
+            "kgx" | "xfce4-terminal" | "tilix" => {
+                vec![name.to_string(), format!("--working-directory={dir}")]
+            }
+            _ => vec![name.to_string()],
+        }))
         .collect())
 }
 

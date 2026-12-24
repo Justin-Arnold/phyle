@@ -68,3 +68,25 @@ fn a_missing_folder_is_refused() {
 
     assert_eq!(error.kind, ErrorKind::NotAFolder);
 }
+
+#[test]
+fn more_desktop_terminals_follow_gnome_terminal_and_precede_xterm() {
+    let list = candidates_of("/tmp/My Files", Some("custom"));
+    let programs: Vec<_> = list.iter().map(|words| words[0].as_str()).collect();
+    assert_eq!(&programs[..2], &["custom", "xdg-terminal-exec"]);
+    assert!(programs.ends_with(&[
+        "gnome-terminal",
+        "ptyxis",
+        "kgx",
+        "xfce4-terminal",
+        "tilix",
+        "xterm"
+    ]));
+    assert_eq!(
+        list[list.len() - 5][1..],
+        ["--new-window", "--working-directory=/tmp/My Files"]
+    );
+    for words in &list[list.len() - 4..list.len() - 1] {
+        assert_eq!(words[1..], ["--working-directory=/tmp/My Files"]);
+    }
+}
