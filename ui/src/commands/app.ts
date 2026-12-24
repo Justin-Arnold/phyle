@@ -17,6 +17,7 @@ export interface AppCommandContext {
   showPreview(): void;
   togglePreview(): void;
   swapPanes(): void;
+  toggleBrowsing(): void;
   /** Saves both panes as a new workspace. */
   saveWorkspace(): void;
   /** Makes a new favourites group in the sidebar. */
@@ -142,6 +143,13 @@ export const appCommands: readonly AppCommand[] = [
     keys: ['Ctrl+,'],
     when: '!input',
     run: (c) => c.openSettings(),
+  },
+  {
+    id: 'folders.browseInStep',
+    title: 'Browse in step',
+    section: 'Window',
+    keys: [],
+    run: (c) => c.toggleBrowsing(),
   },
   {
     id: 'folders.compare',
