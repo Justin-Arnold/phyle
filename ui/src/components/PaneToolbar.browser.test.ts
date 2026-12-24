@@ -117,6 +117,32 @@ describe('the toolbar', () => {
     await expect.poll(() => left.history?.index).toBe(0);
   });
 
+  it('keeps widths on their own side across swaps, narrowing and widening', async () => {
+    const side = (id: string) => document.querySelector<HTMLElement>(`[data-history-pane="${id}"]`)!;
+    const handle = (id: string, column: string) => side(id).querySelector<HTMLElement>(`[aria-label="${column} column width"]`);
+    await expect.poll(() => handle('right', 'Modified')).not.toBeNull();
+    handle('right', 'Modified')!.focus();
+    await userEvent.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    const saved = useSettings().settings.columnWidths;
+    expect(saved.right.modified).toBe(162);
+    expect(saved.left.modified).toBe(126);
+    useWorkspace().swapPanes();
+    await expect.poll(() => handle('right', 'Modified')?.getAttribute('aria-valuenow')).toBe('162');
+    const pane = side('right');
+    pane.style.width = '325px';
+    await expect.poll(() => handle('right', 'Modified')).toBeNull();
+    expect(handle('right', 'Size')).not.toBeNull();
+    expect(handle('left', 'Modified')).not.toBeNull();
+    pane.style.width = '250px';
+    await expect.poll(() => handle('right', 'Size')).toBeNull();
+    expect(pane.querySelector<HTMLElement>('[role=option] .truncate')!.clientWidth).toBeGreaterThan(100);
+    pane.style.width = '';
+    await expect.poll(() => handle('right', 'Modified')?.getAttribute('aria-valuenow')).toBe('162');
+    expect(useSettings().settings.columnWidths).toEqual(saved);
+    handle('right', 'Modified')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(useSettings().settings.columnWidths.right.modified).toBe(126);
+  });
+
   it('navigates the hovered tab without changing the source selection or focus', async () => {
     const left = usePane('left');
     const right = usePane('right');

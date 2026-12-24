@@ -60,6 +60,25 @@ export const COLUMN_LIMITS = {
   modified: { min: 104, max: 280, initial: 126 },
 } as const;
 
+/** The space beside Name includes the chevron, icon, tag, padding and gaps.
+ * Keep 132px for the name. Hiding each column removes its 8px gap too. */
+export function fitColumns(width: number, preferred: ColumnWidths): ColumnWidths {
+  const available = width - 108 - 132;
+  const { size, modified } = COLUMN_LIMITS;
+  const minimum = size.min + modified.min;
+  if (available < minimum) {
+    return { size: available + 8 >= size.min ? Math.min(available + 8, preferred.size) : 0, modified: 0 };
+  }
+  const wanted = preferred.size + preferred.modified;
+  if (available >= wanted) {
+    return preferred;
+  }
+  // Share spare pixels in proportion to the extra width each column wants.
+  const ratio = (available - minimum) / (wanted - minimum);
+  const fitted = size.min + Math.round((preferred.size - size.min) * ratio);
+  return { size: fitted, modified: available - fitted };
+}
+
 export const MAX_CUSTOM_TOOLS = 24;
 
 export const defaultSettings: Settings = {

@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import type { Entry } from '@/model/entry';
 import { formatModified, formatSize } from '@/model/format';
+import type { ColumnWidths } from '@/model/settings';
 import { entryIcon, ICONS } from '@/model/icons';
 import { tagFill, tagLabel } from '@/model/tags';
 import { useSettings } from '@/stores/settings';
@@ -21,6 +22,7 @@ const props = defineProps<{
   striped?: boolean;
   /** Leaves out the size and date, for a narrow column. */
   compact?: boolean;
+  widths: ColumnWidths;
   /** Draws the column for folders' chevrons, in list view, where folders open in place. */
   outline?: boolean;
   /** How far in the row sits: 0 for the folder's own items, 1 inside a folder open in place, and so on. */
@@ -39,7 +41,15 @@ const settings = useSettings();
 const isFolder = computed(() => props.entry.kind === 'directory');
 const tag = computed(() => tagFill(props.entry.tagColor));
 const icon = computed(() => entryIcon(props.entry));
-const indent = computed(() => (props.level ? { paddingLeft: `${PADDING + props.level * LEVEL_INDENT}px` } : undefined));
+// Cap deep indentation before it can push the whole name out of the pane.
+const indent = computed(() => {
+  if (!props.level) {
+    return undefined;
+  }
+  const preferred = PADDING + props.level * LEVEL_INDENT;
+  const reserve = 96 + props.widths.size + props.widths.modified + 80;
+  return { paddingLeft: `clamp(${PADDING}px, 100% - ${reserve}px, ${preferred}px)` };
+});
 </script>
 
 <template>
@@ -105,10 +115,16 @@ const indent = computed(() => (props.level ? { paddingLeft: `${PADDING + props.l
       :title="entry.error"
     >!<span class="sr-only">, can’t be read: {{ entry.error }}</span></span>
     <template v-if="!compact">
-      <span class="w-(--col-size) shrink-0 text-right text-sm text-fg-muted tabular-nums">
+      <span
+        v-if="widths.size"
+        class="w-(--col-size) shrink-0 text-right text-sm text-fg-muted tabular-nums"
+      >
         {{ isFolder ? '' : formatSize(entry.size) }}
       </span>
-      <span class="w-(--col-modified) shrink-0 truncate pl-3 text-sm text-fg-muted tabular-nums">
+      <span
+        v-if="widths.modified"
+        class="w-(--col-modified) shrink-0 truncate pl-3 text-sm text-fg-muted tabular-nums"
+      >
         {{ formatModified(entry.modifiedAt, settings.settings.dateFormat) }}
       </span>
     </template>

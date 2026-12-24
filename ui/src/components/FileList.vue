@@ -15,6 +15,7 @@ import type { SortKey } from '@/model/sorting';
 import { chordFromEvent, resolve } from '@/model/keymap';
 import { clickRow, moveCursor, type ClickOptions } from '@/model/selection';
 import { isHistoryButton } from '@/interaction/history';
+import { fitColumns } from '@/model/settings';
 import { isTypeAheadKey } from '@/model/typeAhead';
 import { gridLayout, gridScrollToReveal, gridWindow, listWindow, scrollToReveal } from '@/model/virtualWindow';
 import { parentOf } from '@/model/paths';
@@ -65,7 +66,7 @@ const scrollTop = ref(0);
 const viewportHeight = ref(0);
 const viewportWidth = ref(0);
 const settings = useSettings();
-const widths = computed(() => settings.settings.columnWidths[props.paneId]);
+const widths = computed(() => fitColumns(viewportWidth.value, settings.settings.columnWidths[props.paneId]));
 
 const isGrid = computed(() => pane.view === 'grid');
 const isColumns = computed(() => pane.view === 'columns');
@@ -693,6 +694,7 @@ onBeforeUnmount(() => {
         v-if="pane.view === 'list'"
         :pane-id="paneId"
         :widths="widths"
+        :style="{ width: `${viewportWidth}px` }"
         :sort-key="pane.sortKey"
         :sort-direction="pane.sortDirection"
         @sort="(key: SortKey) => pane.setSort(key)"
@@ -781,6 +783,7 @@ onBeforeUnmount(() => {
                 :active="isActive"
                 :striped="row.striped"
                 :compact="isColumns"
+                :widths="widths"
                 :outline="pane.view === 'list'"
                 :level="row.level"
                 :expanded="row.expanded"

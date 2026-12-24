@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COLUMN_LIMITS, defaultSettings, parseExtensions, readSettings } from './settings';
+import { COLUMN_LIMITS, defaultSettings, fitColumns, parseExtensions, readSettings } from './settings';
 
 describe('readSettings', () => {
   it('gives the defaults for nothing saved', () => {
@@ -68,6 +68,16 @@ describe('readSettings', () => {
     expect(readSettings(JSON.parse(JSON.stringify(next)))).toEqual(next);
     expect(readSettings({ columnWidths: { left: null, right: { size: -1, modified: 155 } } }).columnWidths)
       .toEqual({ left: defaultSettings.columnWidths.left, right: { size: 72, modified: 155 } });
+  });
+
+  it('fits the date and size before hiding either and never changes the preferred widths', () => {
+    const saved = { size: 120, modified: 240 };
+    expect(fitColumns(600, saved)).toEqual(saved);
+    expect(fitColumns(500, saved)).toEqual({ size: 94, modified: 166 });
+    expect(fitColumns(416, saved)).toEqual({ size: 72, modified: 104 });
+    expect(fitColumns(325, saved)).toEqual({ size: 93, modified: 0 });
+    expect(fitColumns(302, saved)).toEqual({ size: 0, modified: 0 });
+    expect(fitColumns(700, saved)).toEqual({ size: 120, modified: 240 });
   });
 
   it('cleans custom tools and gives repeated ids their own', () => {

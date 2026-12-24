@@ -98,7 +98,10 @@ const handle =
       class="w-3 shrink-0"
       aria-hidden="true"
     />
-    <div class="relative flex h-full w-(--col-size) shrink-0 justify-end">
+    <div
+      v-if="widths.size"
+      class="relative flex h-full w-(--col-size) shrink-0 justify-end"
+    >
       <span
         role="separator"
         aria-orientation="vertical"
@@ -123,7 +126,10 @@ const handle =
         {{ arrow('size') }} Size
       </button>
     </div>
-    <div class="relative flex h-full w-(--col-modified) shrink-0">
+    <div
+      v-if="widths.modified"
+      class="relative flex h-full w-(--col-modified) shrink-0"
+    >
       <span
         role="separator"
         aria-orientation="vertical"
