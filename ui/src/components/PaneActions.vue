@@ -1,8 +1,9 @@
 <script setup vapor lang="ts">
 import { computed } from 'vue';
-import { ChevronDown, ChevronRight, Menu } from 'lucide';
+import { ChevronDown, ChevronRight, Link2, Link2Off, Menu } from 'lucide';
 import {
   DropdownMenuContent,
+  DropdownMenuCheckboxItem,
   DropdownMenuItem,
   DropdownMenuItemIndicator,
   DropdownMenuPortal,
@@ -29,6 +30,9 @@ import SortMenu from './SortMenu.vue';
 defineProps<{ compact: boolean }>();
 
 const workspace = useWorkspace();
+const linkIcon = computed(() => workspace.waitingForMatch ? Link2Off : Link2);
+const linkLabel = computed(() => workspace.waitingForMatch ? 'Browse in step (waiting for a match)' : 'Browse in step');
+const linkTone = computed(() => workspace.waitingForMatch ? 'text-tag-yellow' : workspace.browsingInStep ? 'text-accent' : undefined);
 const library = useLibrary();
 const pane = computed(() => usePane(workspace.activePane));
 const currentSort = computed(() => SORT_LABELS[pane.value.sortKey]);
@@ -76,6 +80,14 @@ const item = 'flex h-7 items-center gap-2 rounded-sm px-2 outline-none data-high
       />
     </div>
     <IconButton
+      :icon="linkIcon"
+      :label="linkLabel"
+      :pressed="workspace.browsingInStep"
+      :tone="linkTone"
+      :disabled="!workspace.browsingInStep && !workspace.canLink"
+      @press="workspace.toggleBrowsing(); focusPane()"
+    />
+    <IconButton
       :icon="ICONS.star"
       :label="favoriteLabel"
       :filled="favorite"
@@ -88,9 +100,17 @@ const item = 'flex h-7 items-center gap-2 rounded-sm px-2 outline-none data-high
       class="flex h-7 shrink-0 items-center justify-center rounded-sm text-sm text-fg-muted outline-none hover:bg-elevated hover:text-fg focus-visible:outline-1 focus-visible:outline-accent data-[state=open]:bg-elevated data-[state=open]:text-fg"
       :class="compact ? 'mr-0.75 gap-0.5 px-1.5' : 'gap-1.5 px-2'"
       :aria-label="compact ? 'Folder actions' : `Sort by ${currentSort}`"
-      :title="compact ? 'Folder actions' : 'Sorting and hidden files'"
+      :title="compact ? workspace.browsingInStep ? linkLabel : 'Folder actions' : 'Sorting and hidden files'"
     >
-      <LucideIcon :icon="compact ? Menu : ICONS['arrow-up-down']" />
+      <LucideIcon
+        v-if="compact && workspace.browsingInStep"
+        :icon="linkIcon"
+        :class="linkTone"
+      />
+      <LucideIcon
+        v-else
+        :icon="compact ? Menu : ICONS['arrow-up-down']"
+      />
       <LucideIcon
         v-if="compact"
         :icon="ChevronDown"
@@ -144,6 +164,21 @@ const item = 'flex h-7 items-center gap-2 rounded-sm px-2 outline-none data-high
             </DropdownMenuPortal>
           </DropdownMenuSub>
           <DropdownMenuSeparator class="my-1 h-px bg-line" />
+          <DropdownMenuCheckboxItem
+            :model-value="workspace.browsingInStep"
+            :disabled="!workspace.browsingInStep && !workspace.canLink"
+            :class="[item, 'data-disabled:text-fg-faint']"
+            @update:model-value="workspace.toggleBrowsing()"
+          >
+            <LucideIcon
+              :icon="linkIcon"
+              :class="linkTone"
+            />
+            <span class="flex-1">{{ linkLabel }}</span>
+            <DropdownMenuItemIndicator class="text-accent">
+              ✓
+            </DropdownMenuItemIndicator>
+          </DropdownMenuCheckboxItem>
           <DropdownMenuItem
             :class="item"
             @select="toggleFavorite"

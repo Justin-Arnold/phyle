@@ -97,6 +97,21 @@ afterEach(() => {
 });
 
 describe('the toolbar', () => {
+  it('uses the same link in the full toolbar and compact Folder actions', async () => {
+    const link = page.getByRole('button', { name: 'Browse in step' });
+    await link.click();
+    await expect.element(link).toHaveAttribute('aria-pressed', 'true');
+    await usePane('left').open(`${HOME}/Media`);
+    await expect.element(page.getByRole('button', { name: /waiting for a match/ })).toBeVisible();
+    await narrowBar();
+    await actions().click();
+    const toggle = page.getByRole('menuitemcheckbox', { name: /Browse in step/ });
+    await expect.element(toggle).toHaveAttribute('aria-checked', 'true');
+    await toggle.click();
+    expect(useWorkspace().browsingInStep).toBe(false);
+    await expect.element(searchField()).toBeVisible();
+  });
+
   it('counts rapid side button presses from the pending history entry', async () => {
     const left = usePane('left');
     await left.open(`${HOME}/docs`);

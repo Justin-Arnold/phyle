@@ -31,7 +31,7 @@ function act(action: () => unknown): void {
 // The sidebar and window buttons can change width without a window resize.
 // Observe the space left for the pane, independent of which controls it shows.
 const toolbar = useTemplateRef<HTMLElement>('toolbar');
-const FULL_TOOLBAR_WIDTH = 576;
+const FULL_TOOLBAR_WIDTH = 606;
 const width = ref(FULL_TOOLBAR_WIDTH);
 const compact = computed(() => width.value < FULL_TOOLBAR_WIDTH);
 // Desktop scaling can leave less than the compact controls' combined minimum.
