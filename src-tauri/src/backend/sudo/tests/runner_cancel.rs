@@ -30,6 +30,7 @@ fn stand_in(folder: &Path, tools: Option<&Path>) -> PathBuf {
         &sudo,
         &format!(
             r#"#!/bin/sh
+[ "$LC_ALL" = C ] || exit 3
 validate=0
 fresh=0
 while [ $# -gt 0 ]; do
@@ -99,6 +100,7 @@ fn cancelling_the_job_stops_a_copy_as_root_and_leaves_no_stage() {
 
 #[test]
 fn a_copy_as_root_that_is_not_cancelled_finishes() {
+    let parent_locale = std::env::var_os("LC_ALL");
     let folder = Scratch::new("sudo-runner-copy");
     let source = folder.join("source");
     let destination = folder.join("destination");
@@ -110,6 +112,7 @@ fn a_copy_as_root_that_is_not_cancelled_finishes() {
     sudo.copy(&path(&source), &path(&destination), false)
         .expect("copied");
 
+    assert_eq!(std::env::var_os("LC_ALL"), parent_locale);
     assert_eq!(fs::read(&destination).expect("read copy"), b"data");
     assert!(stages(&folder).is_empty());
 }

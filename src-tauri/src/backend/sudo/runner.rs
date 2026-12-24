@@ -303,6 +303,8 @@ impl Sudo {
 
         let mut command = Command::new(&self.program);
         command
+            // Rejection detection reads sudo's diagnostics, including on -v.
+            .env("LC_ALL", "C")
             .args(["-S", "-k", "-p", ""])
             .args(options)
             .args(arguments)
