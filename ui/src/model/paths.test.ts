@@ -6,6 +6,7 @@ import {
   formatLocation,
   fullLocation,
   isSameOrInside,
+  matchingFolder,
   nameOf,
   parentOf,
   parseLocation,
@@ -14,6 +15,23 @@ import {
 } from './paths';
 
 const HOME = '/home/justin';
+
+describe('matchingFolder', () => {
+  it.each([
+    ['/work', '/work', 'remote://nas/', 'remote://nas/'],
+    ['/a/夏 24', '/', 'remote://nas/photos', 'remote://nas/photos/a/夏 24'],
+    ['remote://nas/a/b', 'remote://nas', '/', '/a/b'],
+    ['remote://one/a/b', 'remote://one/a', 'remote://two/x', 'remote://two/x/b'],
+    ['/work/June', '/work', '/tmp/backup', '/tmp/backup/June'],
+    ['/workshop', '/work', '/tmp', null],
+    ['remote://other/a', 'remote://nas', '/tmp', null],
+    ['remote://nas/../outside', 'remote://nas/', '/tmp', null],
+    ['archive:///work/a.zip!/inside', '/work', '/tmp', null],
+    ['/work', '/', 'archive:///a.zip!/', null],
+  ])('maps %s from %s to %s', (path, from, to, expected) => {
+    expect(matchingFolder(path, from, to)).toBe(expected);
+  });
+});
 
 describe('fullLocation', () => {
   it('expands ~ and tidies the path, and leaves what it can’t read', () => {

@@ -432,6 +432,27 @@ function isPlainName(name: string): boolean {
   return name !== '' && name !== '.' && name !== '..' && !name.includes('/') && !name.includes('\0');
 }
 
+/** The same relative folder under a second root. Archive contents never follow. */
+export function matchingFolder(path: string, from: string, to: string): string | null {
+  const source = parseLocation(path);
+  const root = parseLocation(from);
+  const target = parseLocation(to);
+  if (!source || !root || !target || source.kind === 'archive' || root.kind === 'archive' || target.kind === 'archive'
+    || !isSameOrInside(path, from)) {
+    return null;
+  }
+  const relative = source.path.slice(root.path.length).replace(/^\//, '');
+  if (!relative) {
+    return formatLocation(target);
+  }
+  // Remote paths are less restrictive than local ones. Never let a remote
+  // component such as ".." climb out of the other pane's root.
+  if (!relative.split('/').every(isPlainName)) {
+    return null;
+  }
+  return formatLocation({ ...target, path: `${target.path}/${relative}` });
+}
+
 /** The last non-empty `/`-separated part of a path. */
 function lastPart(path: string): string {
   const parts = path.split('/');
