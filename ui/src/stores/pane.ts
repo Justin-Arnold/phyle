@@ -21,9 +21,11 @@ import {
   canGoForward,
   historyBack,
   historyForward,
+  historyFollow,
   historyStart,
   historyVisit,
   type History,
+  type Navigation,
 } from '@/model/history';
 import { mountPointOf } from '@/model/mounts';
 import { formatLocation, nameOf, parentOf, parseLocation } from '@/model/paths';
@@ -69,8 +71,18 @@ const BIG_FOLDER = 50_000;
 const KEPT_BACKGROUND_TABS = 2;
 const KEPT_BACKGROUND_ENTRIES = 1500;
 
+/** A follow waits for a real match before taking over the tab's listing. */
+interface Follow {
+  signal: AbortSignal;
+  allow: () => boolean;
+}
+
+type NavigationStarted = (direction: Navigation) => ((path: string) => void) | undefined;
+
 interface ListingOptions extends OpenOptions {
   history?: History;
+  arrived?: (path: string) => void;
+  follow?: Follow;
 }
 
 export interface OpenOptions {
@@ -180,7 +192,7 @@ async function fullPath(path: string): Promise<string> {
 }
 
 /** Whether a folder belongs in Recents: real local and remote folders only. */
-function isRecordable(path: string): boolean {
+export function isRecordable(path: string): boolean {
   if (path === SYNTHETIC_ROOT || path.startsWith(`${SYNTHETIC_ROOT}/`)) {
     return false;
   }
@@ -199,6 +211,7 @@ function definePane(id: PaneId) {
   return defineStore(`pane:${id}`, () => {
     const settings = useSettings();
     const tabs = new Map<string, Tab>();
+    let navigationStarted: NavigationStarted | undefined;
 
     function createTab(seed: TabSeed): Tab {
       const state = shallowReactive<TabState>({
@@ -325,24 +338,32 @@ function definePane(id: PaneId) {
       sudoPassword: string | null = null,
       mountTried = false,
     ): Promise<boolean> {
-      const request = ++tab.latestRequest;
-      tab.pendingHistory = options.history;
-      tab.retryReveal = undefined;
-      tab.listing?.stop();
-      tab.listing = null;
       const s = tab.state;
-      s.loading = true;
-      if (sudoPassword === null) {
-        s.error = null;
-        s.denied = false;
-        s.untrusted = false;
-        s.signInNeeded = false;
-      }
+      const { follow } = options;
+      const begin = () => {
+        const request = ++tab.latestRequest;
+        tab.pendingHistory = options.history;
+        tab.retryReveal = undefined;
+        tab.listing?.stop();
+        tab.listing = null;
+        s.loading = true;
+        if (sudoPassword === null) {
+          s.error = null;
+          s.denied = false;
+          s.untrusted = false;
+          s.signInNeeded = false;
+        }
+        return request;
+      };
+      // A speculative listing must leave even a streaming or failed folder
+      // alone until the other pane has a match it can actually show.
+      let request = follow ? null : begin();
+      const current = () => request === null ? !follow?.signal.aborted : request === tab.latestRequest;
       const path = await fullPath(asked);
-      if (request !== tab.latestRequest) {
+      if (!current()) {
         return false;
       }
-      const reload = !options.reveal && path === s.location && s.entries.length > 0;
+      const reload = !follow && !options.reveal && path === s.location && s.entries.length > 0;
       const gathered: Entry[] = [];
       let switched = false;
       let arrived = performance.now();
@@ -369,6 +390,15 @@ function definePane(id: PaneId) {
 
       // The tab moves to the folder: the first batch is here, or the folder is empty.
       const switchTo = (first: readonly Entry[]) => {
+        if (follow) {
+          if (!follow.allow()) {
+            listing.stop();
+            return;
+          }
+          follow.signal.removeEventListener('abort', cancel);
+          request = begin();
+          tab.listing = listing;
+        }
         const restore = tab.dropped;
         tab.dropped = null;
         if (path === s.location && restore && !options.reveal) {
@@ -403,10 +433,11 @@ function definePane(id: PaneId) {
         switched = true;
         tab.pendingHistory = undefined;
         s.streaming = true;
+        options.arrived?.(path);
       };
 
       const onBatch = (batch: readonly Entry[]) => {
-        if (request !== tab.latestRequest) {
+        if (!current()) {
           return;
         }
         arrived = performance.now();
@@ -428,11 +459,16 @@ function definePane(id: PaneId) {
         }
       };
 
-      const listing = folderSource().stream(path, sudoPassword, onBatch);
-      tab.listing = listing;
+      const listing = folderSource().stream(path, sudoPassword, onBatch, follow !== undefined);
+      const cancel = () => listing.stop();
+      if (follow) {
+        follow.signal.addEventListener('abort', cancel, { once: true });
+      } else {
+        tab.listing = listing;
+      }
       try {
         await listing.done;
-        if (request !== tab.latestRequest) {
+        if (!current()) {
           return false;
         }
         if (reload) {
@@ -443,6 +479,7 @@ function definePane(id: PaneId) {
           // this same folder without ever displaying the one in between.
           if (options.history) {
             s.history = options.history;
+            options.arrived?.(path);
           }
           // A reload of the folder reloads the folders open inside it too.
           for (const folder of s.expanded.keys()) {
@@ -451,6 +488,9 @@ function definePane(id: PaneId) {
         } else {
           if (!switched) {
             switchTo([]);
+            if (!switched) {
+              return false;
+            }
           }
           // The approved limit is for a 50,000-item folder; smaller ones are recorded apart.
           void measureSpan(s.entries.length >= BIG_FOLDER ? 'open-folder' : 'open-small-folder', arrived);
@@ -475,8 +515,12 @@ function definePane(id: PaneId) {
         if (sudoPassword !== null && (code === 'sudo_rejected' || code === 'sudo_needs_password')) {
           throw failure;
         }
-        if (request !== tab.latestRequest || code === 'cancelled') {
+        if (!current() || code === 'cancelled') {
           return false;
+        }
+        if (follow && !switched) {
+          // No indirect mounting, elevation, sign-in or trust prompts.
+          throw failure;
         }
         // A folder on a drive that isn't mounted: mount the drive and try once more.
         if (code === 'missing' && !switched && !mountTried && mountPointOf(path) !== null) {
@@ -508,6 +552,7 @@ function definePane(id: PaneId) {
         }
         return false;
       } finally {
+        follow?.signal.removeEventListener('abort', cancel);
         if (request === tab.latestRequest) {
           tab.pendingHistory = undefined;
           s.loading = false;
@@ -525,7 +570,18 @@ function definePane(id: PaneId) {
       tab.folderListings.clear();
     }
 
-    const open = (path: string, options: OpenOptions = {}) => openIn(active.value, path, options);
+    function open(path: string, options: OpenOptions = {}): Promise<boolean> {
+      const arrived = path !== state.value.location ? navigationStarted?.('visit') : undefined;
+      return openIn(active.value, path, { ...options, arrived });
+    }
+
+    function followFolder(path: string, direction: Navigation, follow: Follow): Promise<boolean> {
+      const history = state.value.history;
+      return openIn(active.value, path, {
+        follow,
+        history: history ? historyFollow(history, path, direction) : historyStart(path),
+      });
+    }
 
     /** Lists the folder that refused access again, through sudo, after asking for the password. */
     async function openAsAdministrator(): Promise<boolean> {
@@ -749,6 +805,7 @@ function definePane(id: PaneId) {
       return openIn(tab, next.entries[next.index] ?? '', {
         history: next,
         focus: direction === 'back' ? tab.state.location : undefined,
+        arrived: navigationStarted?.(direction),
       });
     }
 
@@ -1041,6 +1098,10 @@ function definePane(id: PaneId) {
       goParent,
       goBack: () => moveInHistory('back'),
       goForward: () => moveInHistory('forward'),
+      onNavigation(start: NavigationStarted) {
+        navigationStarted = start;
+      },
+      followFolder,
       select,
       setSort,
       setView,
