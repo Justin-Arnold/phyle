@@ -39,8 +39,6 @@ export const shortcutGroups: ShortcutGroup[] = [
 			{ action: 'Show the preview panel', keys: [['F3'], ['Alt', 'Enter']] },
 			{ action: 'Show or hide the preview panel', keys: [['Ctrl', 'Q']] },
 			{ action: 'Swap the panes', keys: [['Ctrl', 'U']] },
-			{ action: 'Go to the left pane', keys: [['Alt', 'F1']] },
-			{ action: 'Go to the right pane', keys: [['Alt', 'F2']] },
 			{ action: 'Switch pane', keys: [['Tab']] },
 			{ action: 'Compare and sync folders', keys: [['F9']] },
 			{ action: 'Undo', keys: [['Ctrl', 'Z']] },
