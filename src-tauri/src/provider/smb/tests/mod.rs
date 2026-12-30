@@ -100,6 +100,19 @@ fn eventually(mut done: impl FnMut() -> bool) -> bool {
     done()
 }
 
+// The kernel's socket table can still include a closing connection. Wait
+// for the exact count without retrying any of the file operations.
+fn expect_connections(server: &Server, expected: usize) {
+    let mut count = 0;
+    assert!(
+        eventually(|| {
+            count = server.connections();
+            count == expected
+        }),
+        "expected {expected} established connections, saw {count}"
+    );
+}
+
 #[test]
 fn smb_does_the_single_operations() {
     let server = shared_server!();
@@ -407,15 +420,7 @@ fn logins_are_refused_plainly_and_a_locked_keyring_never_falls_back() {
     assert_eq!(wrong.kind, ErrorKind::RemoteLoginRefused);
     assert_eq!(wrong.path.as_deref(), Some("remote://nas/"));
     // The refused login's connection closes in the background.
-    let start = Instant::now();
-    while server.connections() > 0 && start.elapsed() < Duration::from_secs(5) {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert_eq!(
-        server.connections(),
-        0,
-        "the refused login's connection closed"
-    );
+    expect_connections(&server, 0);
 
     let locked = run(Smb::open(&config(
         &server,
@@ -478,7 +483,7 @@ fn a_dropped_connection_is_made_again() {
     server.drop_connections();
     assert!(eventually(|| run(smb.stat("a")).is_ok()));
     assert_eq!(list(&smb, "").len(), 1);
-    assert_eq!(server.connections(), 1, "the lost connection was replaced");
+    expect_connections(&server, 1);
 }
 
 #[test]
@@ -489,7 +494,7 @@ fn transfers_get_a_connection_of_their_own_when_the_first_starts() {
     let browse = open(&server, "one", Some(&folder)).unwrap();
     let transfer = browse.for_role(Role::Transfer);
     assert_eq!(list(&browse, "").len(), 1);
-    assert_eq!(server.connections(), 1);
+    expect_connections(&server, 1);
 
     let reader = run(transfer.open_read("a")).unwrap();
     assert_eq!(&run(reader.read(0..3)).unwrap()[..], b"abc");
@@ -497,7 +502,7 @@ fn transfers_get_a_connection_of_their_own_when_the_first_starts() {
     let again = run(transfer.open_read("a")).unwrap();
     assert_eq!(&run(again.read(1..3)).unwrap()[..], b"bc");
 
-    assert_eq!(server.connections(), 2);
+    expect_connections(&server, 2);
 }
 
 #[test]
@@ -588,12 +593,12 @@ fn a_connection_made_while_saving_is_the_one_the_remote_then_uses() {
 
     // Browsing reuses the connection made while saving.
     assert!(run(browse.stat("a")).unwrap().is_file());
-    assert_eq!(server.connections(), 1);
+    expect_connections(&server, 1);
 
     // A transfer makes its own, once.
     assert!(run(transfer.stat("a")).unwrap().is_file());
     assert!(run(transfer.stat("a")).unwrap().is_file());
-    assert_eq!(server.connections(), 2);
+    expect_connections(&server, 2);
 }
 
 #[test]
