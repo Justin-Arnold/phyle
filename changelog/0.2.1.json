@@ -1,0 +1,26 @@
+{
+  "date": "2026-12-30",
+  "title": "Safer file actions and clearer filenames",
+  "fixes": [
+    {
+      "title": "Keep file actions on the selected item",
+      "description": "Local listings, search and folder comparison skip names that aren’t valid UTF-8. Previously, Phyle could display one of these names as another file’s name and act on that file instead."
+    },
+    {
+      "title": "Preserve trailing spaces in paths",
+      "description": "The path bar, search, favourites and custom tools keep trailing spaces in local paths. If a tool’s working folder has disappeared, Phyle stops the launch."
+    },
+    {
+      "title": "Tell similar names apart before deleting",
+      "description": "Delete and Trash prompts mark leading, repeated and trailing spaces with ␠ and show hidden direction controls as escape sequences."
+    },
+    {
+      "title": "Keep filenames visible in narrow windows",
+      "description": "Both panes reserve room for names when the sidebar and Info panel are open. Widen the window to restore your saved panel widths."
+    },
+    {
+      "title": "Find more apps in Open With",
+      "description": "Phyle now finds and launches apps whose desktop entries are in subfolders of an applications directory."
+    }
+  ]
+}
