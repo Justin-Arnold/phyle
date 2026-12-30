@@ -344,7 +344,7 @@ fn an_async_wait_holds_while_paused_and_goes_on_after_resume() {
     let control = job.control().expect("has an id").clone();
     jobs.pause("job-1");
 
-    let mut wait = Box::pin(job.wait(None));
+    let mut wait = std::pin::pin!(job.wait(None));
     assert!(poll_once(wait.as_mut()).is_none(), "waits while paused");
     assert!(control.is_parked());
 
@@ -360,7 +360,7 @@ fn an_async_wait_stops_with_the_cancellation_error() {
     let job = job(&jobs, "job-1");
     jobs.pause("job-1");
 
-    let mut wait = Box::pin(job.wait(Some(Path::new("/srv/remote"))));
+    let mut wait = std::pin::pin!(job.wait(Some(Path::new("/srv/remote"))));
     assert!(poll_once(wait.as_mut()).is_none());
 
     jobs.cancel("job-1");
@@ -411,7 +411,7 @@ async fn an_async_wait_wakes_on_a_runtime_when_resumed_from_another_thread() {
 #[test]
 fn a_job_without_an_id_never_waits_in_async_code() {
     let job = JobCtx::detached(Jobs::default(), None);
-    let mut wait = Box::pin(job.wait(None));
+    let mut wait = std::pin::pin!(job.wait(None));
 
     assert!(matches!(poll_once(wait.as_mut()), Some(Ok(()))));
 }
