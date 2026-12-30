@@ -337,3 +337,44 @@ fn an_editor_command_of_only_empty_quotes_fails_naming_the_file() {
         )
     );
 }
+
+#[test]
+fn file_identity_for_a_relative_tool_argument_in_a_folder_ending_in_space() {
+    use crate::backend::scratch::Scratch;
+    use std::fs;
+
+    let root = Scratch::new("tool-identity");
+    let exact = root.join("Inside ");
+    let other = root.join("Inside");
+    for dir in [&exact, &other] {
+        fs::create_dir(dir).unwrap();
+    }
+    fs::write(exact.join("note"), b"right").unwrap();
+    fs::write(other.join("note"), b"wrong").unwrap();
+    let output = exact.join("note.result");
+    Runner::Tool.run(
+        r#"sh -c 'printf "%s/" "$2" > "$3.tmp" && cat "$1" >> "$3.tmp" && mv "$3.tmp" "$3.result"' tool %name% %parent% %path%"#,
+        &[Scratch::text(&exact.join("note"))],
+        exact.to_str(),
+    ).unwrap();
+    for _ in 0..200 {
+        if output.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(
+        fs::read_to_string(output).unwrap(),
+        format!("{}/right", exact.display())
+    );
+}
+
+#[test]
+fn a_missing_tool_folder_never_falls_back_to_the_apps_working_directory() {
+    let root = crate::backend::scratch::Scratch::new("tool-missing-folder");
+    let missing = root.join("missing");
+    let error = Runner::Tool
+        .run("true %name%", &strings(&["/tmp/note"]), missing.to_str())
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Tool);
+}

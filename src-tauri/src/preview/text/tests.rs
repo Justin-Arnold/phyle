@@ -201,3 +201,16 @@ fn text_preview_reads_a_file_inside_a_zip_tar_gz_or_7z_up_to_the_limit() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn file_identity_for_previews_includes_trailing_spaces() {
+    let root = crate::backend::scratch::Scratch::new("preview-identity");
+    fs::write(root.join("file.txt"), "wrong").unwrap();
+    fs::write(root.join("file.txt "), "right").unwrap();
+    assert_eq!(
+        read_local(&path_str(&root.join("file.txt ")), 1024)
+            .unwrap()
+            .text,
+        "right"
+    );
+}

@@ -254,7 +254,7 @@ fn children(folder: &Path, include_hidden: bool) -> HashMap<String, Meta> {
     entries
         .flatten()
         .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
+            let name = entry.file_name().into_string().ok()?;
 
             if !include_hidden && name.starts_with('.') {
                 return None;

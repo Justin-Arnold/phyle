@@ -20,6 +20,12 @@ export const useLayout = defineStore('layout', () => {
     layout,
     sidebarVisible: computed(() => layout.value.sidebarVisible),
     sidebarWidth: computed(() => layout.value.sidebarWidth),
+    // Reserve 400px for the panes and 280px for Info when both panels are
+    // open. The saved widths take effect again as the window grows.
+    sidebarSize: computed(() => {
+      const width = layout.value.sidebarWidth + 'px';
+      return layout.value.previewVisible ? 'min(' + width + ', max(280px, 100vw - 680px))' : width;
+    }),
     set,
     toggleSidebar: () => set({ sidebarVisible: !layout.value.sidebarVisible }),
     setSidebarWidth: (width: number) =>

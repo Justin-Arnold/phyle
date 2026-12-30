@@ -159,19 +159,19 @@ fn an_entry_for_a_symlink_takes_its_target_kind() {
     std::os::unix::fs::symlink(&file, &file_link).expect("file link");
     std::os::unix::fs::symlink(root.join("missing"), &dangling).expect("dangling link");
 
-    let to_folder = entry_at(&folder_link).expect("folder link");
+    let to_folder = entry_at(folder_link.to_str().unwrap()).expect("folder link");
     assert_eq!(to_folder.name, "folder-link");
     assert_eq!(to_folder.path, Scratch::text(&folder_link));
     assert_eq!(to_folder.kind, EntryKind::Directory);
     assert_eq!(to_folder.size, None);
     assert!(to_folder.is_symlink);
 
-    let to_file = entry_at(&file_link).expect("file link");
+    let to_file = entry_at(file_link.to_str().unwrap()).expect("file link");
     assert_eq!(to_file.kind, EntryKind::File);
     assert_eq!(to_file.size, Some(4));
     assert!(to_file.is_symlink);
 
-    let broken = entry_at(&dangling).expect("dangling link");
+    let broken = entry_at(dangling.to_str().unwrap()).expect("dangling link");
     assert_eq!(broken.kind, EntryKind::Symlink);
     assert_eq!(broken.size, None);
     assert!(broken.is_symlink);
@@ -188,10 +188,14 @@ fn an_entry_for_a_dot_file_is_hidden() {
     fs::write(&hidden, "x").expect("write hidden");
     fs::write(&visible, "x").expect("write visible");
 
-    let hidden_entry = entry_at(&hidden).expect("hidden");
+    let hidden_entry = entry_at(hidden.to_str().unwrap()).expect("hidden");
     assert_eq!(hidden_entry.name, ".secret");
     assert!(hidden_entry.is_hidden);
-    assert!(!entry_at(&visible).expect("visible").is_hidden);
+    assert!(
+        !entry_at(visible.to_str().unwrap())
+            .expect("visible")
+            .is_hidden
+    );
 }
 
 #[test]
@@ -207,9 +211,21 @@ fn an_entry_is_read_only_only_when_no_write_bit_is_set() {
     set_mode(&owner_only, 0o200);
     set_mode(&others_only, 0o442);
 
-    assert!(entry_at(&locked).expect("locked").is_readonly);
-    assert!(!entry_at(&owner_only).expect("owner only").is_readonly);
-    assert!(!entry_at(&others_only).expect("others only").is_readonly);
+    assert!(
+        entry_at(locked.to_str().unwrap())
+            .expect("locked")
+            .is_readonly
+    );
+    assert!(
+        !entry_at(owner_only.to_str().unwrap())
+            .expect("owner only")
+            .is_readonly
+    );
+    assert!(
+        !entry_at(others_only.to_str().unwrap())
+            .expect("others only")
+            .is_readonly
+    );
 }
 
 #[test]
@@ -260,4 +276,40 @@ fn a_folder_is_read_a_batch_at_a_time_until_told_to_stop() {
     let file = root.join("0.txt").to_string_lossy().into_owned();
     let error = crate::backend::local::list_each(&file, 256, |_| true).expect_err("not a folder");
     assert_eq!(error.kind, ErrorKind::NotAFolder);
+}
+
+#[test]
+fn file_identity_survives_refresh_rename_and_delete_beside_non_utf8_names() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let root = Scratch::new("file-identity");
+    let invalid = root.join(OsStr::from_bytes(b"report-\xff.txt"));
+    let literal = root.join("report-�.txt");
+    fs::write(&invalid, b"untouched").unwrap();
+    fs::write(&literal, b"real").unwrap();
+
+    let folder = Scratch::text(&root);
+    let entries = LocalFs.list(&folder).unwrap();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    let selected = &entries[0];
+    assert_eq!(selected.path, Scratch::text(&literal));
+    assert_eq!(selected.size, Some(4));
+    assert_eq!(fs::read(&selected.path).unwrap(), b"real");
+    assert_eq!(LocalFs.details(&selected.path).unwrap().size, Some(4));
+
+    let renamed = Scratch::text(&root.join("renamed.txt"));
+    LocalFs.rename(&selected.path, &renamed).unwrap();
+    assert!(!literal.exists());
+    assert_eq!(fs::read(&invalid).unwrap(), b"untouched");
+    let refreshed = LocalFs.list(&folder).unwrap();
+    assert_eq!(refreshed.len(), 1);
+    assert_eq!(refreshed[0].path, renamed);
+    assert_eq!(fs::read(&renamed).unwrap(), b"real");
+    LocalFs.delete(&refreshed[0].path).unwrap();
+    assert!(!std::path::Path::new(&renamed).exists());
+    assert_eq!(fs::read(&invalid).unwrap(), b"untouched");
+    let error = LocalFs.list(&folder).expect_err("the folder is not empty");
+    assert_eq!(error.kind, ErrorKind::InvalidPath);
+    assert!(error.message.contains("UTF-8"));
 }

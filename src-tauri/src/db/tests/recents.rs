@@ -80,6 +80,9 @@ fn a_recent_path_is_trimmed_but_its_name_is_kept_as_given() {
     assert_eq!(recents[0].path, "/tmp/a");
     assert_eq!(recents[0].name, " a ");
     assert!(recents[0].visited_at > 1_000_000_000_000);
+    store.push_recent("/tmp/a ".into(), "a ".into()).unwrap();
+    assert_eq!(listed_paths(&store).len(), 2);
+    assert!(listed_paths(&store).contains(&"/tmp/a ".to_string()));
 }
 
 #[test]

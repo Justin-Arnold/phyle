@@ -218,7 +218,9 @@ impl Runner {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
 
-        if let Some(folder) = folder.filter(|folder| folder.is_dir()) {
+        // Let spawn fail if the folder disappeared. Falling back to the app's
+        // working directory could resolve a relative argument to another file.
+        if let Some(folder) = folder.filter(|folder| !folder.as_os_str().is_empty()) {
             child.current_dir(folder);
         }
 
@@ -237,10 +239,10 @@ impl Runner {
         paths::expand(path)
     }
 
-    /// The folder to run from: `cwd` trimmed and expanded when it is set,
+    /// The folder to run from: `cwd` expanded when it is set,
     /// else the first item's folder.
     fn folder(self, cwd: Option<&str>, first: &Path) -> Result<Option<PathBuf>> {
-        let Some(cwd) = cwd.map(str::trim).filter(|cwd| !cwd.is_empty()) else {
+        let Some(cwd) = cwd.map(paths::input).filter(|cwd| !cwd.is_empty()) else {
             return Ok(first.parent().map(Path::to_path_buf));
         };
 

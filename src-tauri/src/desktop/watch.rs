@@ -86,14 +86,14 @@ impl FolderWatch {
     }
 }
 
-/// The existing local folders among `paths`, trimmed, `~` expanded and each
+/// The existing local folders among `paths`, `~` expanded and each
 /// once, in order.
 fn watchable(paths: Vec<String>) -> Result<Vec<PathBuf>> {
     let mut folders = Vec::new();
     let mut seen = HashSet::new();
 
     for path in &paths {
-        let path = path.trim();
+        let path = paths::input(path);
 
         if path.is_empty() || !matches!(Location::read(path), Ok(Location::Local(_))) {
             continue;

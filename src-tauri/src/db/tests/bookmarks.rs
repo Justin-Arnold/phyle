@@ -397,6 +397,7 @@ fn bookmark_names_come_from_the_last_path_segment() {
 #[test]
 fn bookmark_paths_are_trimmed_and_lose_trailing_slashes_except_root_and_home() {
     assert_eq!(clean_path(" /tmp/a/ ").expect("path"), "/tmp/a");
+    assert_eq!(clean_path("/tmp/a ").expect("path"), "/tmp/a ");
     assert_eq!(clean_path("/tmp/a//").expect("path"), "/tmp/a");
     assert_eq!(clean_path(" / ").expect("path"), "/");
     assert_eq!(clean_path("~").expect("path"), "~");

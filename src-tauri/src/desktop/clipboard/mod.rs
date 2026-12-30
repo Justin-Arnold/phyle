@@ -96,13 +96,13 @@ where
     })?
 }
 
-/// The paths trimmed, blank ones dropped, repeats kept. A remote item or an
+/// Local paths with blank ones dropped, repeats kept. A remote item or an
 /// archive entry is refused, and so is a remote path that names no remote.
 fn local_paths(paths: Vec<String>) -> Result<Vec<String>> {
     let mut local = Vec::new();
 
     for path in &paths {
-        let path = path.trim();
+        let path = crate::paths::input(path);
 
         if path.is_empty() {
             continue;

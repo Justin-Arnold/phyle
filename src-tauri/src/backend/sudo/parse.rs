@@ -19,7 +19,7 @@ pub(super) const STAT_FORMAT: &str = "%F\\0%s\\0%Y\\0%W\\0%X\\0%a\\0%U\\0%G\\0%u
 
 /// The fields between NULs, each ended by one; an empty field, such as a
 /// blank group name, is kept so the fields after it stay in place.
-pub(super) fn nul_split(stdout: &[u8]) -> Vec<String> {
+fn fields(stdout: &[u8]) -> Vec<&[u8]> {
     if stdout.is_empty() {
         return Vec::new();
     }
@@ -27,6 +27,12 @@ pub(super) fn nul_split(stdout: &[u8]) -> Vec<String> {
         .strip_suffix(&[0])
         .unwrap_or(stdout)
         .split(|byte| *byte == 0)
+        .collect()
+}
+
+pub(super) fn nul_split(stdout: &[u8]) -> Vec<String> {
+    fields(stdout)
+        .into_iter()
         .map(|field| String::from_utf8_lossy(field).into_owned())
         .collect()
 }
@@ -117,7 +123,7 @@ pub(super) fn stat_kind(name: &str) -> EntryKind {
 /// The entries `find` printed with [`LIST_FORMAT`], in the order it printed
 /// them.
 pub(super) fn listing(stdout: &[u8]) -> Result<Vec<Entry>> {
-    let fields = nul_split(stdout);
+    let fields = fields(stdout);
 
     if fields.is_empty() {
         return Ok(Vec::new());
@@ -128,7 +134,16 @@ pub(super) fn listing(stdout: &[u8]) -> Result<Vec<Entry>> {
         return Err(unreadable_listing());
     }
 
-    rows.iter().map(listed).collect()
+    // Keep record boundaries even when a filename cannot cross the UI boundary.
+    let entries = rows
+        .iter()
+        .filter(|row| std::str::from_utf8(row[0]).is_ok() && std::str::from_utf8(row[1]).is_ok())
+        .map(|row| listed(&row.map(|field| std::str::from_utf8(field).unwrap_or_default())))
+        .collect::<Result<Vec<_>>>()?;
+    if entries.is_empty() {
+        return Err(crate::backend::unsupported_names());
+    }
+    Ok(entries)
 }
 
 fn unreadable_listing() -> Error {
@@ -138,14 +153,14 @@ fn unreadable_listing() -> Error {
     )
 }
 
-fn listed(row: &[String; LIST_FIELDS]) -> Result<Entry> {
-    let [name, path, own_type, target_type, size, modified, mode_field, _, _] = row;
+fn listed(row: &[&str; LIST_FIELDS]) -> Result<Entry> {
+    let &[name, path, own_type, target_type, size, modified, mode_field, _, _] = row;
     let kind = find_kind(own_type, target_type);
     let bits = mode(mode_field)?;
 
     Ok(Entry {
-        name: name.clone(),
-        path: path.clone(),
+        name: name.to_string(),
+        path: path.to_string(),
         kind,
         size: match kind {
             EntryKind::File => Some(whole(size)?),

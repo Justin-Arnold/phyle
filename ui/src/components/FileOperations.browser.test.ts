@@ -180,6 +180,21 @@ describe('inside a folder open in place', () => {
 });
 
 describe('delete', () => {
+  it('distinguishes repeated spaces in the visible prompt and trashes only the selected file', async () => {
+    const single = HOME + '/my file.txt';
+    const double = HOME + '/my  file.txt';
+    backend.add(single);
+    backend.add(double);
+    await usePane('left').open(HOME);
+    await focusLeft(double);
+    await userEvent.keyboard('{Delete}');
+    await expect.poll(() => dialog()?.innerText ?? '').toContain('goes to the Trash');
+    expect(dialog()?.innerText).toContain('“my␠␠file.txt”');
+    buttonNamed('Move to Trash', dialog()!)!.click();
+    await expect.poll(() => backend.has(double)).toBe(false);
+    expect(backend.has(single)).toBe(true);
+  });
+
   it('refreshes a remote folder both open in place and shown in the other pane after a delete', async () => {
     const share = 'remote://nas/share';
     const folder = `${share}/backup`;

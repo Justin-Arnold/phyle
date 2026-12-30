@@ -14,6 +14,20 @@ describe('splitForDelete', () => {
 });
 
 describe('deleteQuestion', () => {
+  it('distinguishes ambiguous whitespace, control characters and literal escapes', () => {
+    const description = (name: string) => deleteQuestion({ local: ['/tmp/' + name], remote: [] }, 'trash').description;
+    const names = ['a b', 'a  b', ' a b', 'a b ', 'a\tb', 'a\\tb', 'a\nb', 'a\u00a0b', 'a␠␠b'];
+    expect(new Set(names.map(description)).size).toBe(names.length);
+    expect(description('a  b')).toContain('a␠␠b');
+    expect(description('a\tb')).toContain('a\\tb');
+    expect(description('a\nb')).toContain('a\\nb');
+  });
+
+  it('isolates right-to-left names and shows embedded direction overrides literally', () => {
+    const question = deleteQuestion({ local: ['/2026/שלום-1\u202etxt'], remote: [] }, 'permanent');
+    expect(question.description).toBe('“\u2068שלום-1\\u202etxt\u2069” will be deleted. This can’t be undone.');
+  });
+
   it('asks about the Trash for local items, only when confirmations are on', () => {
     expect(deleteQuestion({ local: ['/home/notes.txt'], remote: [] }, 'trash')).toEqual({
       title: 'Move to Trash?',

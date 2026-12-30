@@ -24,7 +24,12 @@ function refused(text: string, current = HOME, home = HOME): string {
 
 describe('typedPath', () => {
   describe('the text', () => {
-    it('is trimmed', () => {
+    it('preserves trailing spaces on absolute and home-relative filenames', () => {
+      expect(opens('/tmp/Inside ')).toBe('/tmp/Inside ');
+      expect(opens('~/Inside ')).toBe('/home/justin/Inside ');
+    });
+
+    it('trims padded input', () => {
       expect(opens('  /etc  ')).toBe('/etc');
       expect(opens('\t~/Music\n')).toBe('/home/justin/Music');
       expect(opens(' docs ')).toBe('/home/justin/docs');

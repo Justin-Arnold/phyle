@@ -39,7 +39,21 @@ export function splitForDelete(paths: readonly string[]): DeleteSplit {
   return { local, remote, readOnly };
 }
 
-const quoted = (path: string) => `“${nameOf(path) || path}”`;
+/** Make ambiguous spaces and directional controls visible only in the question.
+ * Escape literal markers too, so they cannot imitate the displayed name. */
+function quoted(path: string): string {
+  const name = nameOf(path) || path;
+  const visible = JSON.stringify(name)
+    .slice(1, -1)
+    .replace(/[\p{Cf}\p{Cc}␠“”]|[^\S ]/gu, (char) => {
+      const code = char.codePointAt(0)!.toString(16);
+      return '\\u' + (code.length > 4 ? '{' + code + '}' : code.padStart(4, '0'));
+    })
+    .replace(/^ +| {2,}| +$/gu, (spaces) => '␠'.repeat(spaces.length));
+  // Keep right-to-left text inside the quotation marks.
+  return /[^\x20-\x7e]/u.test(name) ? '“\u2068' + visible + '\u2069”' : '“' + visible + '”';
+}
+
 /** "“notes.txt”" for one item, "3 items" for more. */
 const subject = (paths: readonly string[]) => (paths.length === 1 && paths[0] ? quoted(paths[0]) : itemCount(paths.length));
 const NO_UNDO = 'This can’t be undone.';

@@ -12,7 +12,7 @@ mod tests;
 pub use local::LocalFs;
 pub use sudo::Sudo;
 
-use crate::error::Result;
+use crate::error::{Error, ErrorKind, Result};
 use crate::jobs;
 use crate::model::{Entry, EntryDetails};
 
@@ -71,6 +71,15 @@ where
         None => local(),
     })
     .await
+}
+
+/// Never describe a folder as empty just because none of its names can
+/// be represented on the UI's string-based interface.
+fn unsupported_names() -> Error {
+    Error::new(
+        ErrorKind::InvalidPath,
+        "This folder contains items, but their names aren't valid UTF-8. Phyle can't display them.",
+    )
 }
 
 /// Puts a listing in the order the UI shows it: by kind (folders first), then

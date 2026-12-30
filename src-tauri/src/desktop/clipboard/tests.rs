@@ -180,3 +180,19 @@ fn found_files_serialize_their_mode_in_lowercase() {
         serde_json::json!({ "mode": "move", "paths": ["/tmp/a.txt"] })
     );
 }
+
+#[test]
+fn file_identity_survives_percent_decoding() {
+    assert_eq!(local_path("file:///tmp/%FF.txt"), None);
+    assert_eq!(
+        local_path("file:///tmp/%EF%BF%BD.txt").as_deref(),
+        Some("/tmp/�.txt")
+    );
+}
+
+#[test]
+fn file_identity_survives_a_clipboard_round_trip() {
+    let paths = strings(&["/tmp/note ", "/tmp/note"]);
+    let payload = formats::uri_list(&local_paths(paths.clone()).unwrap()).unwrap();
+    assert_eq!(read_uri_list(&payload), paths);
+}

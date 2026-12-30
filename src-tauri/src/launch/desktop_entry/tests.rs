@@ -203,3 +203,33 @@ fn resolves_icons_from_desktop_entries_only() {
     assert!(DesktopEntry::by_id("/tmp/fake.desktop").is_none());
     assert!(DesktopEntry::by_id("icon.png").is_none());
 }
+
+#[test]
+fn file_identity_for_a_desktop_file_in_a_subfolder() {
+    use crate::backend::scratch::Scratch;
+    use std::fs;
+
+    let root = Scratch::new("desktop-identity");
+    let dirs = [root.join("user"), root.join("system")];
+    let nested = dirs[0].join("vendor/tools/Editor.desktop");
+    let id = "vendor-tools-Editor.desktop";
+    let editor = "[Desktop Entry]\nName=Editor\nExec=edit %k %f\n";
+    fs::create_dir_all(nested.parent().unwrap()).unwrap();
+    fs::create_dir(&dirs[1]).unwrap();
+    fs::write(&nested, editor).unwrap();
+    fs::write(dirs[1].join(id), editor).unwrap();
+    std::os::unix::fs::symlink(&dirs[0], dirs[0].join("vendor/loop")).unwrap();
+
+    let installed = DesktopEntry::installed_in(&dirs);
+    assert_eq!(installed.len(), 1);
+    assert_eq!(installed[0].id, id);
+    assert_eq!(installed[0].file, nested);
+    let found = DesktopEntry::by_id_in(&dirs, id).unwrap();
+    assert_eq!(found.id, id);
+    assert_eq!(found.file, nested);
+    assert!(DesktopEntry::by_id_in(&dirs, "vendor/tools/Editor.desktop").is_none());
+
+    fs::write(dirs[0].join(id), "[Desktop Entry]\nHidden=true\n").unwrap();
+    assert!(DesktopEntry::installed_in(&dirs).is_empty());
+    assert!(DesktopEntry::by_id_in(&dirs, id).is_none());
+}

@@ -40,10 +40,10 @@ impl Db {
         })
     }
 
-    /// Records a visit to `path`, trimmed, under `name` as given. A blank
+    /// Records a visit to `path` under `name` as given. A blank
     /// path is ignored. Only the newest fifty are kept.
     pub fn push_recent(&self, path: String, name: String) -> Result<()> {
-        let path = path.trim();
+        let path = crate::paths::input(&path);
         if path.is_empty() {
             return Ok(());
         }

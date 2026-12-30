@@ -602,6 +602,8 @@ export class FakeBackend {
       return this.jobs.answer(cmd, args);
     }
     switch (cmd) {
+      case 'plugin:window|is_maximized':
+        return false;
       case 'folder_home':
         return this.home;
       case 'shows_take':

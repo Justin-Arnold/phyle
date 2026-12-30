@@ -19,7 +19,7 @@ const tab =
 
 <template>
   <aside
-    class="flex min-h-0 flex-col bg-surface"
+    class="flex min-h-0 min-w-0 flex-col bg-surface"
     aria-label="Preview"
     :style="{ width: `${layout.previewWidth}px` }"
   >

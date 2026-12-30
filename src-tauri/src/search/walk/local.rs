@@ -21,7 +21,7 @@ use super::{Candidate, Reach};
 
 /// A local search root: `~` expanded, archive and remote paths refused.
 pub(crate) fn local_root(root: &str) -> Result<PathBuf> {
-    let trimmed = root.trim();
+    let trimmed = paths::input(root);
 
     if trimmed.is_empty() || trimmed == "~" || trimmed.starts_with("~/") {
         return paths::expand(trimmed);
@@ -146,7 +146,7 @@ fn file_content(
 impl Candidate {
     /// The candidate for `path` under `root`, with the metadata it was
     /// judged by: a followed symlink's target's, otherwise the entry's own.
-    /// `None` when the entry is gone.
+    /// `None` when the entry is gone or the UI cannot address it exactly.
     fn local(root: &Path, path: &Path, reach: Reach) -> Option<(Self, Metadata)> {
         let own = fs::symlink_metadata(path).ok()?;
         let is_symlink = own.file_type().is_symlink();
@@ -157,18 +157,14 @@ impl Candidate {
         };
         let kind = Kind::local(&metadata, is_symlink, reach.follow_links);
         let candidate = Self {
-            name: path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned(),
-            path: path.to_string_lossy().into_owned(),
-            parent: path.parent().unwrap_or(root).to_string_lossy().into_owned(),
+            name: path.file_name()?.to_str()?.to_owned(),
+            path: path.to_str()?.to_owned(),
+            parent: path.parent().unwrap_or(root).to_str()?.to_owned(),
             kind,
             relative: path
                 .strip_prefix(root)
                 .unwrap_or(path)
-                .to_string_lossy()
+                .to_str()?
                 .replace(MAIN_SEPARATOR, "/"),
             size: metadata.is_file().then_some(metadata.len()),
             modified: metadata
