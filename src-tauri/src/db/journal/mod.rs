@@ -227,10 +227,14 @@ impl Db {
 
     /// Logs `line`, done now, and returns it as stored.
     pub fn journal_log(&self, line: LogLine) -> Result<JournalEntry> {
+        self.log_outcome(line, false)
+    }
+
+    pub(crate) fn log_outcome(&self, line: LogLine, cancelled: bool) -> Result<JournalEntry> {
         let line = line.checked()?;
         self.run(|conn| {
             with_tx(conn, WRITING, |tx| {
-                let id = writer::insert_log(tx, &line, now_millis())?;
+                let id = writer::insert_log(tx, &line, now_millis(), cancelled)?;
                 let saved = JournalEntry::select_one(tx, "WHERE id = ?1", [&id])
                     .ctx(READING)?
                     .ok_or_else(|| Fault::Store(READING.to_string()))?;

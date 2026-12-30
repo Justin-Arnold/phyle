@@ -333,21 +333,29 @@ impl Runner {
             return Err(self.item_not_local(path));
         }
 
+        if let Some(relative) = path.strip_prefix("~/") {
+            return Ok(paths::home()?.join(relative));
+        }
         paths::expand(path)
     }
 
-    /// The folder to run from: `cwd` trimmed and expanded when it is set,
+    /// The folder to run from: `cwd` preserved exactly when set,
     /// else the first item's folder.
     fn folder(self, cwd: Option<&str>, first: &Path) -> Result<Option<PathBuf>> {
-        let Some(cwd) = cwd.map(str::trim).filter(|cwd| !cwd.is_empty()) else {
+        let Some(cwd) = cwd.filter(|cwd| !cwd.trim().is_empty()) else {
             return Ok(first.parent().map(Path::to_path_buf));
         };
 
+        let cwd = if cwd.starts_with('/') || cwd.starts_with("~/") {
+            cwd
+        } else {
+            cwd.trim()
+        };
         if Location::is_archive(cwd) || Location::is_remote(cwd) {
             return Err(self.folder_not_local(cwd));
         }
 
-        paths::expand(cwd).map(Some)
+        self.local(cwd).map(Some)
     }
 }
 

@@ -243,7 +243,7 @@ fn without_a_cwd_custom_tools_run_in_the_first_items_folder() {
 }
 
 #[test]
-fn an_explicit_custom_tool_cwd_is_trimmed_and_expands_the_home_folder() {
+fn an_explicit_custom_tool_cwd_preserves_absolute_paths_and_expands_home() {
     let home = paths::home().expect("home directory");
     let folder = |cwd: &str| {
         Runner::Tool
@@ -252,6 +252,8 @@ fn an_explicit_custom_tool_cwd_is_trimmed_and_expands_the_home_folder() {
     };
 
     assert_eq!(folder(" /srv/work "), Some(PathBuf::from("/srv/work")));
+    assert_eq!(folder("/srv/work "), Some(PathBuf::from("/srv/work ")));
+    assert_eq!(folder("~/projects "), Some(home.join("projects ")));
     assert_eq!(folder("~/projects"), Some(home.join("projects")));
     assert_eq!(folder("~"), Some(home));
 }
@@ -341,7 +343,8 @@ fn an_editor_command_of_only_empty_quotes_fails_naming_the_file() {
 #[test]
 fn folder_inputs_set_cwd_without_implicit_arguments() {
     let root = crate::backend::scratch::Scratch::new("tool-folder");
-    let path = root.join("two words");
+    let path = root.join("two words ");
+    std::fs::create_dir(root.join("two words")).unwrap();
     std::fs::create_dir(&path).unwrap();
     let cwd = path.to_str();
     let prepare = |cmd| {
@@ -349,6 +352,16 @@ fn folder_inputs_set_cwd_without_implicit_arguments() {
             .prepare(cmd, &[], cwd, ToolInput::Folder)
             .unwrap()
     };
+    let selection = Runner::Tool
+        .prepare(
+            "cat %parent% %name%",
+            &[path.join("sub.txt").display().to_string()],
+            cwd,
+            ToolInput::Selection,
+        )
+        .unwrap();
+    assert_eq!(selection.folder, path);
+    assert_eq!(selection.words, ["cat", cwd.unwrap(), "sub.txt"]);
     let git = prepare("git status");
     assert_eq!(git.words, ["git", "status"]);
     assert_eq!(git.folder, path);

@@ -90,6 +90,11 @@ describe('readSettings', () => {
     expect(readSettings({ outputPerRun: NaN, outputSession: '1' })).toMatchObject({ outputPerRun: 10, outputSession: 50 });
   });
 
+  it('keeps trailing spaces in a standalone tool working directory',()=>{
+    const settings=readSettings({customTools:[{name:'List',command:'ls',input:'none',workingDirectory:'/data/folder '}]});
+    expect(settings.customTools[0]?.workingDirectory).toBe('/data/folder ');
+  });
+
   it('cleans custom tools and gives repeated ids their own', () => {
     const settings = readSettings({
       customTools: [

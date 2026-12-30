@@ -86,14 +86,14 @@ watch(() => tools.page?.end, async () => {
       <button
         :class="button"
         :disabled="tools.page.start <= tools.page.dropped"
-        @click="tools.read(tools.page.start)"
+        @click="tools.earlier()"
       >
         Earlier
       </button>
       <button
         :class="button"
         :disabled="tools.page.end === tools.page.total"
-        @click="tools.read(Math.min(tools.page.total, tools.page.end + 65536))"
+        @click="tools.later()"
       >
         Later
       </button>

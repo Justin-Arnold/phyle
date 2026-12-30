@@ -63,6 +63,8 @@ fn shutdown_stops_and_does_not_replay_commands() {
         .unwrap();
     tools.shutdown();
     assert_eq!(tools.active(), 0);
+    assert!(!tools.list()[0].failed);
+    assert_eq!(db.journal_list(10).unwrap().entries[0].status, "cancelled");
     assert!(tools.list()[0]
         .result
         .as_ref()

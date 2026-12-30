@@ -366,7 +366,7 @@ impl Batch<'_> {
     pub fn log_line(&self, line: LogLine, at: i64) -> Result<String> {
         let line = line.checked()?;
         self.done((|| {
-            let id = insert_log(self.conn, &line, at)?;
+            let id = insert_log(self.conn, &line, at, false)?;
             prune(self.conn)?;
             Ok(id)
         })())
@@ -416,9 +416,20 @@ fn forget_items(conn: &Connection, id: &str) -> Sql<()> {
 static LOGGED: AtomicU64 = AtomicU64::new(0);
 
 /// Writes a checked line, done at `at`, and returns its id.
-pub(super) fn insert_log(conn: &Connection, line: &LogLine, at: i64) -> Sql<String> {
+pub(super) fn insert_log(
+    conn: &Connection,
+    line: &LogLine,
+    at: i64,
+    cancelled: bool,
+) -> Sql<String> {
     let id = format!("log-{at:x}-{}", LOGGED.fetch_add(1, Ordering::Relaxed) + 1);
-    let status = if line.failed { "failed" } else { "completed" };
+    let status = if cancelled {
+        "cancelled"
+    } else if line.failed {
+        "failed"
+    } else {
+        "completed"
+    };
     conn.execute(
         "INSERT INTO journal (
            id, kind, operation, label, detail, path, status, created_at, updated_at,

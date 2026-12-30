@@ -182,7 +182,7 @@ function customTools(value: unknown): CustomTool[] {
         mode: oneOf<ToolMode>(tool.mode, ['direct', 'terminal', 'capture'], 'direct'),
         hold: oneOf<TerminalHold>(tool.hold, ['never', 'onFailure', 'always'], 'onFailure'),
         input: oneOf<ToolInput>(tool.input, ['selection', 'folder', 'none'], 'selection'),
-        workingDirectory: text(tool.workingDirectory, 4096).trim(),
+        workingDirectory: text(tool.workingDirectory, 4096),
         appliesTo: oneOf(tool.appliesTo, ['both', 'files', 'folders'], 'both'),
         extensions: parseExtensions(tool.extensions),
       };

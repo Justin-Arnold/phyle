@@ -171,8 +171,9 @@ impl Captures {
         let key = id.clone();
         thread::spawn(move || {
             let outcome = process.drain(|bytes| handle.append(&key, bytes));
+            let cancelled = matches!(outcome, Ok((_, true)));
             let (status, failed) = match outcome {
-                Ok((_, true)) => ("Stopped".to_owned(), true),
+                Ok((_, true)) => ("Stopped".to_owned(), false),
                 Ok((exit, false)) => {
                     let status = match exit.code() {
                         Some(code) => format!("Exit {code}"),
@@ -191,7 +192,7 @@ impl Captures {
                 path: None,
                 failed,
             };
-            let saved = db.journal_log(line);
+            let saved = db.log_outcome(line, cancelled);
             if let Some(run) = handle.session().find(&key) {
                 run.info.result = Some(detail);
                 run.info.failed = failed;

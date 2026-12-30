@@ -80,7 +80,7 @@ impl Output {
     pub(super) fn page(&mut self, until: Option<usize>) -> OutputPage {
         let dropped = self.total - self.size - self.archive.size;
         let end = until.unwrap_or(self.total).clamp(dropped, self.total);
-        let start = end.saturating_sub(PAGE).max(dropped);
+        let mut start = end.saturating_sub(PAGE).max(dropped);
         let mut data = Vec::with_capacity(end - start);
         let mut offset = self.total - self.size;
         if start < offset {
@@ -97,6 +97,17 @@ impl Output {
                 data.extend(block.bytes.range(from..to).copied());
             }
             offset += block.bytes.len();
+        }
+        // A backwards page may start inside a codepoint. Leave its
+        // continuation bytes for the previous page, including across spill.
+        if start > dropped {
+            let skip = data
+                .iter()
+                .take(3)
+                .take_while(|b| **b & 0xc0 == 0x80)
+                .count();
+            data.drain(..skip);
+            start += skip;
         }
         OutputPage {
             text: String::from_utf8_lossy(&data).into_owned(),
@@ -160,6 +171,16 @@ pub(super) fn trim(mut outputs: Vec<&mut Output>, limits: Limits) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_boundaries_preserve_unicode() {
+        let mut output = Output::default();
+        let text = format!("one🦀{}", "x".repeat(PAGE - 2));
+        output.append(1, text.as_bytes());
+        let last = output.page(None);
+        let first = output.page(Some(last.start));
+        assert_eq!(first.text + &last.text, text);
+    }
 
     #[test]
     fn spill_is_globally_bounded_and_disabling_it_drops_old_text() {

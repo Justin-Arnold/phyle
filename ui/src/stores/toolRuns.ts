@@ -25,7 +25,17 @@ export const useToolRuns = defineStore('toolRuns', () => {
   let revision = 0;
   let reading = 0;
 
+  const laterEnds:number[]=[];
+  function earlier() {
+    if (!page.value) return;
+    laterEnds.push(page.value.end);
+    void read(page.value.start);
+  }
+  function later() {
+    void read(laterEnds.pop() ?? null);
+  }
   function close(): void {
+    laterEnds.length=0;
     reading++;
     selected.value = undefined;
     page.value = undefined;
@@ -40,6 +50,7 @@ export const useToolRuns = defineStore('toolRuns', () => {
   async function read(end: number | null = null): Promise<void> {
     const id = selected.value;
     if (!id) return;
+    if(end===null)laterEnds.length=0;
     until = end;
     const token = ++reading;
     try {
@@ -126,5 +137,5 @@ export const useToolRuns = defineStore('toolRuns', () => {
     });
   }
 
-  return { page, active, current, byJournal, read, close, show, refresh, launched, stop, start };
+  return { earlier, later, page, active, current, byJournal, read, close, show, refresh, launched, stop, start };
 });
