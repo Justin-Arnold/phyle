@@ -190,7 +190,7 @@ onBeforeUnmount(() => {
       <aside
         v-if="layout.sidebarVisible"
         class="flex shrink-0 flex-col bg-surface"
-        :style="{ width: `${layout.sidebarWidth}px` }"
+        :style="{ width: layout.sidebarSize }"
       >
         <SidebarPanel />
       </aside>
@@ -202,10 +202,10 @@ onBeforeUnmount(() => {
         label="Sidebar width"
         @resize="(width: number) => layout.setSidebarWidth(width)"
       />
-      <div class="flex min-w-0 flex-1">
+      <div class="flex min-w-100 flex-1">
         <div
           class="flex min-w-0"
-          :style="{ flex: `0 0 ${layout.split}%` }"
+          :style="{ flex: `0 0 clamp(180px, ${layout.split}%, 100% - 180px)` }"
         >
           <PaneView pane-id="left" />
         </div>

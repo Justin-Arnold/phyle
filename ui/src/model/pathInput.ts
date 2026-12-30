@@ -30,10 +30,10 @@ const NUL_REASON = 'A path can’t contain a NUL character.';
 
 /**
  * Reads what was typed into the path bar as a location string, tidied the
- * way `paths.ts` writes locations. The text is trimmed first.
+ * way `paths.ts` writes locations. Keep trailing spaces on absolute and home-relative names.
  */
 export function typedPath(text: string, { home, current }: TypedPathContext): TypedPath {
-  const typed = text.trim();
+  const typed = text.startsWith('/') || text.startsWith('~/') ? text : text.trim();
   if (typed === '') {
     return refuse('Type a path.');
   }

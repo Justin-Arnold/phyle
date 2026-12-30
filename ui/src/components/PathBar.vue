@@ -1,5 +1,6 @@
 <script setup vapor lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, useTemplateRef, watch } from 'vue';
+import { formatName } from '@/model/format';
 import { ICONS, trailIcon } from '@/model/icons';
 import { typedPath } from '@/model/pathInput';
 import { breadcrumbs, type Crumb } from '@/model/paths';
@@ -220,7 +221,7 @@ onBeforeUnmount(() => resize?.disconnect());
                 class="mr-1 inline-block size-2 rounded-full"
                 :class="tagFill(tags?.get(crumb.path))"
                 aria-hidden="true"
-              />{{ crumb.label }}
+              />{{ formatName(crumb.label) }}
             </button>
           </li>
         </ol>

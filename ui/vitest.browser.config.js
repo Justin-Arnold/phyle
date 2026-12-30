@@ -14,9 +14,10 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
-  // Libraries the previews load lazily, bundled up front so a test's first use doesn't fail to import them.
+  // Prebundle the app's webview and lazy preview libraries so Vite doesn't
+  // reload other tests when it first encounters these imports.
   optimizeDeps: {
-    include: ['highlight.js', 'pdfjs-dist'],
+    include: ['@tauri-apps/api/webview', 'highlight.js', 'pdfjs-dist'],
   },
   test: {
     include: ['src/**/*.browser.test.ts'],

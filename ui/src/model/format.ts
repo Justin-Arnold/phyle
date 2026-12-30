@@ -1,3 +1,25 @@
+/** Display only. Never use the escaped label to look up a file. */
+export function formatName(name: string): string {
+  if (!/^[ ]| $| {2,}|[\\\p{Cf}\p{Cc}␠“”]|[^\S ]/u.test(name)) {
+    return name;
+  }
+  return JSON.stringify(name)
+    .slice(1, -1)
+    .replace(/[\p{Cf}\p{Cc}␠“”]|[^\S ]/gu, (char) => {
+      const code = char.codePointAt(0)!.toString(16);
+      return '\\u' + (code.length > 4 ? '{' + code + '}' : code.padStart(4, '0'));
+    })
+    .replace(/^ +| {2,}| +$/gu, (spaces) => '␠'.repeat(spaces.length));
+}
+
+/** Isolate components independently so a right-to-left name cannot reorder a path. */
+export function formatPath(path: string): string {
+  return path.split('/').map((name) => {
+    const visible = formatName(name);
+    return /[^\x20-\x7e]/u.test(name) ? '\u2068' + visible + '\u2069' : visible;
+  }).join('/');
+}
+
 const units = ['KB', 'MB', 'GB', 'TB'];
 
 /** A size for a file list: "940 bytes", "1.5 MB". Nothing for an unknown size. */

@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, shallowRef, useTemplateRef, watch 
 import { activeDrag } from '@/interaction/drag';
 import type { Entry } from '@/model/entry';
 import { visibleEntries } from '@/model/filter';
+import { formatName } from '@/model/format';
 import { entryIcon, ICONS } from '@/model/icons';
 import { nameOf } from '@/model/paths';
 import { clickRow, createSelection, reconcileSelection, type Selection } from '@/model/selection';
@@ -230,7 +231,7 @@ const dropFolder = computed(() => {
           :class="entry.kind === 'directory' ? 'text-info' : 'text-fg-muted'"
           :data-icon="entryIcon(entry)"
         />
-        <span class="min-w-0 flex-1 truncate">{{ entry.name }}</span>
+        <span class="min-w-0 flex-1 truncate">{{ formatName(entry.name) }}</span>
         <span
           v-if="tagFill(entry.tagColor)"
           class="size-2 shrink-0 rounded-full"

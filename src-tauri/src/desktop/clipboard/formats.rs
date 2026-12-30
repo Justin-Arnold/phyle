@@ -87,8 +87,10 @@ pub fn local_path(uri: &str) -> Option<String> {
     url::Url::parse(uri)
         .ok()?
         .to_file_path()
+        .ok()?
+        .into_os_string()
+        .into_string()
         .ok()
-        .map(|path| path.to_string_lossy().into_owned())
 }
 
 /// `paths` without repeats, in first-seen order.

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 import { paneKeymap } from '@/commands/pane';
 import { markInput, markPainted } from '@/diagnostics/latency';
+import { formatName } from '@/model/format';
 import { ICONS } from '@/model/icons';
 import { keysFor } from '@/model/keymap';
 import { nameOf } from '@/model/paths';
@@ -111,7 +112,7 @@ watch(
       class="shrink truncate pl-1.5 text-md font-semibold text-fg"
       :class="tight ? 'min-w-0' : 'min-w-14'"
       data-window-drag
-    >{{ name }}</span>
+    >{{ formatName(name) }}</span>
     <!-- The space between the pane's two sides moves the window, as the bar's own space does. -->
     <span
       class="flex-1 self-stretch"

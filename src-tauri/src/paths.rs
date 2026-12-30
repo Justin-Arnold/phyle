@@ -27,13 +27,19 @@ pub fn home() -> Result<PathBuf> {
     })
 }
 
-/// Keeps absolute filenames exact. Trims user-entered relative paths and resolves `~` and `~/…` against [`home`]. An empty path
-/// means the home folder.
-pub fn expand(path: &str) -> Result<PathBuf> {
-    if path.starts_with('/') {
-        return Ok(PathBuf::from(path));
+/// An absolute or home-relative filename may end in whitespace. Only
+/// trim free-form input that doesn't already start at one of those roots.
+pub fn input(path: &str) -> &str {
+    if path.starts_with('/') || path.starts_with("~/") {
+        path
+    } else {
+        path.trim()
     }
-    let trimmed = path.trim();
+}
+
+/// Expands `~` and `~/…` against [`home`]. An empty path means home.
+pub fn expand(path: &str) -> Result<PathBuf> {
+    let trimmed = input(path);
 
     if trimmed.is_empty() || trimmed == "~" {
         return home();
@@ -123,6 +129,7 @@ mod tests {
         let home = home().expect("home folder");
 
         assert_eq!(expand("/tmp/a ").unwrap(), PathBuf::from("/tmp/a "));
+        assert_eq!(expand("~/a ").unwrap(), home.join("a "));
         assert_eq!(expand("").expect("empty"), home);
         assert_eq!(expand("   ").expect("blank"), home);
         assert_eq!(expand("~").expect("tilde"), home);

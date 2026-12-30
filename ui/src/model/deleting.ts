@@ -4,6 +4,7 @@
 
 import type { Disposal } from '@/api/bindings';
 import { itemCount } from './batch';
+import { formatPath } from './format';
 import { nameOf, parseLocation } from './paths';
 
 export interface DeleteQuestion {
@@ -39,7 +40,10 @@ export function splitForDelete(paths: readonly string[]): DeleteSplit {
   return { local, remote, readOnly };
 }
 
-const quoted = (path: string) => `“${nameOf(path) || path}”`;
+function quoted(path: string): string {
+  return '“' + formatPath(nameOf(path) || path) + '”';
+}
+
 /** "“notes.txt”" for one item, "3 items" for more. */
 const subject = (paths: readonly string[]) => (paths.length === 1 && paths[0] ? quoted(paths[0]) : itemCount(paths.length));
 const NO_UNDO = 'This can’t be undone.';

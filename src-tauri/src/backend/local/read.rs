@@ -49,17 +49,12 @@ impl Shown {
         }
     }
 
-    fn entry(&self, path: &Path) -> Entry {
-        let name = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-
+    fn entry(&self, path: &str) -> Entry {
+        let name = file_name(path);
         Entry {
             is_hidden: name.starts_with('.'),
             name,
-            path: path.to_string_lossy().into_owned(),
+            path: path.to_owned(),
             kind: self.kind(),
             size: self.metadata.is_file().then_some(self.metadata.len()),
             modified_at: seconds(self.metadata.modified()),
@@ -72,8 +67,16 @@ impl Shown {
 }
 
 /// The entry `path` lists as.
-pub(super) fn entry_at(path: &Path) -> Result<Entry> {
-    Ok(Shown::read(path)?.entry(path))
+pub(super) fn entry_at(path: &str) -> Result<Entry> {
+    Ok(Shown::read(Path::new(path))?.entry(path))
+}
+
+fn file_name(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// The sorted entries of `folder`. An entry that can't be read (a dead FUSE
@@ -111,13 +114,26 @@ pub(super) fn each(
     let children = fs::read_dir(folder)
         .map_err(|error| Error::io("Unable to list directory", folder, error))?;
     let mut held = Vec::new();
+    let mut skipped = false;
+    let mut listed = false;
     for child in children.flatten() {
-        held.push(entry_at(&child.path()).unwrap_or_else(|error| unreadable(&child, error)));
+        // A lossy path can name a different, actionable sibling. The UI
+        // accepts UTF-8 only, including for rows whose metadata failed.
+        let path = child.path();
+        let Some(text) = path.to_str() else {
+            skipped = true;
+            continue;
+        };
+        listed = true;
+        held.push(entry_at(text).unwrap_or_else(|error| unreadable(&child, text, error)));
         if held.len() >= batch && !send(std::mem::take(&mut held)) {
             return Ok(());
         }
     }
 
+    if skipped && !listed {
+        return Err(crate::backend::unsupported_names());
+    }
     if !held.is_empty() {
         send(held);
     }
@@ -128,7 +144,13 @@ pub(super) fn each(
 /// that can be read.
 pub(super) fn details(path: &Path) -> Result<EntryDetails> {
     let shown = Shown::read(path)?;
-    let entry = shown.entry(path);
+    let text = path.to_str().ok_or_else(|| {
+        Error::new(
+            ErrorKind::InvalidPath,
+            "This path contains a name that isn't valid UTF-8.",
+        )
+    })?;
+    let entry = shown.entry(text);
 
     Ok(EntryDetails {
         path: entry.path,
@@ -146,7 +168,7 @@ pub(super) fn details(path: &Path) -> Result<EntryDetails> {
 
 /// An entry whose metadata couldn't be read. Its kind comes from the folder
 /// listing itself, which needs no stat of the item.
-fn unreadable(child: &fs::DirEntry, error: Error) -> Entry {
+fn unreadable(child: &fs::DirEntry, path: &str, error: Error) -> Entry {
     let file_type = child.file_type().ok();
     let kind = match file_type {
         Some(kind) if kind.is_dir() => EntryKind::Directory,
@@ -154,12 +176,12 @@ fn unreadable(child: &fs::DirEntry, error: Error) -> Entry {
         Some(kind) if kind.is_symlink() => EntryKind::Symlink,
         _ => EntryKind::Other,
     };
-    let name = child.file_name().to_string_lossy().into_owned();
+    let name = file_name(path);
 
     Entry {
         is_hidden: name.starts_with('.'),
         name,
-        path: child.path().to_string_lossy().into_owned(),
+        path: path.to_owned(),
         kind,
         size: None,
         modified_at: None,

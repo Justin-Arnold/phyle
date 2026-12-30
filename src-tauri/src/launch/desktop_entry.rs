@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 /// One application's desktop entry.
 #[derive(Debug, Clone)]
 pub struct DesktopEntry {
-    /// The desktop file's name, such as `org.gnome.TextEditor.desktop`.
+    /// The desktop file's ID, such as `org.gnome.TextEditor.desktop`.
     pub id: String,
     pub name: String,
     pub exec_line: String,
@@ -24,13 +24,17 @@ impl DesktopEntry {
     /// Every installed application, each id once (the first folder wins),
     /// sorted by name ignoring case.
     pub fn installed() -> Vec<Self> {
+        Self::installed_in(&application_dirs())
+    }
+
+    fn installed_in(dirs: &[PathBuf]) -> Vec<Self> {
         let mut seen = HashSet::new();
-        let mut entries = application_dirs()
+        let mut entries = dirs
             .iter()
-            .flat_map(|dir| desktop_files_in(dir))
+            .flat_map(|dir| desktop_files_in(dir, None))
             // A hidden user override masks an entry from a later directory.
-            .filter(|file| seen.insert(file.file_name().unwrap_or_default().to_owned()))
-            .filter_map(|file| Self::read(&file))
+            .filter(|(id, _)| seen.insert(id.clone()))
+            .filter_map(|(id, file)| Self::read_as(&file, id))
             .collect::<Vec<_>>();
 
         entries.sort_by_key(|entry| (entry.name.to_lowercase(), entry.id.clone()));
@@ -40,14 +44,24 @@ impl DesktopEntry {
     /// Resolve only a desktop ID. Respect the same directory precedence
     /// (including hidden overrides) as the app list.
     pub fn by_id(id: &str) -> Option<Self> {
+        Self::by_id_in(&application_dirs(), id)
+    }
+
+    fn by_id_in(dirs: &[PathBuf], id: &str) -> Option<Self> {
         if !id.ends_with(".desktop") || Path::new(id).file_name()?.to_str()? != id {
             return None;
         }
-        let file = application_dirs()
-            .into_iter()
-            .map(|dir| dir.join(id))
-            .find(|file| file.exists())?;
-        Self::read(&file)
+        let (id, file) = dirs
+            .iter()
+            .flat_map(|dir| desktop_files_in(dir, Some(id)))
+            .next()?;
+        Self::read_as(&file, id)
+    }
+
+    fn read_as(file: &Path, id: String) -> Option<Self> {
+        let mut entry = Self::read(file)?;
+        entry.id = id;
+        Some(entry)
     }
 
     /// The entry in the desktop file at `file`.
@@ -192,17 +206,47 @@ fn application_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// The `.desktop` files directly in `dir`.
-fn desktop_files_in(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-
-    entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().and_then(OsStr::to_str) == Some("desktop"))
-        .collect()
+/// Desktop IDs join the components under an applications folder with
+/// hyphens. Visit direct files first, then subfolders in name order, so
+/// a flat override wins consistently. Never descend through directory links.
+fn desktop_files_in(root: &Path, wanted: Option<&str>) -> Vec<(String, PathBuf)> {
+    let mut files = Vec::new();
+    let mut pending = vec![(root.to_path_buf(), String::new())];
+    while let Some((dir, prefix)) = pending.pop() {
+        // Icon and launch lookups usually need only one stat per root.
+        if let Some(id) = wanted {
+            let Some(rest) = id.strip_prefix(&prefix) else {
+                continue;
+            };
+            let file = dir.join(rest);
+            if file.is_file() {
+                return vec![(id.to_owned(), file)];
+            }
+            if !rest.contains('-') {
+                continue;
+            }
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut children = Vec::new();
+        for entry in entries.flatten() {
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                let next = format!("{prefix}{name}-");
+                if wanted.is_none_or(|id| id.starts_with(&next)) {
+                    children.push((entry.path(), next));
+                }
+            } else if wanted.is_none() && name.ends_with(".desktop") && entry.path().is_file() {
+                files.push((format!("{prefix}{name}"), entry.path()));
+            }
+        }
+        children.sort_unstable();
+        pending.extend(children.into_iter().rev());
+    }
+    files
 }
 
 /// Splits an `Exec` value into words. Single and double quotes group text

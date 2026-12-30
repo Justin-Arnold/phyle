@@ -275,3 +275,26 @@ fn following_symlinks_reads_content_through_a_file_link() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn file_identity_in_search_requires_the_whole_path_to_be_utf8() {
+    use crate::backend::scratch::Scratch;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let root = Scratch::new("search-identity");
+    let invalid = root.join(OsStr::from_bytes(b"dir-\xff"));
+    fs::create_dir(&invalid).unwrap();
+    fs::write(invalid.join("needle.txt"), b"wrong").unwrap();
+    let find = || {
+        search(&root, "needle", SearchOptions::default())
+            .unwrap()
+            .results
+    };
+    assert!(find().is_empty());
+    fs::create_dir(root.join("dir-�")).unwrap();
+    fs::write(root.join("dir-�/needle.txt"), b"found").unwrap();
+    let hits = find();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].path, Scratch::text(&root.join("dir-�/needle.txt")));
+}

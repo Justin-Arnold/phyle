@@ -164,3 +164,12 @@ fn directory_watching_reacts_to_create_modify_remove_and_any_events_only() {
     assert!(!is_change(&Event::new(EventKind::Access(AccessKind::Read))));
     assert!(!is_change(&Event::new(EventKind::Other)));
 }
+
+#[test]
+fn file_identity_keeps_a_watch_on_the_exact_folder() {
+    let root = crate::backend::scratch::Scratch::new("watch-identity");
+    let exact = root.join("Inside ");
+    fs::create_dir(&exact).unwrap();
+    fs::create_dir(root.join("Inside")).unwrap();
+    assert_eq!(watchable(vec![path_string(&exact)]).unwrap(), vec![exact]);
+}

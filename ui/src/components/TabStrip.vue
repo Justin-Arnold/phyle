@@ -11,6 +11,7 @@ import {
 import { holdTextSelection } from '@/interaction/drag';
 import { tabDrop, tabDropAt } from '@/interaction/tabDrag';
 import { passedDragThreshold } from '@/model/drop';
+import { formatName, formatPath } from '@/model/format';
 import { ICONS } from '@/model/icons';
 import { tagFill } from '@/model/tags';
 import { useLibrary } from '@/stores/library';
@@ -182,7 +183,7 @@ const item = 'flex h-7 items-center rounded-sm px-2 outline-none data-highlighte
           role="tab"
           :aria-selected="tab.active"
           :data-tab-index="index"
-          :title="tab.location"
+          :title="formatPath(tab.location)"
           class="group flex h-7 max-w-48 min-w-24 shrink-0 cursor-default items-center gap-1.5 rounded-md pr-1 pl-2.5 text-sm select-none"
           :class="[
             tab.active ? 'bg-elevated text-fg' : 'text-fg-muted hover:bg-bg-subtle hover:text-fg',
@@ -204,7 +205,7 @@ const item = 'flex h-7 items-center rounded-sm px-2 outline-none data-highlighte
             class="size-1.5 shrink-0 rounded-full bg-accent"
             aria-hidden="true"
           />
-          <span class="min-w-0 flex-1 truncate">{{ tab.title }}</span>
+          <span class="min-w-0 flex-1 truncate">{{ formatName(tab.title) }}</span>
           <button
             v-if="pane.tabList.length > 1"
             type="button"

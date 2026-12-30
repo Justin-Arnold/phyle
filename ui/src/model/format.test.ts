@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { formatModified, formatSize, formatSpeed, formatTimeLeft } from './format';
+import { formatModified, formatName, formatPath, formatSize, formatSpeed, formatTimeLeft } from './format';
+
+describe('filename labels', () => {
+  it('marks only ambiguous spaces and distinguishes literal markers and escapes', () => {
+    expect(formatName('my file.txt')).toBe('my file.txt');
+    expect(formatName(' my  file.txt ')).toBe('␠my␠␠file.txt␠');
+    expect(formatName('my␠␠file.txt')).toBe('my\\u2420\\u2420file.txt');
+    expect(formatName('file\\n')).not.toBe(formatName('file\n'));
+  });
+
+  it('keeps the order of folders with mixed writing directions and exposes trailing spaces', () => {
+    expect(formatPath('/2026/שלום/report.txt')).toBe('/2026/\u2068שלום\u2069/report.txt');
+    expect(formatPath('/שלום/2026/report.txt')).toBe('/\u2068שלום\u2069/2026/report.txt');
+    expect(formatPath('/data /notes')).toBe('/data␠/notes');
+  });
+});
 
 describe('formatSize', () => {
   it('writes small sizes in bytes', () => {

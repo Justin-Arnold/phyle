@@ -1,7 +1,7 @@
 <script setup vapor lang="ts">
 import { computed } from 'vue';
 import type { Entry } from '@/model/entry';
-import { formatModified, formatSize } from '@/model/format';
+import { formatModified, formatName, formatSize } from '@/model/format';
 import type { ColumnWidths } from '@/model/settings';
 import { entryIcon, ICONS } from '@/model/icons';
 import { tagFill, tagLabel } from '@/model/tags';
@@ -96,7 +96,7 @@ const indent = computed(() => {
       :class="isFolder ? 'text-info' : 'text-fg-muted'"
       :data-icon="icon"
     />
-    <span class="min-w-0 flex-1 truncate">{{ entry.name }}</span>
+    <span class="min-w-0 flex-1 truncate">{{ formatName(entry.name) }}</span>
     <span class="flex w-3 shrink-0 justify-center">
       <span
         v-if="tag"

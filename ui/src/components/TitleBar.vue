@@ -51,7 +51,7 @@ const startStyle = computed(() => {
   if (!layout.sidebarVisible) {
     return undefined;
   }
-  return { width: `${layout.sidebarWidth + DIVIDER_SPACE}px` };
+  return { width: `calc(${layout.sidebarSize} + ${DIVIDER_SPACE}px)` };
 });
 
 /** The keys bound to an app command, for its button's tooltip. */

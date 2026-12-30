@@ -309,10 +309,10 @@ fn place(conn: &Connection, group_id: &str, members: &[Bookmark], now: i64) -> S
     Ok(())
 }
 
-/// A bookmark path, trimmed and without trailing slashes; `/` and `~` stay
+/// A bookmark path without trailing slashes; `/` and `~` stay
 /// as they are. A blank path is refused.
 pub(super) fn clean_path(path: &str) -> Result<String> {
-    let trimmed = path.trim();
+    let trimmed = crate::paths::input(path);
 
     if trimmed.is_empty() {
         return Err(Error::bad_path(path));

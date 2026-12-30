@@ -52,3 +52,16 @@ fn compare_classify_files_uses_a_two_second_mtime_window() {
         Some("differs")
     );
 }
+
+#[test]
+fn file_identity_is_preserved_when_collecting_names_for_comparison() {
+    use crate::backend::scratch::Scratch;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let root = Scratch::new("compare-identity");
+    fs::write(root.join(OsStr::from_bytes(b"doc-\xff")), b"untouched").unwrap();
+    assert!(children(&root, true).is_empty());
+    fs::write(root.join("doc-�"), b"real").unwrap();
+    assert_eq!(children(&root, true)["doc-�"].size, Some(4));
+}

@@ -401,3 +401,18 @@ fn stat_types_map_to_kinds_by_substring_ignoring_case() {
     assert_eq!(stat_kind("character special file"), EntryKind::Other);
     assert_eq!(stat_kind(""), EntryKind::Other);
 }
+
+#[test]
+fn file_identity_is_not_lost_in_elevated_listings() {
+    let mut stdout = record(&["bad", "/bad", "f", "f", "8", "0", "644", "root", "root"]);
+    stdout[0] = 0xff;
+    stdout[5] = 0xff;
+    assert_eq!(listing(&stdout).unwrap_err().kind, ErrorKind::InvalidPath);
+    stdout.extend(record(&[
+        "�ad", "/�ad", "f", "f", "4", "0", "644", "root", "root",
+    ]));
+    let entries = listing(&stdout).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].path, "/�ad");
+    assert_eq!(entries[0].size, Some(4));
+}
