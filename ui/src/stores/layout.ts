@@ -77,7 +77,10 @@ export const useLayout = defineStore('layout', () => {
     setPreviewWidth: (width: number) => {
       const value = Math.round(clamp(width, LAYOUT_LIMITS.previewWidth.min, LAYOUT_LIMITS.previewWidth.max));
       if (surface.files) set({ previewWidth: value });
-      else diskWidth.value = value;
+      else {
+        const available = windowWidth.value - (layout.value.sidebarVisible ? layout.value.sidebarWidth : 0) - 800;
+        diskWidth.value = available >= LAYOUT_LIMITS.previewWidth.min ? Math.min(value, available) : value;
+      }
     },
     split: computed(() => layout.value.split),
     setSplit: (percent: number) => set({ split: clamp(percent, LAYOUT_LIMITS.split.min, LAYOUT_LIMITS.split.max) }),

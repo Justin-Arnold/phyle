@@ -153,6 +153,12 @@ pub struct CleanupReview {
 
 #[tauri::command]
 #[specta::specta]
+pub fn disk_protect(paths: Vec<String>) -> Result<()> {
+    cleanup::protect(paths)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn disk_review(
     batch: Option<Cleanup>,
     job_id: Option<String>,
@@ -220,6 +226,14 @@ pub async fn disk_resume(
             "There are no reviewed items to continue.",
         ));
     }
+    let (batch, _) = queue
+        .cleanup_remaining(&job_id)
+        .ok_or_else(|| Error::new(ErrorKind::Missing, "Cleanup is no longer available."))?;
+    for item in &batch.items {
+        if approved.contains(&item.path) {
+            batch.check_protection(item)?;
+        }
+    }
     queue
         .resume_reviewed(&job_id, None, Some(approved.into_iter().collect()))
         .await?;
@@ -251,14 +265,7 @@ pub async fn disk_scan(id: String, path: String, scans: State<'_, Scans>) -> Res
     }
     let progress = scans.begin(id.clone());
     let tree = jobs::blocking(move || disk::scan(&paths::expand(&path)?, &progress)).await?;
-    let root = scans.finish(&id, tree)?;
-    if !root.folder {
-        return Err(Error::new(
-            ErrorKind::NotAFolder,
-            "Choose a folder to scan.",
-        ));
-    }
-    Ok(root)
+    scans.finish(&id, tree)
 }
 
 #[tauri::command]

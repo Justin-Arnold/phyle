@@ -66,7 +66,89 @@ pub fn destination(path: &Path) -> Result<CheckedPath> {
     })
 }
 
+// The app has one workspace. Its current protections are independent of
+// journal snapshots, including when a paused or interrupted job resumes.
+static PROTECTED: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+
+pub fn protect(paths: Vec<String>) -> Result<()> {
+    if !crate::identity::DISK || paths.iter().any(|p| !Path::new(p).is_absolute()) {
+        return Err(invalid("Invalid protected location."));
+    }
+    *PROTECTED.write().unwrap() = paths;
+    Ok(())
+}
+
+// Hold the reviewed inode through our own unlink. Only advance its
+// stamp if exactly one link disappeared and all data fields still match.
+pub(crate) struct LinkedFile {
+    file: fs::File,
+    before: fs::Metadata,
+    volume: String,
+}
+
+impl LinkedFile {
+    fn stamp(volume: &str, md: &fs::Metadata) -> String {
+        let mut hash = Sha256::new();
+        hash.update(volume.as_bytes());
+        hash.update(super::fingerprint(md));
+        hex(&Sha256::digest(hash.finalize()))
+    }
+
+    pub(crate) fn capture(item: &CheckedPath) -> Option<Self> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let path = Path::new(&item.path);
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
+            .open(path)
+            .ok()?;
+        let before = file.metadata().ok()?;
+        if !before.is_file() || before.nlink() < 2 {
+            return None;
+        }
+        let volume = Volumes::read().ok()?.volume(path).ok()?.to_owned();
+        (Self::stamp(&volume, &before) == item.stamp).then_some(Self {
+            file,
+            before,
+            volume,
+        })
+    }
+
+    pub(crate) fn after_unlink(self) -> Option<String> {
+        let after = self.file.metadata().ok()?;
+        let before = self.before;
+        (after.nlink() + 1 == before.nlink()
+            && after.mode() == before.mode()
+            && after.len() == before.len()
+            && after.uid() == before.uid()
+            && after.gid() == before.gid()
+            && after.mtime() == before.mtime()
+            && after.mtime_nsec() == before.mtime_nsec())
+        .then(|| Self::stamp(&self.volume, &after))
+    }
+}
+
+fn overlaps(path: &Path, protected: &[String]) -> bool {
+    protected
+        .iter()
+        .any(|p| path.starts_with(p) || Path::new(p).starts_with(path))
+}
+
 impl Cleanup {
+    pub fn check_protection(&self, item: &CheckedPath) -> Result<()> {
+        let protected = PROTECTED.read().unwrap();
+        if overlaps(Path::new(&item.path), &protected)
+            || self
+                .target(item)
+                .is_some_and(|p| overlaps(Path::new(&p), &protected))
+        {
+            return Err(
+                invalid("This would change a protected library or retained copy.").at(&item.path),
+            );
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<()> {
         if self.items.is_empty()
             || (self.action == CleanupAction::Move) != self.destination.is_some()
@@ -98,6 +180,12 @@ impl Cleanup {
             }
         }
         if let Some(dir) = &self.destination {
+            let names: HashSet<_> = paths.iter().filter_map(|p| p.file_name()).collect();
+            if names.len() != paths.len() {
+                return Err(invalid(
+                    "Two items would use the same destination name. Move them separately.",
+                ));
+            }
             let folder = Path::new(&dir.path);
             if !folder.is_absolute() || folder.ancestors().any(|p| paths.contains(p)) {
                 return Err(invalid("Choose a destination outside the selection."));
@@ -122,6 +210,10 @@ impl Cleanup {
 
     /// After a staged move, only the stage we placed may occupy the target.
     pub fn recheck(&self, item: &CheckedPath, placed: Option<u64>) -> Result<()> {
+        self.check_protection(item)?;
+        if item.path.contains('�') {
+            return Err(invalid("Ambiguous filename. Review it outside cleanup.").at(&item.path));
+        }
         let row = inspect(Path::new(&item.path))?;
         if row.protected {
             return Err(
@@ -199,6 +291,30 @@ mod tests {
         assert!(batch.recheck(&item, Some(placed)).is_err());
         batch.items.push(item);
         assert!(batch.validate().is_err());
+    }
+
+    #[test]
+    fn duplicate_move_destinations_fail_before_execution() {
+        let path = |p: &str| CheckedPath {
+            path: p.into(),
+            stamp: String::new(),
+            keep: None,
+        };
+        let batch = Cleanup {
+            action: CleanupAction::Move,
+            destination: Some(path("/out")),
+            items: vec![path("/a/name"), path("/b/name")],
+        };
+        assert!(batch.validate().is_err());
+    }
+
+    #[test]
+    fn protection_blocks_ancestors_and_descendants_only() {
+        let roots = vec!["/data/library".to_string()];
+        for path in ["/data", "/data/library", "/data/library/sub"] {
+            assert!(overlaps(Path::new(path), &roots));
+        }
+        assert!(!overlaps(Path::new("/data/library2"), &roots));
     }
 
     #[test]

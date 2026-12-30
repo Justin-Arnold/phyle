@@ -58,8 +58,15 @@ const row = computed(() => disk.tool === 'Disk Explorer' ? disk.selected ?? disk
       />
       <strong>{{ disk.tool }}</strong>
       <span v-if="disk.scanning">Scanning · {{ disk.count.toLocaleString() }} entries</span>
+      <template v-if="disk.tool==='Duplicate Finder'">
+        <span
+          v-for="path in disk.comparisonRoots"
+          :key="path"
+          class="wrap-anywhere"
+        >{{ path }}</span>
+      </template>
       <span
-        v-if="disk.root"
+        v-else-if="disk.root"
         class="wrap-anywhere text-fg-muted"
       >Scan location · {{ disk.root }}</span>
       <span>{{ list.items.length }} collected for review</span>

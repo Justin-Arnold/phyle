@@ -7,6 +7,7 @@ import type { Entry } from '@/model/entry';
 import { formatSize } from '@/model/format';
 import { treemap } from '@/model/treemap';
 import { useDisk } from '@/stores/disk';
+import { displayPath } from '@/stores/cleanupReview';
 import { useCollection } from '@/stores/collection';
 import { useDrives } from '@/stores/drives';
 import { useNotices } from '@/stores/notices';
@@ -22,6 +23,30 @@ const workspace = useWorkspace();
 const path = ref('');
 const picking = ref(true);
 const preview = shallowRef<Entry | null>(null);
+const modal = shallowRef<HTMLDialogElement>();
+const crumbs = shallowRef<HTMLElement>();
+watch(()=>disk.scanning, busy=>{ if (busy) picking.value=false; });
+watch(()=>disk.trail, async()=>{
+  await nextTick();
+  if (crumbs.value) crumbs.value.scrollLeft=crumbs.value.scrollWidth;
+});
+watch(()=>disk.visible && disk.tool==='Disk Explorer' && !list.open, visible=>{
+  if (!visible) preview.value=null;
+});
+watch(preview, async entry=>{
+  if (!entry) return;
+  await nextTick();
+  modal.value?.showModal();
+});
+function pagePreview(event:KeyboardEvent) {
+  if (event.key!=='PageDown' && event.key!=='PageUp') return;
+  const scroller=Array.from(modal.value?.querySelectorAll<HTMLElement>('*')??[])
+    .find(el=>el.scrollHeight>el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY));
+  if (scroller) {
+    event.preventDefault();
+    scroller.scrollBy(0,scroller.clientHeight*(event.key==='PageDown'?0.9:-0.9));
+  }
+}
 const locations = computed(() => {
   const list = new Map([['~', 'Home'], ['/', 'File system']]);
   const pane = usePane(workspace.activePane).location;
@@ -45,6 +70,7 @@ function start(value: string) {
 }
 watch(() => disk.root, value => {path.value = value;});
 function previewFile(row: Row) {
+  select(row);
   if (row.folder || row.link || row.skipped) return;
   preview.value = {path: row.path, name: row.name, size: row.logical, kind: 'file', modifiedAt: null,
     isHidden:row.hidden, isSymlink:false, isReadonly:true, tagColor:null};
@@ -52,10 +78,17 @@ function previewFile(row: Row) {
 const colors = ['#aa96ea','#75afd9','#69bdae','#e5b164','#db879b','#8ba4eb','#a6bf78','#c895da'];
 const color = (i: number) => colors[i % colors.length]!;
 const portion = (row:Row) => disk.bytes(row) / Math.max(1,disk.bytes(disk.folder ?? row));
-const tiles = computed(() => treemap(disk.children.map(disk.bytes),disk.folder ? disk.bytes(disk.folder) : 0).map(tile => ({
+const tiles = computed(() => treemap(disk.children.map(disk.bytes),disk.children.reduce((n,r)=>n+disk.bytes(r),0)).map(tile => ({
   ...tile, item:disk.children[tile.index],
   style:{left:tile.left+'%',top:tile.top+'%',width:tile.width+'%',height:tile.height+'%','--tile':tile.index < 0 ? '#a3abbc' : color(tile.index)},
 })));
+const showingOther = ref(false);
+const otherRows = computed(()=>{
+  const shown = new Set(tiles.value.map(t=>t.item?.id));
+  return disk.children.filter(r=>!shown.has(r.id) && disk.bytes(r)>0);
+});
+const compactMap = computed(()=>tiles.value.some(t=>t.index<0 && t.width*t.height>5000));
+watch([()=>disk.folder,()=>disk.ranked],()=>{showingOther.value=false;});
 type Line = {item:Row; depth:number; tone:string; more:boolean};
 const lines = computed(() => {
   const out: Line[]=[];
@@ -81,12 +114,35 @@ async function showInTree(item:Row){
   await nextTick();
   document.getElementById('disk-node-'+item.id)?.scrollIntoView({block:'nearest'});
 }
+async function openTile(item?:Row){
+  if (!item) {
+    showingOther.value=true;
+    disk.selected=null;
+    return;
+  }
+  if (item.folder) activate(item);
+  else await showInTree(item);
+}
+async function resort(logical:boolean){
+  await disk.sort(logical);
+  await nextTick();
+  if(disk.selected) {
+    document.getElementById('disk-node-'+disk.selected.id)?.scrollIntoView({block:'nearest'});
+    document.getElementById('disk-file-'+disk.selected.id)?.scrollIntoView({block:'nearest'});
+  }
+}
 async function focus(id: number){
   await disk.focus(id);
   await nextTick();
-  document.getElementById('disk-tree')?.scrollTo(0,0);
+  const tree=document.getElementById('disk-tree');
+  tree?.scrollTo(0,0);
+  (tree?.querySelector<HTMLElement>('button[id]') ?? tree)?.focus();
 }
 function activate(item:Row){
+  if (item.folder && item.path.includes('�')) {
+    useNotices().show('This folder name cannot be used safely. Choose a different location.', 'error');
+    return;
+  }
   if (item.mount) start(item.path);
   else if (item.folder) void focus(item.id);
   else previewFile(item);
@@ -102,17 +158,22 @@ function navigate(event: KeyboardEvent){
   if(preview.value || picking.value || !disk.folder) return;
   const active = disk.selected;
   if (event.key.toLowerCase()==='c' && !event.ctrlKey && !event.metaKey && !event.altKey && active && !active.protected) {
+    const button=event.target instanceof HTMLElement && event.target.closest('button[id^="disk-node-"],button[id^="disk-file-"]');
+    if (button && button.id!=='disk-node-'+active.id && button.id!=='disk-file-'+active.id) return;
     event.preventDefault();
     list.add(active);
     return;
   }
   if(event.key==='ArrowUp' || event.key==='ArrowDown'){
-    const rows=lines.value.filter(l=>!l.more);
-    const current=rows.findIndex(l=>l.item.id===active?.id);
+    const focused = event.target instanceof HTMLElement ? event.target.closest('button[data-file]') : null;
+    const ranking = !!focused;
+    const rows=ranking ? disk.files.map(item=>({item})) : lines.value.filter(l=>!l.more);
+    const current=rows.findIndex(l=>focused ? focused.id==='disk-file-'+l.item.id : l.item.id===active?.id);
     const line=rows[Math.min(rows.length-1,Math.max(0,current+(event.key==='ArrowDown'?1:-1)))];
     if(line){
-      select(line.item);
-      document.getElementById('disk-node-'+line.item.id)?.focus();
+      if(ranking) void showInTree(line.item);
+      else select(line.item);
+      document.getElementById((ranking?'disk-file-':'disk-node-')+line.item.id)?.focus();
     }
   }else if(active && event.key==='ArrowRight' && active.folder && !active.mount){
     if(disk.expanded.has(active.id)) activate(active);
@@ -141,7 +202,7 @@ function navigate(event: KeyboardEvent){
         <LucideIcon :icon="HardDrive" /> Locations
       </button>
       <form
-        v-if="picking || !disk.folder"
+        v-if="picking || !disk.folder || disk.scanning"
         class="flex min-w-0 flex-1 items-center gap-2"
         @submit.prevent="start(path || '~')"
       >
@@ -187,6 +248,7 @@ function navigate(event: KeyboardEvent){
           <LucideIcon :icon="ArrowUp" />
         </button>
         <nav
+          ref="crumbs"
           class="flex min-w-0 flex-1 items-center overflow-x-auto"
           aria-label="Scanned folders"
         >
@@ -201,10 +263,10 @@ function navigate(event: KeyboardEvent){
             />
             <button
               class="shrink-0 rounded-sm px-2 py-1 hover:bg-elevated last:font-semibold"
-              :title="item.path"
+              :title="displayPath(item.path)"
               @click="focus(item.id)"
             >
-              {{ item.name }}
+              {{ displayPath(item.name) }}
             </button>
           </template>
         </nav>
@@ -243,7 +305,7 @@ function navigate(event: KeyboardEvent){
         class="text-accent"
       />
       <strong class="text-xl font-medium">Scanning {{ disk.count.toLocaleString() }} entries</strong>
-      <span class="break-all text-fg-muted">{{ disk.root }}</span>
+      <span class="break-all text-fg-muted">{{ disk.pendingPath }}</span>
     </div>
     <div
       v-else-if="picking || !disk.folder"
@@ -319,13 +381,14 @@ function navigate(event: KeyboardEvent){
               v-for="t in titles"
               :key="t.name"
               :aria-pressed="disk.logical===t.logical"
-              @click="disk.sort(t.logical)"
+              @click="resort(t.logical)"
             >
               {{ t.name }}{{ disk.logical===t.logical ? ' ↓' : '' }}
             </button>
           </div>
           <div
             id="disk-tree"
+            tabindex="-1"
             class="min-h-0 flex-1 overflow-auto"
             aria-label="Size tree"
           >
@@ -339,7 +402,7 @@ function navigate(event: KeyboardEvent){
                 class="m-2"
                 @click="disk.more(item.id,false)"
               >
-                Show more in {{ item.name }}
+                Show more in {{ displayPath(item.name) }}
               </button>
               <div
                 v-else
@@ -352,7 +415,7 @@ function navigate(event: KeyboardEvent){
               >
                 <div
                   class="flex min-w-0 items-center"
-                  :style="{paddingLeft:Math.min(depth*16,96)+'px'}"
+                  :style="{paddingLeft:'min('+Math.min(depth*16,96)+'px, 18%)'}"
                 >
                   <button
                     v-if="item.folder && !item.mount"
@@ -371,7 +434,7 @@ function navigate(event: KeyboardEvent){
                   <button
                     :id="'disk-node-'+item.id"
                     class="flex min-w-0 flex-1 items-center gap-2 text-left"
-                    :title="item.path"
+                    :title="displayPath(item.path)"
                     @click.stop="select(item)"
                     @keydown.enter.prevent="activate(item)"
                     @keydown.space.prevent="previewFile(item)"
@@ -381,9 +444,9 @@ function navigate(event: KeyboardEvent){
                       style="color:var(--tone)"
                     />
                     <span
-                      class="truncate"
+                      class="min-w-0 flex-1 truncate whitespace-pre"
                       :class="{'font-medium':item.folder}"
-                    >{{ item.name }}</span>
+                    >{{ displayPath(item.name) }}</span>
                     <span
                       v-if="item.mount"
                       class="text-xs text-accent"
@@ -431,7 +494,7 @@ function navigate(event: KeyboardEvent){
           >
             <button
               :aria-pressed="!disk.ranked"
-              @click="disk.rank(false)"
+              @click="showingOther=false; disk.rank(false)"
             >
               <LucideIcon :icon="PanelsTopLeft" />Treemap
             </button>
@@ -442,21 +505,54 @@ function navigate(event: KeyboardEvent){
               <LucideIcon :icon="ListOrdered" />Largest Files
             </button>
           </div>
+          <p
+            v-if="!disk.ranked && disk.children.length < (disk.totals.get(disk.folder.id) ?? 0)"
+            class="px-3 py-1 text-xs text-fg-muted"
+          >
+            Showing the first {{ disk.children.length }} entries. Load more in the tree to include them here.
+          </p>
           <div
-            v-if="!disk.ranked"
+            v-if="!disk.ranked && showingOther"
+            class="min-h-0 flex-1 overflow-auto"
+            aria-label="Other entries"
+          >
+            <button
+              data-button
+              class="m-2"
+              @click="showingOther=false"
+            >
+              Back to treemap
+            </button>
+            <button
+              v-for="item in otherRows"
+              :key="item.id"
+              data-item
+              class="flex w-full items-center gap-2 px-3 py-2 text-left"
+              :data-active="disk.selected?.id===item.id"
+              @click="showInTree(item)"
+              @dblclick="activate(item)"
+            >
+              <span class="min-w-0 flex-1 truncate whitespace-pre">{{ displayPath(item.name) }}</span>
+              <span>{{ formatSize(disk.bytes(item)) }}</span>
+            </button>
+          </div>
+          <div
+            v-else-if="!disk.ranked"
             class="relative m-2 min-h-0 flex-1"
+            :class="{'overflow-auto':compactMap}"
+            :data-grid="compactMap"
             aria-label="Treemap"
           >
             <div
               v-for="tile in tiles"
               :key="tile.index"
               data-tile
-              :style="tile.style"
+              :style="compactMap ? {'--tile':tile.style['--tile']} : tile.style"
             >
               <button
                 :title="(tile.item?.name ?? 'Other entries')+' · '+formatSize(tile.bytes)"
                 :aria-pressed="!!tile.item && disk.selected?.id===tile.item.id"
-                @click="tile.item?disk.activate(tile.item):disk.rank(true)"
+                @click="openTile(tile.item)"
               >
                 <span>{{ tile.item?.name ?? 'Other' }}</span>
                 <small>{{ formatSize(tile.bytes) }}</small>
@@ -486,25 +582,27 @@ function navigate(event: KeyboardEvent){
                 v-for="t in titles"
                 :key="t.name"
                 :aria-pressed="disk.logical===t.logical"
-                @click="disk.sort(t.logical)"
+                @click="resort(t.logical)"
               >
                 {{ t.name }}{{ disk.logical===t.logical ? ' ↓' : '' }}
               </button>
             </div>
             <button
               v-for="item in disk.files"
+              :id="'disk-file-'+item.id"
               :key="item.id"
               data-file
               data-item
               :data-active="disk.selected?.id===item.id"
-              :title="item.path"
+              :title="displayPath(item.path)"
+              @keydown.space.prevent="previewFile(item)"
               @click="showInTree(item)"
               @dblclick="previewFile(item)"
             >
-              <span class="min-w-0 text-left"><span class="block truncate text-base">{{ item.name }}</span><span
+              <span class="min-w-0 text-left"><span class="block truncate text-base">{{ displayPath(item.name) }}</span><span
                 class="block truncate text-xs text-fg-muted"
-                dir="rtl"
-              >{{ item.path.slice(0,-item.name.length) }}</span></span>
+                dir="ltr"
+              >{{ displayPath(item.path.slice(0,-item.name.length)) }}</span></span>
               <span>{{ formatSize(item.logical) }}</span><span>{{ formatSize(item.disk) }}</span>
             </button>
             <button
@@ -579,11 +677,14 @@ function navigate(event: KeyboardEvent){
         >Protected or incomplete</span>
       </footer>
     </template>
-    <div
+    <dialog
       v-if="preview"
-      data-overlay
+      ref="modal"
       role="dialog"
+      data-overlay
       aria-label="Preview"
+      @keydown="pagePreview"
+      @close="preview=null"
       @keydown.esc="preview=null"
     >
       <div class="flex items-center gap-2 border-b border-line bg-surface p-2">
@@ -600,7 +701,7 @@ function navigate(event: KeyboardEvent){
         :entry="preview"
         size="full"
       />
-    </div>
+    </dialog>
   </section>
 </template>
 
@@ -632,6 +733,8 @@ function navigate(event: KeyboardEvent){
 [data-disk] [data-heading].flex button[aria-pressed=true]{background:var(--palette-elevated)}
 [data-disk] [data-item]:hover{background:var(--palette-bg-subtle)}
 [data-disk] [data-item][data-active=true]{background:color-mix(in srgb,var(--tone,var(--palette-accent)) 18%,var(--palette-bg));box-shadow:inset 3px 0 var(--tone,var(--palette-accent))}
+[data-disk] [data-grid=true]{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));grid-auto-rows:minmax(62px,1fr)}
+[data-disk] [data-grid=true] [data-tile]{position:static}
 [data-disk] [data-tile]{position:absolute;padding:2px;container-type:size}
 [data-disk] [data-tile] button{display:flex;flex-direction:column;align-items:flex-start;width:100%;height:100%;padding:10px;border-radius:5px;text-align:left;background:var(--tile);color:#18202a;overflow:hidden}
 [data-disk] [data-tile] button:hover{filter:brightness(1.09)}
@@ -642,13 +745,14 @@ function navigate(event: KeyboardEvent){
 [data-disk] [data-tile] [data-count]{margin-top:auto;font-weight:400;font-size:12px}
 @container (max-height:84px) or (max-width:100px){[data-disk] [data-tile] [data-count]{display:none}[data-disk] [data-tile] button{padding:4px 6px}[data-disk] [data-tile] span{font-size:12px}}
 @container (max-height:44px){[data-disk] [data-tile] small{display:none}}
-[data-disk] [data-overlay]{position:absolute;inset:16px;display:flex;flex-direction:column;z-index:var(--layer-raised);border:1px solid var(--palette-line);background:var(--palette-bg);box-shadow:var(--shadow-overlay);border-radius:6px;overflow:hidden}
+[data-disk] [data-overlay]::backdrop {background:rgb(0 0 0 / .4)}
+[data-disk] [data-overlay]{position:fixed;inset:0;margin:auto;width:90vw;height:90vh;color:inherit;display:flex;flex-direction:column;z-index:var(--layer-raised);border:1px solid var(--palette-line);background:var(--palette-bg);box-shadow:var(--shadow-overlay);border-radius:6px;overflow:hidden}
 @container explorer (max-width: 799px) {
   [data-disk] [data-split] {grid-template-columns:minmax(0,1fr);grid-template-rows:55% 45%}
   [data-disk] [data-split]>:last-child {border-top:1px solid var(--palette-line);border-left:none}
   [data-disk] footer,[data-disk]>div:first-child {flex-wrap:wrap;padding-block:6px}
 }
-@container explorer (max-width: 540px) {
+@container explorer (max-width: 540px) or ((min-width: 800px) and (max-width: 980px)) {
   [data-disk] [data-columns] {grid-template-columns:minmax(130px,1fr) 68px 68px;gap:4px;padding-inline:6px}
   [data-disk] [data-columns]>:nth-child(2) {display:none}
   [data-disk] [data-file] {grid-template-columns:minmax(120px,1fr) 68px 68px;gap:4px;padding-inline:6px}

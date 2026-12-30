@@ -24,6 +24,7 @@ export const commands = {
 	diskPage: (id: string, folder: number, rank: boolean, logical: boolean, hidden: boolean, offset: number, options?: InvokeOptions) => typedError<DiskPage_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_page", { id, folder, rank, logical, hidden, offset }, options)),
 	diskInspect: (path: string, options?: InvokeOptions) => typedError<DiskRow_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_inspect", { path }, options)),
 	diskDestination: (path: string, options?: InvokeOptions) => typedError<CheckedPath_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_destination", { path }, options)),
+	diskProtect: (paths: string[], options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("disk_protect", { paths }, options)),
 	diskReview: (batch: Cleanup_Deserialize | null, jobId: string | null, options?: InvokeOptions) => typedError<CleanupReview_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_review", { batch, jobId }, options)),
 	diskResume: (jobId: string, approved: string[], options?: InvokeOptions) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("disk_resume", { jobId, approved }, options)),
 	diskCompare: (id: string, folders: string[], libraries: string[], options?: InvokeOptions) => typedError<DuplicateReport_Serialize, CommandError_Serialize>(__TAURI_INVOKE("disk_compare", { id, folders, libraries }, options)),

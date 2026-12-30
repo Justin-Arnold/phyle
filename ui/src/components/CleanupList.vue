@@ -1,11 +1,27 @@
 <script setup vapor lang="ts">
+import { call } from '@/api/call';
+import { commands } from '@/api/bindings';
 import { Folder, File, X, ListChecks, Plus } from 'lucide';
+import { displayPath } from '@/stores/cleanupReview';
 import { useCollection } from '@/stores/collection';
 import { useDisk } from '@/stores/disk';
 import { formatSize } from '@/model/format';
 import LucideIcon from './LucideIcon.vue';
 const list = useCollection();
 const disk = useDisk();
+async function recheck(path:string) {
+  list.busy = true;
+  try {
+    const row = await call(commands.diskInspect(path));
+    if (row.protected || row.path !== path) throw new Error('The location changed or is protected.');
+    list.items = list.items.map(r => r.path===path ? row : r);
+    list.checked.delete(path);
+    list.outcomes = list.outcomes.filter(item=>item.path!==path);
+    list.status = 'Updated. Check the item again to include it.';
+  } catch(e) {
+    list.status = e instanceof Error ? e.message : String(e);
+  } finally { list.busy = false; }
+}
 </script>
 
 <template>
@@ -72,10 +88,10 @@ const disk = useDisk();
           />
           <span
             class="flex min-w-0 flex-1 flex-col"
-            :title="item.path"
+            :title="displayPath(item.path)"
           >
-            <span class="truncate font-medium">{{ item.name }}</span>
-            <span class="truncate text-sm text-fg-muted">{{ item.path }}</span>
+            <span class="truncate font-medium whitespace-pre">{{ displayPath(item.name) }}</span>
+            <span class="text-sm wrap-anywhere whitespace-pre-wrap text-fg-muted">{{ displayPath(item.path) }}</span>
             <span
               v-if="list.keepers.has(item.path)"
               class="truncate text-sm text-accent"
@@ -83,6 +99,13 @@ const disk = useDisk();
           </span>
           <span>{{ formatSize(item.disk) }}</span>
         </label>
+        <button
+          data-button
+          :disabled="list.busy"
+          @click="recheck(item.path)"
+        >
+          Scan again
+        </button>
         <button
           data-tool
           :aria-label="'Remove '+item.name+' from list'"
@@ -128,7 +151,8 @@ const disk = useDisk();
     </p>
     <footer class="flex flex-wrap items-center gap-2 border-t border-line bg-surface px-4 py-3">
       <div class="flex min-w-0 flex-1 flex-col gap-1">
-        <strong>{{ list.status || list.selection.roots.length+' selected · '+formatSize(list.bytes)+' on disk' }}</strong>
+        <span v-if="list.status">{{ list.status }}</span>
+        <strong>{{ list.selection.roots.length+' selected · '+formatSize(list.bytes)+' on disk' }}</strong>
         <span class="text-sm text-fg-muted">Shared data may free less space. Trash keeps the data.</span>
       </div>
       <button

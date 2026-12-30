@@ -1,5 +1,5 @@
 <script setup vapor lang="ts">
-import { computed, ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import { Files, FolderPlus, LockKeyhole, X } from 'lucide';
 import { commands, type DuplicateReport_Serialize as Report, type DuplicateGroup_Serialize as Group } from '@/api/bindings';
 import { call } from '@/api/call';
@@ -30,6 +30,10 @@ const pairs=computed(()=>planned.value.flatMap(p=>p??[]));
 const rules: {value:Rule;label:string}[]=[{value:'oldest',label:'Keep oldest'},{value:'newest',label:'Keep newest'},{value:'shortest',label:'Keep shortest name'}];
 const modes=['files','folders','overlap'] as const;
 const roots=computed(()=>[...folders.value,...list.references]);
+watch(()=>list.removed, () => {
+  if (result.value) reset();
+});
+watch(roots, paths=>{disk.comparisonRoots = paths;},{immediate:true});
 function reset(){
   chosen.value.clear();
   result.value=null;

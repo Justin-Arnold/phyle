@@ -30,6 +30,21 @@ mounts separately. A protected or incomplete folder can still be explored.
    Check any changed paths and unavailable drives. Submitted jobs have a
    journal. Unsubmitted selections do not.
 
+If a scan fails or you stop it, the previous results stay available. The
+treemap covers the visible entries loaded in the tree. Open **Other** to
+review the smaller entries together. When those entries take up most of the
+map, tiles use a readable grid and show their sizes as text.
+
+Cleanup refuses paths containing the Unicode replacement character, even
+when it is part of a valid filename. A Linux filename that cannot be
+represented in UTF-8 can look identical to that name. Review also escapes
+repeated and trailing spaces. If a file has changed, use **Scan again** on
+its cleanup row, check the updated details and select it again.
+
+Protected libraries and copies marked to keep apply to resumed cleanup
+as well as new work. Library choices last for the current session. Add
+them again after restarting before you review an interrupted job.
+
 Moving to Trash can leave the space occupied on the same drive. Permanent
 deletion has a separate confirmation. A failed Trash operation never switches
 to permanent deletion. The shared Trash browser is a separate Files feature.

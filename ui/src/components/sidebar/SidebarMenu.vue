@@ -73,7 +73,7 @@ const rowGroups = computed<Item[][]>(() => {
         {
           action: 'add-current',
           label: 'Add current folder',
-          disabled: !canChange(target.folder) || !!library.shortcutAt(id, target.folder, workspace.home),
+          disabled: !target.folder || !canChange(target.folder) || !!library.shortcutAt(id, target.folder, workspace.home),
         },
         { action: 'new-group', label: 'New group…' },
       ];

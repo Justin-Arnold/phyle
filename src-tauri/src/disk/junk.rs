@@ -10,7 +10,7 @@ use super::{Row, Tree};
 use crate::error::Result;
 use serde::Serialize;
 
-#[derive(Serialize, specta::Type)]
+#[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct JunkFinding {
     pub item: Row,
@@ -79,6 +79,24 @@ fn archive(p: &Path) -> bool {
         || header(p, 32769).is_some_and(|b| b.starts_with(b"CD001"))
 }
 
+fn regular(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+}
+fn directory(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+}
+
+fn managed(p: &Path) -> bool {
+    [
+        ".npm/_cacache",
+        ".cache/pip/http-v2",
+        ".cargo/registry/cache",
+        ".local/share/flatpak/repo",
+    ]
+    .iter()
+    .any(|suffix| p.ends_with(suffix))
+}
+
 fn classify(p: &Path, folder: bool, link: bool) -> Option<Evidence<'_>> {
     let parent = p.parent()?;
     let name = p.file_name()?.to_str()?;
@@ -108,8 +126,8 @@ fn classify(p: &Path, folder: bool, link: bool) -> Option<Evidence<'_>> {
             .unwrap_or("Project");
         let build = match name {
             "target"
-                if parent.join("Cargo.toml").is_file()
-                    && (p.join(".rustc_info.json").is_file() || tagged(p)) =>
+                if regular(&parent.join("Cargo.toml"))
+                    && (regular(&p.join(".rustc_info.json")) || tagged(p)) =>
             {
                 Some((
                     "Rust build output",
@@ -117,17 +135,17 @@ fn classify(p: &Path, folder: bool, link: bool) -> Option<Evidence<'_>> {
                 ))
             }
             "node_modules"
-                if parent.join("package.json").is_file()
+                if regular(&parent.join("package.json"))
                     && ["package-lock.json", "yarn.lock", "pnpm-lock.yaml"]
                         .iter()
-                        .any(|file| parent.join(file).is_file()) =>
+                        .any(|file| regular(&parent.join(file))) =>
             {
                 Some((
                     "Installed JavaScript dependencies",
                     "Reinstall dependencies before running the project.",
                 ))
             }
-            ".venv" | "venv" if p.join("pyvenv.cfg").is_file() => Some((
+            ".venv" | "venv" if regular(&p.join("pyvenv.cfg")) => Some((
                 "Python virtual environment",
                 "Save dependencies first. Local packages may be hard to reproduce.",
             )),
@@ -142,13 +160,13 @@ fn classify(p: &Path, folder: bool, link: bool) -> Option<Evidence<'_>> {
                 collect: name == "target" && tagged(p),
             });
         }
-        let manager = if p.ends_with(".npm/_cacache") && p.join("content-v2").is_dir() {
+        let manager = if p.ends_with(".npm/_cacache") && directory(&p.join("content-v2")) {
             Some("npm")
         } else if p.ends_with(".cache/pip/http-v2") {
             Some("pip")
         } else if p.ends_with(".cargo/registry/cache") {
             Some("Cargo")
-        } else if p.ends_with(".local/share/flatpak/repo") && p.join("objects").is_dir() {
+        } else if p.ends_with(".local/share/flatpak/repo") && directory(&p.join("objects")) {
             Some("Flatpak")
         } else {
             None
@@ -165,7 +183,7 @@ fn classify(p: &Path, folder: bool, link: bool) -> Option<Evidence<'_>> {
         if p.ends_with(".cache/thumbnails")
             && ["normal", "large", "x-large", "xx-large"]
                 .iter()
-                .any(|v| p.join(v).is_dir())
+                .any(|v| directory(&p.join(v)))
         {
             return Some(Evidence {
                 category: "Application caches",
@@ -176,8 +194,8 @@ fn classify(p: &Path, folder: bool, link: bool) -> Option<Evidence<'_>> {
             });
         }
         if p.ancestors().any(|q| q.ends_with(".cache"))
-            && (name == "Cache_Data" && p.join("index").is_file()
-                || name == "cache2" && p.join("entries").is_dir()
+            && (name == "Cache_Data" && regular(&p.join("index"))
+                || name == "cache2" && directory(&p.join("entries"))
                 || tagged(p))
         {
             return Some(Evidence {
@@ -190,7 +208,7 @@ fn classify(p: &Path, folder: bool, link: bool) -> Option<Evidence<'_>> {
         }
         if parent.ends_with(".config")
             && old(p, 90)
-            && (p.join("Preferences").is_file() || p.join("settings.json").is_file())
+            && (regular(&p.join("Preferences")) || regular(&p.join("settings.json")))
         {
             return Some(Evidence {
                 category: "Application leftovers",
@@ -231,8 +249,28 @@ fn classify(p: &Path, folder: bool, link: bool) -> Option<Evidence<'_>> {
     None
 }
 
+pub(super) struct Snapshot {
+    folder: u32,
+    entries: Vec<JunkFinding>,
+}
+
 impl Tree {
     pub fn junk(&self, folder: u32, offset: usize) -> Result<JunkPage> {
+        // Freeze evidence (including age thresholds) across pages of this scan.
+        let mut cache = self.1.lock().unwrap();
+        if cache.as_ref().is_none_or(|s| s.folder != folder) {
+            *cache = Some(Snapshot {
+                folder,
+                entries: self.classified(folder)?,
+            });
+        }
+        let entries = &cache.as_ref().unwrap().entries;
+        Ok(JunkPage {
+            total: entries.len(),
+            findings: entries.iter().skip(offset).take(100).cloned().collect(),
+        })
+    }
+    fn classified(&self, folder: u32) -> Result<Vec<JunkFinding>> {
         let start = folder as usize;
         let root = self
             .0
@@ -253,7 +291,17 @@ impl Tree {
                 i = n.end;
                 continue;
             }
-            if let Some(evidence) = classify(&n.path, n.folder, n.link) {
+            if let Some(mut evidence) = classify(&n.path, n.folder, n.link) {
+                if evidence.collect
+                    && (n.path.ancestors().any(managed)
+                        || self.0[i + 1..n.end]
+                            .iter()
+                            .any(|child| managed(&child.path)))
+                {
+                    evidence.collect = false;
+                    evidence.impact =
+                        "Includes package manager data. Review it with the package manager.";
+                }
                 found.push((i, evidence));
                 i = n.end;
             } else {
@@ -261,11 +309,8 @@ impl Tree {
             }
         }
         found.sort_by_key(|(id, _)| std::cmp::Reverse(self.0[*id].disk));
-        let total = found.len();
-        let findings = found
+        Ok(found
             .into_iter()
-            .skip(offset)
-            .take(100)
             .map(|(index, e)| {
                 let item = self.row(index);
                 JunkFinding {
@@ -277,8 +322,7 @@ impl Tree {
                     item,
                 }
             })
-            .collect();
-        Ok(JunkPage { findings, total })
+            .collect())
     }
 }
 
@@ -287,6 +331,26 @@ mod tests {
     use super::*;
     use crate::backend::scratch::Scratch;
     use crate::disk::{scan, Progress};
+    #[test]
+    fn a_tag_cannot_authorize_packages_or_a_linked_marker() {
+        let d = Scratch::new("managed");
+        fs::create_dir_all(d.join(".cache/pip/http-v2")).unwrap();
+        fs::write(
+            d.join(".cache/pip/CACHEDIR.TAG"),
+            "Signature: 8a477f597d28d172789f06886806bc55",
+        )
+        .unwrap();
+        fs::create_dir_all(d.join(".cache/thumbnails")).unwrap();
+        std::os::unix::fs::symlink(d.join(".cache/pip"), d.join(".cache/thumbnails/normal"))
+            .unwrap();
+        let tree = scan(&d, &Progress::default()).unwrap();
+        let page = tree.junk(0, 0).unwrap();
+        assert_eq!(page.total, 1);
+        assert!(!page.findings[0].collect);
+        fs::remove_file(d.join(".cache/pip/CACHEDIR.TAG")).unwrap();
+        assert_eq!(tree.junk(0, 0).unwrap().findings[0].item.name, "pip");
+    }
+
     #[test]
     fn requires_structural_evidence_and_excludes_recoverable_work() {
         let d = Scratch::new("findings");

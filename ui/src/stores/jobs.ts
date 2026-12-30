@@ -21,6 +21,8 @@ import { journalLogLine, type JournalLogLine } from '@/model/journal';
 import { parseLocation } from '@/model/paths';
 import { useDialogs } from './dialogs';
 import { useNotices } from './notices';
+import { useCollection } from './collection';
+import { useDisk } from './disk';
 import { confirmCleanup } from './cleanupReview';
 import { reloadShowing } from './pane';
 
@@ -258,9 +260,25 @@ export const useJobs = defineStore('jobs', () => {
     }
     try {
       if (job.id.startsWith('cleanup-')) {
+        const collection = useCollection();
+        await collection.syncProtection();
         const review = await call(commands.diskReview(null, job.id));
         if (await confirmCleanup(review, true)) {
+          await collection.syncProtection();
+          const disk = useDisk();
+          const root = disk.root;
+          const before = root && await call(commands.diskDestination(root)).catch(()=>null);
+          endings.delete(job.id);
           await call(commands.diskResume(job.id, review.ready));
+          const end = await ending(job.id);
+          if (end.outcome?.kind==='batch') {
+            collection.completed(end.outcome.report.items.filter(i=>i.status==='completed').map(i=>i.from));
+          }
+          if (root && root===disk.root && !disk.scanning) {
+            const current = await call(commands.diskDestination(root)).catch(()=>null);
+            if (before && current?.stamp===before.stamp) await disk.scan(root);
+            else disk.error='The scan location changed. Choose a location again.';
+          }
         }
         return;
       }

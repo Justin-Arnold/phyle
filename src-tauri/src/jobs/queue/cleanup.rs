@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::{Kept, Outcome};
 use crate::copier::Symlinks;
 use crate::db::ItemPhase;
-use crate::disk::cleanup::{Cleanup, CleanupAction};
+use crate::disk::cleanup::{Cleanup, CleanupAction, LinkedFile};
 use crate::error::{Error, ErrorKind, Result};
 use crate::jobs::{self, JobCtx};
 use crate::model::{BatchReport, ItemReport};
@@ -23,6 +23,7 @@ pub(super) async fn run(
     let batch = Arc::new(batch);
     let mut items = Vec::with_capacity(batch.items.len());
     let mut cancelled = false;
+    let mut refreshed = std::collections::HashMap::<String, String>::new();
     for (index, item) in batch.items.iter().enumerate() {
         let from = item.path.clone();
         let to = batch.target(item);
@@ -36,6 +37,11 @@ pub(super) async fn run(
             items.push(ItemReport::unstarted(index, from, to));
             continue;
         }
+        let original_stamp = item.stamp.clone();
+        let mut checked = item.clone();
+        if let Some(current) = refreshed.get(&original_stamp) {
+            checked.stamp.clone_from(current);
+        }
         let check = Arc::clone(&batch);
         let ready = if kept.is_some() && phase != Some(ItemPhase::Pending) {
             Err(Error::new(
@@ -44,19 +50,29 @@ pub(super) async fn run(
             )
             .at(&from))
         } else {
-            jobs::blocking(move || check.check(&check.items[index])).await
+            let candidate = checked.clone();
+            jobs::blocking(move || {
+                check.check(&candidate)?;
+                Ok(if check.action == CleanupAction::Permanent {
+                    LinkedFile::capture(&candidate)
+                } else {
+                    None
+                })
+            })
+            .await
         };
-        if let Err(error) = ready {
-            let report = ItemReport::error(index, from, to, error, false);
-            job.ended(&report);
-            items.push(report);
-            continue;
-        }
+        let linked = match ready {
+            Ok(linked) => linked,
+            Err(error) => {
+                let report = ItemReport::error(index, from, to, error, false);
+                job.ended(&report);
+                items.push(report);
+                continue;
+            }
+        };
 
         let review = batch.clone();
-        let job = &job.reviewed(Arc::new(move |placed| {
-            review.recheck(&review.items[index], placed)
-        }));
+        let job = &job.reviewed(Arc::new(move |placed| review.recheck(&checked, placed)));
         job.meter().reset();
         let result = match batch.action {
             CleanupAction::Move => {
@@ -90,6 +106,15 @@ pub(super) async fn run(
                 }
             },
         };
+        if report
+            .items
+            .iter()
+            .any(|r| r.status == crate::model::ItemStatus::Completed)
+        {
+            if let Some(stamp) = linked.and_then(LinkedFile::after_unlink) {
+                refreshed.insert(original_stamp, stamp);
+            }
+        }
         cancelled = report.cancelled;
         for mut entry in report.items {
             entry.index = index;
@@ -117,6 +142,47 @@ mod tests {
             stamp: row.stamp,
             keep: None,
         }
+    }
+
+    #[tokio::test]
+    async fn ambiguous_display_names_cannot_delete_a_sibling() {
+        use std::os::unix::ffi::OsStrExt;
+        let d = Scratch::new("ambiguous");
+        let odd = d.join(std::ffi::OsStr::from_bytes(b"file\xff.txt"));
+        let valid = d.join("file�.txt");
+        fs::write(&odd, "first").unwrap();
+        fs::write(&valid, "other").unwrap();
+        let batch = Cleanup {
+            action: CleanupAction::Permanent,
+            destination: None,
+            items: vec![checked(&valid)],
+        };
+        let job = JobCtx::detached(jobs::Jobs::default(), None);
+        assert!(run(&job, &Remotes::default(), batch, None).await.is_err());
+        assert_eq!(fs::read_to_string(odd).unwrap(), "first");
+        assert_eq!(fs::read_to_string(valid).unwrap(), "other");
+    }
+
+    #[tokio::test]
+    async fn reviewed_hard_links_can_be_unlinked_in_one_batch() {
+        let d = Scratch::new("linked");
+        let a = d.join("a");
+        fs::write(&a, "ok").unwrap();
+        for name in ["b", "c", "kept"] {
+            fs::hard_link(&a, d.join(name)).unwrap();
+        }
+        let batch = Cleanup {
+            action: CleanupAction::Permanent,
+            destination: None,
+            items: ["a", "b", "c"]
+                .iter()
+                .map(|p| checked(&d.join(p)))
+                .collect(),
+        };
+        let job = JobCtx::detached(jobs::Jobs::default(), None);
+        run(&job, &Remotes::default(), batch, None).await.unwrap();
+        assert_eq!(fs::read_to_string(d.join("kept")).unwrap(), "ok");
+        assert_eq!(fs::read_dir(&*d).unwrap().count(), 1);
     }
 
     #[tokio::test]
@@ -193,6 +259,24 @@ mod tests {
         let Some(JobRequest::Cleanup(restored)) = rebuilt(&request, &kept.items) else {
             panic!("missing review")
         };
+        if crate::identity::DISK {
+            use crate::disk::cleanup::protect;
+            protect(vec![d.display().to_string()]).unwrap();
+            assert!(restored.check(&restored.items[2]).is_err());
+            assert!(
+                run(&job, &Remotes::default(), restored.clone(), Some(&kept))
+                    .await
+                    .is_err()
+            );
+            let mut deletion = restored.clone();
+            deletion.action = CleanupAction::Permanent;
+            deletion.destination = None;
+            assert!(run(&job, &Remotes::default(), deletion, Some(&kept))
+                .await
+                .is_err());
+            assert!(paths[2].exists());
+            protect(vec![]).unwrap();
+        }
         let result = run(&job, &Remotes::default(), restored, Some(&kept)).await;
         kept.items[2].options = None;
         assert!(rebuilt(&request, &kept.items).is_none());

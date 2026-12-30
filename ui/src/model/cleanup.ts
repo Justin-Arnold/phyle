@@ -15,4 +15,4 @@ export function cleanupSelection<T extends {path: string}>(selected: T[], exclud
   return { roots, conflict };
 }
 
-export const included = (path: string, parent: string) => path === parent || path.startsWith(parent + '/');
+export const included = (path: string, parent: string) => path === parent || path.startsWith(parent === '/' ? '/' : parent + '/');

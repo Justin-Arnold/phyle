@@ -1,6 +1,6 @@
 //! An immutable, depth-first snapshot. A subtree is one contiguous slice.
 //! Only the requested rows go to the webview. Nothing is indexed on disk.
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::{self, Metadata};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -23,12 +23,11 @@ pub mod media;
 pub mod nix;
 
 #[derive(Default)]
-pub struct Scans(Mutex<Option<Active>>);
+pub struct Scans(Mutex<Option<Active>>, Mutex<Option<(String, Arc<Tree>)>>);
 
 struct Active {
     id: String,
     progress: Arc<Progress>,
-    tree: Option<Arc<Tree>>,
 }
 
 #[derive(Default)]
@@ -43,7 +42,6 @@ impl Scans {
         if let Some(old) = self.0.lock().unwrap().replace(Active {
             id,
             progress: progress.clone(),
-            tree: None,
         }) {
             old.progress.stop.store(true, Ordering::Relaxed);
         }
@@ -51,13 +49,20 @@ impl Scans {
     }
 
     pub fn finish(&self, id: &str, tree: Tree) -> Result<Row> {
-        let mut guard = self.0.lock().unwrap();
-        let active = guard
-            .as_mut()
+        let guard = self.0.lock().unwrap();
+        guard
+            .as_ref()
             .filter(|a| a.id == id && !a.progress.stop.load(Ordering::Relaxed))
             .ok_or_else(expired)?;
         let root = tree.row(0);
-        active.tree = Some(Arc::new(tree));
+        if !root.folder {
+            return Err(Error::new(
+                ErrorKind::NotAFolder,
+                "Choose a folder to scan.",
+            ));
+        }
+        // Keep serving the last snapshot until a replacement has succeeded.
+        *self.1.lock().unwrap() = Some((id.to_owned(), Arc::new(tree)));
         Ok(root)
     }
 
@@ -74,12 +79,12 @@ impl Scans {
     }
 
     pub fn tree(&self, id: &str) -> Result<Arc<Tree>> {
-        self.0
+        self.1
             .lock()
             .unwrap()
             .as_ref()
-            .filter(|a| a.id == id)
-            .and_then(|a| a.tree.clone())
+            .filter(|(key, _)| key == id)
+            .map(|(_, tree)| tree.clone())
             .ok_or_else(expired)
     }
 }
@@ -134,7 +139,7 @@ struct Node {
     stamp: [u8; 32],
 }
 
-pub struct Tree(Vec<Node>);
+pub struct Tree(Vec<Node>, Mutex<Option<junk::Snapshot>>);
 
 impl Tree {
     fn row(&self, i: usize) -> Row {
@@ -358,7 +363,9 @@ pub fn scan(path: &Path, progress: &Progress) -> Result<Tree> {
 }
 
 fn scan_on(path: &Path, progress: &Progress, volumes: &Volumes) -> Result<Tree> {
-    let root = if path == Path::new("/") {
+    let root = if path.components().next_back() == Some(std::path::Component::ParentDir) {
+        fs::canonicalize(path).map_err(|e| Error::io("Locate folder", path, e))?
+    } else if path == Path::new("/") {
         path.to_owned()
     } else {
         let name = path
@@ -369,6 +376,12 @@ fn scan_on(path: &Path, progress: &Progress, volumes: &Volumes) -> Result<Tree> 
             .map_err(|e| Error::io("Locate folder", parent, e))?
             .join(name)
     };
+    if root.to_str().is_none() {
+        return Err(Error::new(
+            ErrorKind::InvalidPath,
+            "This location cannot be represented as a UTF-8 path.",
+        ));
+    }
     let volume = volumes.volume(&root)?;
     let root_dev = fs::symlink_metadata(&root)
         .map_err(|e| Error::io("Inspect", &root, e))?
@@ -379,8 +392,10 @@ fn scan_on(path: &Path, progress: &Progress, volumes: &Volumes) -> Result<Tree> 
         .is_some_and(|m| m.2);
     let mut nodes: Vec<Node> = vec![];
     let mut pending = vec![Step::Visit(root, None)];
-    let mut seen = HashSet::new();
-    let mut duplicates = HashSet::new();
+    // Two adjacent visits to a shared inode overlap only up to their
+    // lowest common ancestor. Each subtree still needs its own full size.
+    let mut previous = HashMap::<(u64, u64), usize>::new();
+    let mut discounts = HashMap::<usize, (u64, u64)>::new();
     while let Some(step) = pending.pop() {
         if progress.stop.load(Ordering::Relaxed) {
             return Err(expired());
@@ -399,6 +414,10 @@ fn scan_on(path: &Path, progress: &Progress, volumes: &Volumes) -> Result<Tree> 
                 }
                 nodes[id].stamp = hash.finalize().into();
                 nodes[id].end = nodes.len();
+                if let Some((disk, logical)) = discounts.remove(&id) {
+                    nodes[id].disk = nodes[id].disk.saturating_sub(disk);
+                    nodes[id].logical = nodes[id].logical.saturating_sub(logical);
+                }
                 if let Some(parent) = nodes[id].parent {
                     let (ancestors, last) = nodes.split_at_mut(id);
                     let n = &last[0];
@@ -406,10 +425,8 @@ fn scan_on(path: &Path, progress: &Progress, volumes: &Volumes) -> Result<Tree> 
                     a.files += n.files;
                     a.skipped += n.skipped;
                     a.protected |= n.protected;
-                    if !duplicates.contains(&id) {
-                        a.disk = a.disk.saturating_add(n.disk);
-                        a.logical = a.logical.saturating_add(n.logical);
-                    }
+                    a.disk = a.disk.saturating_add(n.disk);
+                    a.logical = a.logical.saturating_add(n.logical);
                 }
                 continue;
             }
@@ -429,14 +446,23 @@ fn scan_on(path: &Path, progress: &Progress, volumes: &Volumes) -> Result<Tree> 
         let id = nodes.len();
         if shared {
             let m = md.as_ref().unwrap();
-            if !seen.insert((m.dev(), m.ino())) {
-                duplicates.insert(id);
+            if let Some(last) = previous.insert((m.dev(), m.ino()), id) {
+                let mut ancestor = parent;
+                while let Some(i) = ancestor {
+                    if last >= i {
+                        let discount = discounts.entry(i).or_default();
+                        discount.0 += m.blocks() * 512;
+                        discount.1 += m.len();
+                        break;
+                    }
+                    ancestor = nodes[i].parent;
+                }
             }
         }
         if let Some(p) = parent {
             nodes[p].children.push(id)
         }
-        let mut skipped = u64::from(!mount && md.is_none());
+        let mut skipped = u64::from((!mount && md.is_none()) || path.to_str().is_none());
         pending.push(Step::Finish(id));
         if folder && !mount {
             match fs::read_dir(&path) {
@@ -494,7 +520,7 @@ fn scan_on(path: &Path, progress: &Progress, volumes: &Volumes) -> Result<Tree> 
             stamp: hash.finalize().into(),
         });
     }
-    Ok(Tree(nodes))
+    Ok(Tree(nodes, Mutex::default()))
 }
 
 pub fn inspect(path: &Path) -> Result<Row> {
@@ -532,6 +558,60 @@ mod tests {
             "two"
         );
         assert!(tree.page(0, true, true, true, 800).unwrap().rows.is_empty());
+    }
+
+    #[test]
+    fn scan_resolves_parent_components_without_stripping_trailing_dots() {
+        let d = Scratch::new("parent-scan");
+        fs::create_dir(d.join("literal..")).unwrap();
+        let tree = scan(&d.join("literal.."), &Progress::default()).unwrap();
+        assert_eq!(tree.row(0).name, "literal..");
+        let parent = scan(&d.join("literal../.."), &Progress::default()).unwrap();
+        assert_eq!(
+            parent.row(0).path,
+            fs::canonicalize(&*d).unwrap().display().to_string()
+        );
+    }
+
+    #[test]
+    fn hard_links_count_once_per_subtree() {
+        let d = Scratch::new("local-shares");
+        for dir in ["a", "b"] {
+            fs::create_dir(d.join(dir)).unwrap();
+        }
+        fs::write(d.join("a/x"), "bytes").unwrap();
+        fs::hard_link(d.join("a/x"), d.join("b/y")).unwrap();
+        fs::hard_link(d.join("a/x"), d.join("b/z")).unwrap();
+        let tree = scan(&d, &Progress::default()).unwrap();
+        assert_eq!(tree.row(0).logical, 5);
+        assert!(tree
+            .page(0, false, true, true, 0)
+            .unwrap()
+            .rows
+            .iter()
+            .all(|r| r.logical == 5));
+    }
+
+    #[test]
+    fn a_failed_scan_keeps_the_previous_tree_and_invalid_paths_cannot_redirect() {
+        use std::os::unix::ffi::OsStrExt;
+        let d = Scratch::new("exact-root");
+        let odd = d.join(std::ffi::OsStr::from_bytes(b"qq\xff"));
+        fs::create_dir_all(odd.join("sub")).unwrap();
+        fs::create_dir_all(d.join("qq�/sub")).unwrap();
+        std::os::unix::fs::symlink(&odd, d.join("via")).unwrap();
+        let scans = Scans::default();
+        let a = scans.begin("a".into());
+        scans.finish("a", scan(&d, &a).unwrap()).unwrap();
+        let b = scans.begin("b".into());
+        assert!(scan(&d.join("via/sub"), &b).is_err());
+        let old = scans.tree("a").unwrap();
+        let index = old.0.iter().position(|n| n.path == odd).unwrap();
+        let blocked = old.row(index);
+        assert!(blocked.protected && blocked.skipped > 0);
+        let valid = old.0.iter().position(|n| n.path == d.join("qq�")).unwrap();
+        assert_eq!(blocked.path, old.row(valid).path);
+        assert_eq!(old.row(valid).skipped, 0);
     }
 
     #[test]

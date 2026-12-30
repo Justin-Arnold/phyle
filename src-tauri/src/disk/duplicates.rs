@@ -239,7 +239,10 @@ pub fn search(
                 continue;
             }
             let (hash, dev, ino, modified) = if n.folder {
-                if n.children.iter().any(|&id| hashes[id].is_none()) {
+                if n.children
+                    .iter()
+                    .any(|&id| hashes[id].is_none() || root.tree.0[id].shared)
+                {
                     continue;
                 }
                 let mut hash = Sha256::new();
@@ -454,6 +457,10 @@ mod tests {
         let d = Scratch::new("linked");
         fs::write(d.join("one"), "data").unwrap();
         fs::hard_link(d.join("one"), d.join("two")).unwrap();
+        for dir in ["a", "b"] {
+            fs::create_dir(d.join(dir)).unwrap();
+            fs::hard_link(d.join("one"), d.join(dir).join("name")).unwrap();
+        }
         std::os::unix::fs::symlink(d.join("missing"), d.join("link")).unwrap();
         let result = search(
             vec![d.to_str().unwrap().into()],

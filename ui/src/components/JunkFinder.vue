@@ -13,34 +13,37 @@ const findings=shallowRef<Finding[]>([]);
 const category=ref('');
 const pending=ref(false);
 const error=ref('');
-const total=ref(0);
+const limit=ref(100);
 const categories=computed(()=>[...new Set(findings.value.map(r=>r.category))]);
+watch(category,()=>{limit.value=100;});
 const shown=computed(()=>findings.value.filter(r=>!category.value||r.category===category.value));
 const size=computed(()=>shown.value.reduce((sum,r)=>sum+r.item.disk,0));
 let version=0;
-async function read(more=false){
+async function read(folder:number){
   if(!disk.folder)return;
   const mine=++version;
-  if(!more){
-    findings.value=[];
-    category.value='';
-    total.value=0;
-  }
+  findings.value=[];
+  category.value='';
+  limit.value=100;
   pending.value=true;
   error.value='';
   try {
-    const page=await disk.junkPage(disk.folder.id,findings.value.length);
-    if(mine===version){
-      total.value=page.total;
-      findings.value=findings.value.concat(page.findings);
+    // Aggregate the snapshot before publishing filters and byte totals.
+    const rows:Finding[]=[];
+    while(mine===version) {
+      const page=await disk.junkPage(folder,rows.length);
+      if (mine!==version) return;
+      rows.push(...page.findings);
+      if(rows.length>=page.total || !page.findings.length) break;
     }
+    findings.value=rows;
   } catch(e){if(mine===version)error.value=e instanceof Error?e.message:String(e);}
   finally{if(mine===version)pending.value=false;}
 }
 watch(()=>disk.tool==='Junk Finder'?disk.folder:null,folder=>{
   version++;
   pending.value=false;
-  if(folder)void read();
+  if(folder)void read(folder.id);
 },{immediate:true});
 </script>
 
@@ -65,7 +68,7 @@ watch(()=>disk.tool==='Junk Finder'?disk.folder:null,folder=>{
         v-if="disk.folder"
         data-button
         :disabled="pending||disk.scanning"
-        @click="disk.scan(disk.root)"
+        @click="disk.scan(disk.folder.path)"
       >
         <LucideIcon :icon="RefreshCw" /> Rescan
       </button>
@@ -130,7 +133,7 @@ watch(()=>disk.tool==='Junk Finder'?disk.folder:null,folder=>{
             No recognized cleanup candidates in this scan.
           </p>
           <article
-            v-for="r in shown"
+            v-for="r in shown.slice(0,limit)"
             :key="r.item.path"
             class="flex items-center gap-4 border-b border-line py-3"
           >
@@ -158,13 +161,13 @@ watch(()=>disk.tool==='Junk Finder'?disk.folder:null,folder=>{
             >Review only</span>
           </article>
           <button
-            v-if="total>findings.length"
+            v-if="shown.length>limit"
             data-button
             class="my-3"
             :disabled="pending"
-            @click="read(true)"
+            @click="limit+=100"
           >
-            Show more · {{ findings.length }} of {{ total }}
+            Show more · {{ limit }} of {{ shown.length }}
           </button>
         </div>
       </div>

@@ -10,3 +10,7 @@ it('submits each subtree once regardless of collection order', () => {
 it('holds a folder containing an unchecked item', () => {
   expect(cleanupSelection([{path:'/tmp/a'}], ['/tmp/a/b/c']).conflict).toBe('/tmp/a/b/c');
 });
+
+it('recognizes the filesystem root as a protected ancestor',()=>{
+  expect(included('/library','/')).toBe(true);
+});

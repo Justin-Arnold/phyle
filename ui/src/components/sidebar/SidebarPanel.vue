@@ -24,7 +24,8 @@ import RecentSection from './RecentSection.vue';
 import RemotesSection from './RemotesSection.vue';
 import SidebarMenu from './SidebarMenu.vue';
 import SidebarRow from './SidebarRow.vue';
-import { diskBuild } from '@/stores/surface';
+import { useDisk } from '@/stores/disk';
+import { diskBuild, useSurface } from '@/stores/surface';
 import ToolsSection from './ToolsSection.vue';
 
 withDefaults(
@@ -90,7 +91,8 @@ function onContextMenu(event: MouseEvent): void {
   target.value = {
     kind: (row?.dataset.sidebarItem as SidebarItemKind | undefined) ?? 'background',
     id: row?.dataset.itemId ?? '',
-    folder: here.value,
+    folder: useSurface().files ? here.value :
+      useDisk().tool==='Disk Explorer' && !useSurface().cleanup ? useDisk().folder?.path ?? '' : '',
   };
 }
 

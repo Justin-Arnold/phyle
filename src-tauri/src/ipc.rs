@@ -25,6 +25,7 @@ pub fn builder() -> Builder<Wry> {
             api::disk::disk_page,
             api::disk::disk_inspect,
             api::disk::disk_destination,
+            api::disk::disk_protect,
             api::disk::disk_review,
             api::disk::disk_resume,
             api::disk::disk_compare,

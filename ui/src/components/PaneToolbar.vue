@@ -88,7 +88,7 @@ watch(
 <template>
   <div
     ref="toolbar"
-    class="flex min-w-0 flex-1 items-center self-stretch"
+    class="flex min-w-0 flex-1 items-center self-stretch overflow-x-auto"
     :class="{ 'gap-1': !tight }"
     role="toolbar"
     :aria-label="workspace.activePane === 'left' ? 'Controls for the left pane' : 'Controls for the right pane'"
