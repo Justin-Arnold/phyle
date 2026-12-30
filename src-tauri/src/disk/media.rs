@@ -383,7 +383,7 @@ impl Tree {
             if progress.stop.load(Ordering::Relaxed) {
                 return Err(expired());
             }
-            if n.folder || n.link || !kind.accepts(&n.path) {
+            if n.folder || n.link || n.skipped > 0 || !kind.accepts(&n.path) {
                 continue;
             }
             if result.checked + result.skipped.len() >= 256 || bytes >= 64 * 1024 * 1024 {

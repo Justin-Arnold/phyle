@@ -28,6 +28,9 @@ const matches=computed(()=>{
   else if(sort.value==='Open request')rows.sort((a,b)=>(a.requested??'9999').localeCompare(b.requested??'9999'));
   return rows;
 });
+watch(matches, visible=>{
+  if (selected.value && !visible.includes(selected.value)) selected.value=null;
+},{flush:'sync'});
 async function run(task:()=>Promise<void>){
   if(busy.value)return;
   busy.value=true;
@@ -47,11 +50,12 @@ async function refresh(){
 watch(()=>disk.tool,tool=>{if(tool==='Applications')void run(refresh);});
 function remove(app:App){
   return run(async()=>{
-    if(!app.package||!await dialogs.confirm({
+    if(!matches.value.includes(app)||!app.package||!await dialogs.confirm({
       title:'Uninstall '+app.name+'?',
       description:app.source+'\n'+app.package+'\n\nThe package manager will remove this package and any launchers it provides. Your personal files and settings stay in place.',
       confirmLabel:'Uninstall',danger:true,
     }))return;
+    if(!matches.value.includes(app))return;
     remaining.value=await call(commands.diskUninstall(app.stamp));
     selected.value=null;
     await refresh();
@@ -153,6 +157,9 @@ function inspect(path:string){
             class="rounded-sm border border-line bg-bg p-1"
           ><option>Name</option><option>Last seen</option><option>Open request</option></select></label>
         </div>
+        <p class="px-4 pt-2 text-xs text-fg-muted">
+          Only top-level desktop launchers are listed. Launchers in subfolders are omitted.
+        </p>
         <div class="min-h-0 flex-1 overflow-y-auto">
           <button
             v-for="app in matches"

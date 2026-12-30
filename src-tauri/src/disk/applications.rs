@@ -193,10 +193,19 @@ fn evidence(
     seen: &BTreeMap<String, String>,
 ) {
     let mut ids = HashMap::new();
-    let mut names = HashMap::new();
+    let mut aliases = HashMap::new();
     for app in apps.iter() {
         *ids.entry(app.id.clone()).or_insert(0) += 1;
-        *names.entry(app.name.clone()).or_insert(0) += 1;
+        for key in [
+            app.id.clone(),
+            format!("{}.desktop", app.id),
+            app.name.clone(),
+        ]
+        .into_iter()
+        .collect::<HashSet<_>>()
+        {
+            *aliases.entry(key).or_insert(0) += 1;
+        }
     }
     for app in apps {
         app.shared = ids[&app.id] > 1;
@@ -204,17 +213,16 @@ fn evidence(
             continue;
         }
         app.seen = seen.get(&app.id).cloned();
-        app.requested = opened
-            .get(&app.id)
-            .into_iter()
-            .chain(opened.get(&format!("{}.desktop", app.id)))
-            .chain(
-                opened
-                    .get(&app.name)
-                    .filter(|_| names[&app.name] == 1 && !ids.contains_key(&app.name)),
-            )
-            .max()
-            .cloned();
+        app.requested = [
+            app.id.clone(),
+            format!("{}.desktop", app.id),
+            app.name.clone(),
+        ]
+        .iter()
+        .filter(|key| aliases[*key] == 1)
+        .filter_map(|key| opened.get(key))
+        .max()
+        .cloned();
     }
 }
 
@@ -462,6 +470,15 @@ mod tests {
         evidence(&mut pair[..1], &map, &BTreeMap::new());
         assert_eq!(pair[0].requested.as_deref(), Some("2026-03-02"));
         assert!(pair[0].seen.is_none());
+        let mut ambiguous = [app(), app()];
+        ambiguous[1].id = "other".into();
+        ambiguous[1].name = "org.test.Editor.desktop".into();
+        evidence(
+            &mut ambiguous,
+            &BTreeMap::from([("org.test.Editor.desktop".into(), "2026-03-02".into())]),
+            &BTreeMap::new(),
+        );
+        assert!(ambiguous.iter().all(|a| a.requested.is_none()));
     }
     #[test]
     fn only_exact_profile_owners_and_app_refs_are_removable() {

@@ -1,13 +1,15 @@
 <script setup vapor lang="ts">
 import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { FolderSearch } from 'lucide';
-import { mediaUrl } from '@/api/media';
+import { forgetMedia, mediaUrl } from '@/api/media';
 import { formatSize } from '@/model/format';
 import type { MediaMatches_Serialize as Results, MediaPair_Serialize as Pair } from '@/api/bindings';
+import { useSurface } from '@/stores/surface';
 import { useDisk } from '@/stores/disk';
 import LucideIcon from './LucideIcon.vue';
 
 const disk=useDisk();
+const surface=useSurface();
 const mode=ref('Photos');
 const partial=ref(false);
 const loose=ref(false);
@@ -29,7 +31,9 @@ const duration=ref(0);
 const start=(index:number)=>index?(selected.value?.start_right??0):(selected.value?.start_left??0);
 const sides=computed(()=>selected.value?[selected.value.left,selected.value.right]:[]);
 let version=0;
+let playback=0;
 function pause(){
+  playback++;
   playing.value=false;
   for(const player of players())player.pause();
 }
@@ -42,7 +46,15 @@ function reset(){
   error.value='';
 }
 watch([mode,partial,loose,()=>disk.folder],()=>{if(busy.value)cancel();reset();});
-watch(()=>disk.visible && disk.tool==='Similar Media',active=>{if(!active)pause();});
+watch(()=>disk.visible && !surface.cleanup && disk.tool==='Similar Media',active=>{
+  if(!active) pause();
+  else if(selected.value && mode.value!=='Photos') {
+    // WebKit may suspend either player when its panel is hidden.
+    error.value='';
+    duration.value=0;
+    for(const player of players()) player.load();
+  }
+});
 async function compare(){
   if(!disk.folder || busy.value)return;
   reset();
@@ -64,6 +76,7 @@ async function compare(){
 let cancel=()=>{};
 watch(selected,async pair=>{
   pause();
+  if (pair) error.value='';
   zoom.value=1;
   urls.value=[];
   details.value=['',''];
@@ -71,15 +84,20 @@ watch(selected,async pair=>{
   right.value=false;
   if(!pair)return;
   try{
-    const found=await Promise.all([mediaUrl(pair.left.path),mediaUrl(pair.right.path)]);
+    forgetMedia([pair.left.path,pair.right.path]);
+    const found=await Promise.all([pair.left,pair.right].map(async item=>{
+      const url=new URL(await mediaUrl(item.path));
+      if (url.protocol==='http:') url.searchParams.set('stamp',item.stamp);
+      return url.href;
+    }));
     if(pair===selected.value)urls.value=found;
   }catch{if(pair===selected.value)error.value='Unable to load one of these files.';}
 });
 function metadata(event:Event,index:number){
   const el=event.target;
   if(el instanceof HTMLImageElement){details.value[index]=el.naturalWidth+' × '+el.naturalHeight;return;}
-  if(!(el instanceof HTMLMediaElement))return;
-  el.currentTime=start(index);
+  if(!(el instanceof HTMLMediaElement) || !players().includes(el))return;
+  el.currentTime=start(index)+position.value;
   el.muted=index!==Number(right.value);
   const size=el instanceof HTMLVideoElement?el.videoWidth+' × '+el.videoHeight+' · ':'';
   details.value[index]=size+Math.round(el.duration)+' s';
@@ -98,11 +116,14 @@ function tick(){
 }
 async function play(){
   if(playing.value){pause();return;}
+  if(players().length!==2 || !duration.value)return;
+  error.value='';
+  const token=++playback;
   if(position.value>=duration.value)position.value=0;
   seek();
   playing.value=true;
   try{await Promise.all(players().map(p=>p.play()));}
-  catch{pause();error.value='Playback is unavailable for this format.';}
+  catch{if(token===playback){pause();error.value='Playback is unavailable for this format.';}}
 }
 function switchAudio(){
   right.value=!right.value;
@@ -187,7 +208,8 @@ function keep(){
     <template v-else>
       <div class="flex items-center gap-3 border-b border-line px-4 py-2 text-sm text-fg-muted">
         <span>{{ report.checked }} checked · {{ pairs.length }} pairs left</span>
-        <span v-if="report.limited||report.omitted">{{ report.omitted }} files omitted · narrow the folder to see more</span>
+        <span v-if="report.limited">Pair limit reached · narrow the folder to compare more</span>
+        <span v-if="report.omitted">{{ report.omitted }} files omitted · narrow the folder to see more</span>
         <details v-if="report.skipped.length">
           <summary>{{ report.skipped.length }} unreadable or changed</summary><div class="max-h-32 overflow-auto">
             <p
@@ -233,7 +255,7 @@ function keep(){
           >
             <div
               v-for="(item,i) in sides"
-              :key="item.path"
+              :key="item.path+item.stamp+i"
               class="flex min-w-0 flex-1 flex-col border-r border-line p-3"
             >
               <strong
@@ -246,14 +268,16 @@ function keep(){
               >{{ item.path }}</span>
               <div
                 v-if="urls[i]"
-                class="relative my-3 flex min-h-0 flex-1 items-center justify-center overflow-auto bg-surface"
+                class="relative my-3 min-h-0 flex-1 overflow-auto bg-surface"
+                :class="{'flex items-center justify-center':mode!=='Photos'}"
               >
                 <img
                   v-if="mode==='Photos'"
-                  class="size-full object-contain"
+                  class="max-w-none object-contain"
                   :alt="item.name"
                   :src="urls[i]"
-                  :style="{transform:'scale('+zoom+')'}"
+                  :style="{width:zoom*100+'%',height:zoom*100+'%'}"
+                  @error="error='Image unavailable for this file.'"
                   @load="metadata($event,i)"
                 >
                 <video
@@ -296,14 +320,15 @@ function keep(){
                 {{ playing?'Pause':'Play both' }}
               </button>
               <input
-                v-model.number="position"
+                :value="position"
+                :disabled="!duration"
                 type="range"
                 aria-label="Shared playback position"
                 class="flex-1"
                 min="0"
                 :max="duration"
                 step="0.1"
-                @input="seek"
+                @input="position=($event.target as HTMLInputElement).valueAsNumber;seek()"
               >
               <span>{{ position.toFixed(1) }} s</span>
               <button

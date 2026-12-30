@@ -40,7 +40,10 @@ async function refresh(){
   info.value=await call(commands.diskNixRoots());
 }
 watch(()=>disk.tool,tool=>{
-  if(tool==='Nix' && !info.value)void run('Reading profiles…',refresh);
+  if(tool==='Nix'){
+    info.value=null;
+    void run('Reading profiles…',refresh);
+  }
 });
 function inspect(root:NixRoot){
   return run('Checking dependencies…',async()=>{
