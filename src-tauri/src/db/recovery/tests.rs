@@ -3,6 +3,7 @@ use super::*;
 use crate::db::{location, migrate::Pair, Db};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::time::{Duration, Instant};
 
 struct Profile(PathBuf);
 impl Profile {
@@ -338,8 +339,17 @@ fn v2_upgrade_creates_a_standalone_backup_before_changing_anything() {
     assert!(kept.join("phyle.db").exists());
     assert_eq!(migrate::version(&p.raw()).unwrap(), migrate::CURRENT);
     fs::write(&copy.path, b"bad").unwrap();
-    assert!(restore::install(&p.0, &copy).is_err());
-    assert!(location::claim(&p.0).unwrap().is_some());
+    assert!(matches!(
+        restore::install(&p.0, &copy),
+        Err(Fault::Store(message)) if message.contains("checksum mismatch")
+    ));
+    // A concurrent test's child can inherit the lock until exec. Wait only
+    // for that descriptor to close, never retry the restore itself.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while location::claim(&p.0).unwrap().is_none() {
+        assert!(Instant::now() < deadline, "failed restore kept the lock");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[test]

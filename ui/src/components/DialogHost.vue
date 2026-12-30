@@ -8,6 +8,7 @@ import {
   DialogRoot,
   DialogTitle,
 } from 'reka-ui/vapor';
+import { formatPath } from '@/model/format';
 import { keyType } from '@/model/remoteForm';
 import { useDialogs, type ConflictReply, type HostKeyRequest, type OpenWithReply } from '@/stores/dialogs';
 import ConflictView from './ConflictView.vue';
@@ -29,6 +30,9 @@ const form = useTemplateRef<HTMLFormElement>('form');
 
 const request = computed(() => dialogs.current);
 const open = computed(() => request.value !== null);
+const reviewSize = 50;
+const reviewLimit = ref(reviewSize);
+const paths = computed(() => request.value?.kind === 'confirm' ? request.value.paths : undefined);
 
 /** A server as `ssh` names it: its port only when it isn't 22. */
 function serverName(key: HostKeyRequest): string {
@@ -67,6 +71,7 @@ const words = computed(() => {
 // A prompt starts with its value, and that's what's typed over. A password
 // field always starts empty, and what was typed goes once it's answered.
 watch(request, (next, _previous, cleanup) => {
+  reviewLimit.value = reviewSize;
   promptProblem.value = next?.kind === 'prompt' ? next.problem : undefined;
   text.value = next?.kind === 'prompt' ? next.value : '';
   replies.value = next?.kind === 'sign-in' ? next.prompts.map(() => '') : [];
@@ -97,6 +102,11 @@ function onOpenChange(next: boolean): void {
 // focus their first button, which is never the destructive one.
 function onOpenAutoFocus(event: Event): void {
   const current = request.value;
+  if (current?.kind === 'confirm' && current.paths?.length) {
+    event.preventDefault();
+    form.value?.querySelector<HTMLButtonElement>('[data-cancel]')?.focus();
+    return;
+  }
   if (current?.kind === 'conflict') {
     // A clash focuses its default answer, Keep Both or Skip.
     event.preventDefault();
@@ -202,12 +212,35 @@ const primary =
           <DialogTitle class="text-md font-semibold wrap-anywhere text-fg">
             {{ words.title }}
           </DialogTitle>
-          <DialogDescription
+          <div
             v-if="words.description"
             class="mt-2 max-h-72 overflow-y-auto text-sm wrap-anywhere text-fg-muted"
           >
-            {{ words.description }}
-          </DialogDescription>
+            <DialogDescription>{{ words.description }}</DialogDescription>
+            <ul
+              v-if="paths?.length"
+              class="mt-2 divide-y divide-line font-mono text-fg"
+              aria-label="Selected paths"
+              dir="ltr"
+              tabindex="0"
+            >
+              <li
+                v-for="path in paths.slice(0, reviewLimit)"
+                :key="path"
+                class="py-1"
+              >
+                {{ formatPath(path) }}
+              </li>
+            </ul>
+            <button
+              v-if="paths && paths.length > reviewLimit"
+              type="button"
+              :class="button"
+              @click="reviewLimit += reviewSize"
+            >
+              Show more ({{ paths.length - reviewLimit }} remaining)
+            </button>
+          </div>
           <template v-if="request.kind === 'host-key'">
             <p
               class="mt-2 rounded-sm border border-line bg-bg px-2 py-1 font-mono text-sm break-all text-fg select-text"
@@ -295,6 +328,7 @@ const primary =
             </template>
             <template v-else>
               <button
+                data-cancel
                 type="button"
                 :class="button"
                 @click="dialogs.cancel()"

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { mediaUrl } from '@/api/media';
 import { inDesktopApp } from '@/api/window';
 import type { Entry } from '@/model/entry';
+import { formatName } from '@/model/format';
 import { entryIcon, ICONS } from '@/model/icons';
 import { previewKind } from '@/model/previewKind';
 import { tagFill, tagLabel } from '@/model/tags';
@@ -69,7 +70,7 @@ onBeforeUnmount(() => {
       dropTarget ? 'bg-elevated outline-2 -outline-offset-2 outline-accent' : '',
     ]"
     :style="{ width: `${width}px`, height: `${height}px` }"
-    :title="entry.error ?? entry.name"
+    :title="entry.error ?? formatName(entry.name)"
   >
     <div class="relative grid size-20 shrink-0 place-items-center overflow-hidden rounded-sm bg-bg-subtle">
       <img
@@ -99,7 +100,7 @@ onBeforeUnmount(() => {
         aria-hidden="true"
       >!</span>
     </div>
-    <span class="line-clamp-2 w-full text-sm break-words">{{ entry.name }}</span>
+    <span class="line-clamp-2 w-full text-sm break-words">{{ formatName(entry.name) }}</span>
     <span
       v-if="tag"
       class="sr-only"

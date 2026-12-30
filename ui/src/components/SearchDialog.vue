@@ -22,7 +22,7 @@ import {
   ListboxRoot,
 } from 'reka-ui/vapor';
 import type { Hit_Serialize } from '@/api/bindings';
-import { formatModified, formatSize } from '@/model/format';
+import { formatModified, formatName, formatPath, formatSize } from '@/model/format';
 import { highlightRuns, parseExtensions, searchChips, snippetRuns, type SearchFilters, type SearchMatch } from '@/model/search';
 import { useSearch } from '@/stores/search';
 import { useSettings } from '@/stores/settings';
@@ -355,7 +355,10 @@ const control =
                   :class="hit.kind === 'directory' ? 'bg-info' : 'bg-fg-faint'"
                   aria-hidden="true"
                 />
-                <span class="min-w-0 truncate">
+                <span
+                  class="min-w-0 truncate whitespace-pre"
+                  :title="formatName(hit.name)"
+                >
                   <span
                     v-for="(run, index) in highlightRuns(hit.name, hit.matchIndices)"
                     :key="index"
@@ -364,7 +367,7 @@ const control =
                 </span>
                 <span class="ml-auto shrink-0 text-xs text-fg-faint">{{ hitDetail(hit) }}</span>
               </span>
-              <span class="truncate pl-4 text-xs text-fg-faint">{{ hit.parentPath }}</span>
+              <span class="truncate pl-4 text-xs text-fg-faint">{{ formatPath(hit.parentPath) }}</span>
               <span
                 v-if="hit.lineText !== undefined"
                 class="truncate pl-4 font-mono text-xs text-fg-muted"

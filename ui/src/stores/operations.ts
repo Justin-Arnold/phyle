@@ -295,7 +295,7 @@ export const useOperations = defineStore('operations', () => {
     const disposal: Disposal = settings.settings.deleteMode;
     const question = deleteQuestion(split, disposal);
     if (question.always || settings.settings.confirmDelete) {
-      const ok = await dialogs.confirm({ ...question, danger: true });
+      const ok = await dialogs.confirm({ ...question, paths, danger: true });
       if (!ok) {
         return;
       }

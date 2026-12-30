@@ -6,7 +6,7 @@ import { inDesktopApp } from '@/api/window';
 import { itemCount } from '@/model/batch';
 import { formatDuration, imageShape, typeLabel } from '@/model/details';
 import type { Entry } from '@/model/entry';
-import { formatModified, formatSize } from '@/model/format';
+import { formatModified, formatName, formatPath, formatSize } from '@/model/format';
 import { extensionOf, parseLocation } from '@/model/paths';
 import { previewKind } from '@/model/previewKind';
 import { folderSource } from '@/sources';
@@ -140,7 +140,7 @@ const rows = computed(() => {
     list.push(['Holds', itemCount(folderItems.value)]);
   }
   list.push(
-    ['Path', entry.path],
+    ['Path', formatPath(entry.path)],
     ['Modified', formatModified(found?.modifiedAt ?? entry.modifiedAt, style)],
     ['Created', formatModified(found?.createdAt ?? null, style)],
     ['Accessed', formatModified(found?.accessedAt ?? null, style)],
@@ -337,7 +337,7 @@ const button =
       />
       <div class="flex flex-col gap-3 p-3 text-sm">
         <p class="text-md break-words text-fg">
-          {{ subject.name }}
+          {{ formatName(subject.name) }}
         </p>
         <dl class="flex flex-col gap-1">
           <div
