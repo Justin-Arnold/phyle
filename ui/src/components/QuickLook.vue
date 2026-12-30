@@ -1,6 +1,7 @@
 <script setup vapor lang="ts">
 import { computed } from 'vue';
 import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui/vapor';
+import { formatName } from '@/model/format';
 import { previewKind } from '@/model/previewKind';
 import { useQuickLook } from '@/stores/quickLook';
 import MediaPreview from './preview/MediaPreview.vue';
@@ -63,7 +64,7 @@ const button =
       >
         <header class="flex h-9 shrink-0 items-center gap-2 border-b border-line px-3">
           <DialogTitle class="min-w-0 flex-1 truncate text-sm text-fg">
-            {{ entry.name }}
+            {{ formatName(entry.name) }}
           </DialogTitle>
           <span class="shrink-0 text-xs text-fg-muted tabular-nums">
             {{ (quickLook.position.index + 1).toLocaleString() }} of {{ quickLook.position.count.toLocaleString() }}

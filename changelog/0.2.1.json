@@ -12,7 +12,7 @@
     },
     {
       "title": "Tell similar names apart before deleting",
-      "description": "Delete and Trash prompts mark leading, repeated and trailing spaces with ␠ and show hidden direction controls as escape sequences."
+      "description": "File panes and deletion prompts mark leading, repeated and trailing spaces with ␠. You can review every selected path before confirming, even when several files share a name."
     },
     {
       "title": "Keep filenames visible in narrow windows",

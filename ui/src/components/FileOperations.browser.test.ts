@@ -187,12 +187,33 @@ describe('delete', () => {
     backend.add(double);
     await usePane('left').open(HOME);
     await focusLeft(double);
+    expect(list('left')?.innerText).toContain('my file.txt');
+    expect(list('left')?.innerText).toContain('my␠␠file.txt');
     await userEvent.keyboard('{Delete}');
     await expect.poll(() => dialog()?.innerText ?? '').toContain('goes to the Trash');
     expect(dialog()?.innerText).toContain('“my␠␠file.txt”');
     buttonNamed('Move to Trash', dialog()!)!.click();
     await expect.poll(() => backend.has(double)).toBe(false);
     expect(backend.has(single)).toBe(true);
+  });
+
+  it('shows exact paths for a batch, keeps Cancel focused and lets the user review the rest', async () => {
+    const paths = Array.from({ length: 52 }, (_, i) => '/batch/item  ' + i);
+    for (const path of paths) {
+      backend.add(path);
+    }
+    await usePane('left').open('/batch');
+    await focusLeft(paths[0]!);
+    await userEvent.keyboard('{Control>}a{/Control}{Delete}');
+    const reviewed = () => Array.from(dialog()?.querySelectorAll('li') ?? [], row => row.innerText.trim());
+    await expect.poll(() => reviewed().length).toBe(50);
+    expect(document.activeElement?.textContent?.trim()).toBe('Cancel');
+    buttonNamed('Show more (2 remaining)', dialog()!)!.click();
+    await expect.poll(() => reviewed().length).toBe(52);
+    expect(reviewed().sort()).toEqual(paths.map(path => path.replace('  ', '␠␠')).sort());
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(dialog).toBeNull();
+    expect(paths.every(path => backend.has(path))).toBe(true);
   });
 
   it('refreshes a remote folder both open in place and shown in the other pane after a delete', async () => {

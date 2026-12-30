@@ -5,6 +5,8 @@ import type { ConflictAnswer, FileOrFolder } from '@/model/transfer';
 
 export interface ConfirmRequest {
   readonly kind: 'confirm';
+  /** Exact targets for review before confirming a file operation. */
+  readonly paths?: readonly string[];
   readonly title: string;
   readonly description: string;
   readonly confirmLabel: string;
